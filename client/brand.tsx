@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import {
   Animated,
+  useWindowDimensions,
   Easing,
   Platform,
   Pressable,
@@ -173,6 +174,7 @@ function boltTint(dark: boolean | undefined, fallback: string, lit: boolean) {
 export function LiveBolt({ size, color }: { size: number; color: string }) {
   const fleet = useContext(FleetContext);
   const colors = useContext(Colors);
+  const touch = useSizes().finger;
   const motion = useMotion();
   const [strike, hit] = useStrike(motion);
   const charge = useCharge(motion, fleet?.running ?? 0);
@@ -188,13 +190,13 @@ export function LiveBolt({ size, color }: { size: number; color: string }) {
       style={{
         opacity: charge.interpolate({
           inputRange: [0, 1],
-          outputRange: [1, 0.5],
+          outputRange: [1, touch ? 0.84 : 0.5],
         }),
         transform: [
           {
             scale: strike.interpolate({
               inputRange: [0, 1],
-              outputRange: [1, 1.5],
+              outputRange: [1, touch ? 1.12 : 1.5],
             }),
           },
           {
@@ -206,7 +208,11 @@ export function LiveBolt({ size, color }: { size: number; color: string }) {
         ],
       }}
     >
-      <PaseoIcon icon={{ svg: glyph(tint) }} size={size} color={tint} />
+      <PaseoIcon
+        icon={{ svg: touch ? logoMark() : glyph(tint) }}
+        size={touch ? Math.max(21, size) : size}
+        color={tint}
+      />
     </Animated.View>
   );
 }
@@ -292,6 +298,8 @@ export function Hero({
   const cooling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const line = fleetLine(fleet);
   const tile = narrow ? 50 : 64;
+  const { fontScale, width } = useWindowDimensions();
+  const largeType = narrow && sizes.finger && (fontScale > 1.15 || width < 320);
 
   // Another session started waiting: the banner strikes on its own.
   const before = useRef(fleet.need);
@@ -474,9 +482,12 @@ export function Hero({
           </Pressable>
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <View style={{ ...row, gap: 8 }}>
+          <View
+            style={{ ...row, gap: 8, flexWrap: largeType ? "wrap" : "nowrap" }}
+          >
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
               style={{
                 color: storm.paper,
                 fontSize: narrow ? 24 : 32,
@@ -590,7 +601,7 @@ export function Hero({
               onBlur={() => focus("")}
               style={({ pressed }) => ({
                 flexGrow: 1,
-                flexBasis: narrow ? "21%" : 92,
+                flexBasis: largeType ? "45%" : narrow ? "21%" : 92,
                 minHeight: sizes.finger ? 52 : undefined,
                 paddingVertical: narrow ? 7 : 9,
                 paddingHorizontal: narrow ? 4 : 12,
@@ -644,7 +655,13 @@ export function Hero({
                 : storm.bolt,
           }}
         />
-        <Text style={{ color: storm.haze, fontSize: sizes.secondary }}>
+        <Text
+          style={{
+            flexShrink: 1,
+            color: storm.haze,
+            fontSize: sizes.secondary,
+          }}
+        >
           {hostsTotal
             ? hostsOnline + "/" + hostsTotal + " 台主机在线 · 点闪电试试连击"
             : "还没有登记主机"}
@@ -680,7 +697,7 @@ function Strike({
         gap: 4,
         justifyContent: "center",
         alignSelf: fill ? "stretch" : "center",
-        minHeight: sizes.finger ? 44 : 36,
+        minHeight: sizes.finger ? sizes.hit : 36,
         paddingHorizontal: 14,
         borderRadius: 12,
         borderWidth: 2,

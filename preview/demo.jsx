@@ -106,6 +106,7 @@ function Demo() {
   return (
     <div
       style={{
+        "--surface": props.theme.colors.surface0,
         height: "100dvh",
         display: "flex",
         flexDirection: "column",

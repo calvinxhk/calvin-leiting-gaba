@@ -19,13 +19,13 @@ export const regular = {
   finger: false,
 };
 
-// Phones and narrow windows are driven by a finger: larger type, and every
-// action is at least 40 × 44. Inputs use 16 so iOS does not zoom on focus.
+// Phones and touch screens have larger type. Each primary
+// action is at least 44 × 44. Inputs use 16 so iOS does not zoom on focus.
 export const touch: Sizes = {
   symbol: 18,
   action: 17,
-  hit: 40,
-  row: 46,
+  hit: 44,
+  row: 44,
   project: 16,
   title: 16,
   control: 14,
@@ -33,11 +33,13 @@ export const touch: Sizes = {
   input: 16,
   radius: 10,
   indent: 22,
-  gap: 8,
-  avatar: 26,
+  gap: 6,
+  avatar: 30,
   lamp: 11,
   finger: true,
 };
+
+const android: Sizes = { ...touch, hit: 48, row: 48 };
 
 export type Sizes = typeof regular;
 
@@ -45,11 +47,26 @@ export type Sizes = typeof regular;
 // driven by a mouse and keeps the dense layout.
 export function sizesFor(layout?: { platform: "ios" | "android" | "web" }) {
   if (!layout) return regular;
+  if (layout.platform === "android") return android;
   if (layout.platform !== "web") return touch;
   const { matchMedia } = globalThis as {
     matchMedia?: (query: string) => { matches: boolean };
   };
   return matchMedia?.("(pointer: coarse)").matches ? touch : regular;
+}
+
+// Allow for two Chinese characters, the count, and both insets in each segment.
+export function stackStatus(
+  width: number,
+  total: number,
+  fontScale: number,
+  sizes: Sizes,
+) {
+  if (!width) return false;
+  if (!sizes.finger) return width < 272;
+  const digits = String(Math.max(0, total)).length;
+  const textWidth = 2 * sizes.control + digits * sizes.secondary * 0.65;
+  return width < 30 + 4 * (12 + textWidth * fontScale);
 }
 
 export const icons = {

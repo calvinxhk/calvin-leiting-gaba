@@ -8,6 +8,7 @@ import type { IconName, Sizes } from "./design";
 import { Button, T, row, useColors, wrap, useSizes, keyboardFocus } from "./ui";
 
 import { subscribe, isPending, archiveSession } from "./archive";
+import { TouchSheet } from "./touch-sheet";
 import { exactTime } from "./time";
 
 function Detail({
@@ -23,7 +24,7 @@ function Detail({
   return (
     <View style={{ ...row, alignItems: "flex-start" }}>
       <View style={{ width: sizes.secondary * 5 }}>
-        <T muted size={sizes.secondary}>
+        <T muted size={sizes.secondary} lines={sizes.finger ? 3 : 1}>
           {label}
         </T>
       </View>
@@ -78,7 +79,7 @@ export function SessionActions({
   current?: boolean;
   openWorkspace: () => void;
   // Receives whether the actions are showing over the row's time.
-  children: (covered: boolean) => ReactNode;
+  children: (covered: boolean, details: () => void) => ReactNode;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -126,14 +127,15 @@ export function SessionActions({
       onBlur={() => enter(false)}
     >
       <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-        {children(revealed)}
+        {children(revealed, () => toggle("more"))}
         <View
           pointerEvents={revealed ? "auto" : "none"}
           style={{
             ...row,
             position: "absolute",
             right: 3,
-            top: 1,
+            top: sizes.finger ? 0 : 1,
+            bottom: sizes.finger ? 0 : undefined,
             gap: 0,
             opacity: revealed ? 1 : 0,
           }}
@@ -157,125 +159,146 @@ export function SessionActions({
         </View>
       </View>
       {panel && (
-        <View
-          style={{
-            marginLeft: sizes.symbol + sizes.gap + 8,
-            marginRight: 4,
-            marginTop: 2,
-            marginBottom: 6,
-            padding: 10,
-            gap: 6,
-            backgroundColor: current ? colors.surface0 : colors.surface1,
-            borderWidth: 1,
-            borderColor: colors.border,
-            borderRadius: sizes.radius + 2,
-          }}
+        <TouchSheet
+          title={panel === "archive" ? "归档会话" : "会话详情"}
+          close={() => toggle()}
         >
-          {panel === "archive" ? (
-            <>
-              <View ref={tooltip("归档「" + name + "」？")}>
-                <T bold size={sizes.control}>
-                  归档此会话？
-                </T>
-              </View>
-              <T muted size={sizes.secondary} lines={3}>
-                {host} · 包含全部回合
+          <View
+            style={{
+              marginLeft: sizes.finger ? 0 : sizes.symbol + sizes.gap + 8,
+              marginRight: 4,
+              marginTop: 2,
+              marginBottom: 6,
+              padding: 10,
+              gap: 6,
+              backgroundColor: current ? colors.surface0 : colors.surface1,
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: sizes.radius + 2,
+            }}
+          >
+            {sizes.finger && (
+              <T bold lines={3}>
+                {name}
               </T>
-              {active && (
-                <T
-                  color={colors.statusWarning}
-                  lines={3}
-                  size={sizes.secondary}
-                >
-                  仍有任务或授权待处理，归档可能中断工作。
+            )}
+            {panel === "archive" ? (
+              <>
+                <View ref={tooltip("归档「" + name + "」？")}>
+                  <T bold size={sizes.control}>
+                    归档此会话？
+                  </T>
+                </View>
+                <T muted size={sizes.secondary} lines={3}>
+                  {host} · 包含全部回合
                 </T>
-              )}
-              {!!error && (
-                <T color={colors.statusDanger} lines={4} size={sizes.secondary}>
-                  {error}
-                </T>
-              )}
-              <View style={{ ...wrap, justifyContent: "flex-end" }}>
-                <Button
-                  small
-                  disabled={busy}
-                  label="取消"
-                  on={() => toggle()}
+                {active && (
+                  <T
+                    color={colors.statusWarning}
+                    lines={0}
+                    size={sizes.secondary}
+                  >
+                    仍有任务或授权待处理，归档可能中断工作。
+                  </T>
+                )}
+                {!!error && (
+                  <T
+                    color={colors.statusDanger}
+                    lines={4}
+                    size={sizes.secondary}
+                  >
+                    {error}
+                  </T>
+                )}
+                <View style={{ ...wrap, justifyContent: "flex-end" }}>
+                  <Button
+                    small
+                    disabled={busy}
+                    label="取消"
+                    on={() => toggle()}
+                  />
+                  <Button
+                    small
+                    destructive
+                    disabled={busy}
+                    label={busy ? "归档中…" : "确认归档"}
+                    on={() => void archive()}
+                  />
+                </View>
+              </>
+            ) : (
+              <>
+                {!sizes.finger && (
+                  <View style={row}>
+                    <T size={sizes.title} bold flex>
+                      会话详情
+                    </T>
+                    <Tool
+                      icon="close"
+                      label="关闭会话详情"
+                      on={() => toggle()}
+                    />
+                  </View>
+                )}
+                <Section icon="workspace" title="工作区与目录" />
+                {location.group !== location.project && (
+                  <Detail label="侧栏分组" value={location.group} />
+                )}
+                <Detail label="项目" value={location.project || "未关联"} />
+                <Detail
+                  label="工作区"
+                  value={
+                    location.workspace + " · #" + shortWorkspaceId(workspaceId)
+                  }
+                  hint={location.workspace + " · " + workspaceId}
                 />
-                <Button
-                  small
-                  selected
-                  disabled={busy}
-                  label={busy ? "归档中…" : "确认归档"}
-                  on={() => void archive()}
+                <Detail label="主机" value={host} />
+                <Detail
+                  label={separateDirectory ? "工作区目录" : "目录"}
+                  value={location.directory || agent.cwd}
                 />
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={row}>
-                <T size={sizes.title} bold flex>
-                  会话详情
-                </T>
-                <Tool icon="close" label="关闭会话详情" on={() => toggle()} />
-              </View>
-              <Section icon="workspace" title="工作区与目录" />
-              {location.group !== location.project && (
-                <Detail label="侧栏分组" value={location.group} />
-              )}
-              <Detail label="项目" value={location.project || "未关联"} />
-              <Detail
-                label="工作区"
-                value={
-                  location.workspace + " · #" + shortWorkspaceId(workspaceId)
-                }
-                hint={location.workspace + " · " + workspaceId}
-              />
-              <Detail label="主机" value={host} />
-              <Detail
-                label={separateDirectory ? "工作区目录" : "目录"}
-                value={location.directory || agent.cwd}
-              />
-              {!!separateDirectory && (
-                <Detail label="会话目录" value={agent.cwd} />
-              )}
-              {location.branch && (
-                <Detail label="分支" value={location.branch} />
-              )}
-              <Section icon="agent" title="会话信息" />
-              <Detail label="提供方" value={agent.provider} />
-              {agent.model && <Detail label="模型" value={agent.model} />}
-              {agent.currentModeId && (
-                <Detail label="模式" value={agent.currentModeId} />
-              )}
-              {agent.createdAt && (
-                <Detail label="创建时间" value={exactTime(agent.createdAt)} />
-              )}
-              <Detail
-                label="最近活动"
-                value={exactTime(agent.lastActivityAt)}
-              />
-              <Detail label="会话 ID" value={id} />
-              <View style={{ ...wrap, justifyContent: "flex-end" }}>
-                <Button
-                  small
-                  label="归档会话"
-                  help={"归档 " + name}
-                  disabled={busy}
-                  on={() => toggle("archive")}
+                {!!separateDirectory && (
+                  <Detail label="会话目录" value={agent.cwd} />
+                )}
+                {location.branch && (
+                  <Detail label="分支" value={location.branch} />
+                )}
+                <Section icon="agent" title="会话信息" />
+                <Detail label="提供方" value={agent.provider} />
+                {agent.model && <Detail label="模型" value={agent.model} />}
+                {agent.currentModeId && (
+                  <Detail label="模式" value={agent.currentModeId} />
+                )}
+                {agent.createdAt && (
+                  <Detail label="创建时间" value={exactTime(agent.createdAt)} />
+                )}
+                <Detail
+                  label="最近活动"
+                  value={exactTime(agent.lastActivityAt)}
                 />
-                <Button
-                  small
-                  label="打开工作区"
-                  on={() => {
-                    toggle();
-                    openWorkspace();
-                  }}
-                />
-              </View>
-            </>
-          )}
-        </View>
+                <Detail label="会话 ID" value={id} />
+                <View style={{ ...wrap, justifyContent: "flex-end" }}>
+                  <Button
+                    small
+                    destructive={sizes.finger}
+                    label="归档会话"
+                    help={"归档 " + name}
+                    disabled={busy}
+                    on={() => toggle("archive")}
+                  />
+                  <Button
+                    small
+                    label="打开工作区"
+                    on={() => {
+                      toggle();
+                      openWorkspace();
+                    }}
+                  />
+                </View>
+              </>
+            )}
+          </View>
+        </TouchSheet>
       )}
     </View>
   );

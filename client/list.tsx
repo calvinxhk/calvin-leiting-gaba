@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useLayoutEffect, useEffect } from "react";
-import { View, FlatList } from "react-native";
+import { View, FlatList, useWindowDimensions } from "react-native";
 import {
   projectVisible,
   hostLabel,
@@ -23,7 +23,7 @@ import {
   type Focus,
   type Selection,
 } from "./sidebar";
-import type { IconName } from "./design";
+import { stackStatus, type IconName } from "./design";
 import { Icon, Tool } from "./icons";
 import { ActionRow } from "./action-row";
 import { RadarButton } from "./brand";
@@ -34,6 +34,7 @@ import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
 import { Button, Segmented, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
+import { TouchSheet } from "./touch-sheet";
 import { ViewMenu } from "./view-menu";
 export type Nav = Selection & {
   newWorkspace?: (project: NonNullable<W["project"]>) => void;
@@ -132,6 +133,8 @@ export function Directory({
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [width, measure] = useState(0);
   const tight = width > 0 && width < 272;
+  const touch = sizes.finger;
+  const { fontScale } = useWindowDimensions();
   const [, tick] = useState(0);
   // Elapsed times such as "3 分钟前" keep moving while nothing else changes.
   useEffect(() => {
@@ -213,6 +216,12 @@ export function Directory({
       tab === "项目",
     dropProject,
   );
+  // Changing the host starts a new list. Opening and dismissing a settings
+  // sheet without changing the scope must keep the current scroll position.
+  useLayoutEffect(() => {
+    if (touch)
+      drag.list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [touch, drag.list, c?.hostScope]);
   if (!c || !root || !view || !listed)
     return (
       <Panel>
@@ -255,8 +264,22 @@ export function Directory({
     : online === hosts.length && online > 0;
   // The bolt speaks for every host, whichever one the list is narrowed to.
   const everywhere = visibleRoot(all, c);
+  const overviewMenu = (
+    <View pointerEvents={prefs.saving ? "none" : "auto"}>
+      <ViewMenu
+        config={c}
+        save={(next) => void save(next)}
+        hidden={hiddenCount}
+        open={(next) => (next === "项目" ? manageProjects() : setTab(next))}
+      />
+    </View>
+  );
+  const closeOptions = () => {
+    setOptions(false);
+    setTab(undefined);
+  };
   const toolbar = (
-    <View style={{ gap: 6, paddingBottom: 6 }}>
+    <View style={{ gap: 6, paddingBottom: touch ? 2 : 6 }}>
       <View style={{ ...row, gap: 2 }}>
         {!brandRow && (
           <RadarButton
@@ -286,17 +309,19 @@ export function Directory({
                 : colors.lampWarning,
             }}
           />
-          <T bold size={sizes.project}>
+          <T bold size={sizes.project} lines={touch ? 2 : 1}>
             {scopeName}
           </T>
-          {!healthy && (
+          {(!healthy || (touch && !scoped_ && hosts.length > 1)) && (
             <View style={{ flexShrink: 0 }}>
               <T muted tabular size={sizes.secondary}>
                 {scoped_
                   ? selected
                     ? connectionNames[selected.status]
                     : "未连接"
-                  : online + "/" + hosts.length + (tight ? "" : " 在线")}
+                  : healthy
+                    ? online + " 台在线"
+                    : online + "/" + hosts.length + (tight ? "" : " 在线")}
               </T>
             </View>
           )}
@@ -306,22 +331,14 @@ export function Directory({
           icon="options"
           label="视图设置"
           selected={options}
+          expanded={options}
           on={() => {
             setOptions(!options);
             setTab(undefined);
           }}
         />
       </View>
-      {options && !tab && (
-        <View pointerEvents={prefs.saving ? "none" : "auto"}>
-          <ViewMenu
-            config={c}
-            save={(next) => void save(next)}
-            hidden={hiddenCount}
-            open={(next) => (next === "项目" ? manageProjects() : setTab(next))}
-          />
-        </View>
-      )}
+      {!touch && options && !tab && overviewMenu}
       {failure}
     </View>
   );
@@ -329,23 +346,24 @@ export function Directory({
     flex: 1,
     minHeight: 0,
     backgroundColor: colors.surface0,
-    padding: 8,
+    paddingHorizontal: touch ? 10 : 8,
+    paddingVertical: touch ? 2 : 8,
   };
-  if (managingHosts)
-    return (
-      <View style={layout}>
-        {failure}
-        <HostPicker
-          hosts={hosts}
-          config={c}
-          all={all}
-          currentHostId={nav.currentHostId}
-          saving={prefs.saving}
-          save={save}
-          close={() => manageHosts(false)}
-        />
-      </View>
-    );
+  const hostPicker = managingHosts && (
+    <>
+      {failure}
+      <HostPicker
+        hosts={hosts}
+        config={c}
+        all={all}
+        currentHostId={nav.currentHostId}
+        saving={prefs.saving}
+        save={save}
+        close={() => manageHosts(false)}
+      />
+    </>
+  );
+  if (managingHosts && !touch) return <View style={layout}>{hostPicker}</View>;
   if (creating)
     return (
       <View style={layout}>
@@ -360,30 +378,25 @@ export function Directory({
         />
       </View>
     );
-  if (tab === "项目")
+  const projectSettings = tab === "项目" && (
+    <ProjectSettings
+      projects={scoped.children}
+      config={c}
+      saving={prefs.saving}
+      save={save}
+      close={closeOptions}
+    />
+  );
+  if (!touch && projectSettings)
     return (
       <View style={layout}>
         {toolbar}
-        <ProjectSettings
-          projects={scoped.children}
-          config={c}
-          saving={prefs.saving}
-          save={save}
-          close={() => {
-            setTab(undefined);
-            setOptions(false);
-          }}
-        />
+        {projectSettings}
       </View>
     );
-  const header = (
-    <View
-      style={{
-        gap: 4,
-        paddingBottom: tab || hiddenCurrent || manual || edit ? 8 : 0,
-      }}
-    >
-      {tab && (
+  const controls = (
+    <>
+      {tab && tab !== "项目" && (
         <View pointerEvents={prefs.saving ? "none" : "auto"}>
           <Settings
             tab={tab}
@@ -412,9 +425,6 @@ export function Directory({
           }}
         />
       )}
-      {edit && tab !== "字段" && (
-        <Button label="完成单条设置" on={() => editing(false)} />
-      )}
       {tab === "排序" && (
         <Button
           label={manual ? "完成调整" : "调整顺序"}
@@ -426,6 +436,20 @@ export function Directory({
             setTab(undefined);
           }}
         />
+      )}
+    </>
+  );
+  const header = (
+    <View
+      style={{
+        gap: 4,
+        paddingBottom:
+          (!touch && tab) || hiddenCurrent || manual || edit ? 8 : 0,
+      }}
+    >
+      {!touch && controls}
+      {edit && tab !== "字段" && (
+        <Button label="完成单条设置" on={() => editing(false)} />
       )}
       {manual && tab !== "排序" && (
         <Button label="完成调整" on={() => reorder(false)} />
@@ -451,6 +475,21 @@ export function Directory({
       onLayout={(event) => measure(event.nativeEvent.layout.width)}
     >
       {toolbar}
+      {touch && managingHosts && (
+        <TouchSheet title="切换主机" close={() => manageHosts(false)}>
+          {hostPicker}
+        </TouchSheet>
+      )}
+      {touch && options && (
+        <TouchSheet
+          title={projectSettings ? "项目显隐" : "视图设置"}
+          close={closeOptions}
+          scrollable={!projectSettings}
+        >
+          {failure}
+          {projectSettings || (tab ? controls : overviewMenu)}
+        </TouchSheet>
+      )}
       <View style={{ paddingBottom: 6 }}>
         {(drag.hint || drag.lifted) && (
           <View
@@ -475,9 +514,16 @@ export function Directory({
         <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
           <Segmented
             label="按状态筛选会话"
-            stacked={tight}
+            stacked={stackStatus(width, root.total, fontScale, sizes)}
             value={focus}
-            change={(next) => setFocus(next === focus ? "all" : next)}
+            change={(next) => {
+              if (touch)
+                drag.list.current?.scrollToOffset({
+                  offset: 0,
+                  animated: false,
+                });
+              setFocus(next === focus ? "all" : next);
+            }}
             options={[
               { value: "all", label: "全部", count: root.total },
               {
@@ -542,7 +588,9 @@ export function Directory({
                 />
               )}
               {hiddenCount > 0 && !narrowed && lines.length > 0 && (
-                <View style={{ ...row, paddingTop: 10, paddingLeft: 2 }}>
+                <View
+                  style={{ ...row, paddingTop: touch ? 3 : 10, paddingLeft: 2 }}
+                >
                   <Tool
                     icon="hidden"
                     label="管理已隐藏项目"

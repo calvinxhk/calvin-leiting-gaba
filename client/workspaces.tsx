@@ -193,7 +193,9 @@ export function Workspaces({
           {workspaceCount(project)} 个工作区
           {fields.includes("会话数") ? " · " + project.total + " 个会话" : ""}
         </T>
-        <Tool icon="close" label="关闭工作区列表" on={close} />
+        {!sizes.finger && (
+          <Tool icon="close" label="关闭工作区列表" on={close} />
+        )}
       </View>
       {workspaceGroups(project).map(({ key, hostId, directory, items }) => {
         const machine = hostLabel(hosts, hostId);

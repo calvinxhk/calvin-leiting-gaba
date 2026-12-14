@@ -42,6 +42,7 @@ export function Tool({
   on,
   caption,
   selected = false,
+  expanded,
   disabled = false,
   strong = false,
 }: {
@@ -50,6 +51,7 @@ export function Tool({
   on: () => void;
   caption?: string;
   selected?: boolean;
+  expanded?: boolean;
   disabled?: boolean;
   strong?: boolean;
 }) {
@@ -68,7 +70,7 @@ export function Tool({
       ref={tooltip(label)}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected, disabled }}
+      accessibilityState={{ selected, disabled, expanded }}
       disabled={disabled}
       onPress={on}
       onHoverIn={() => setHover(true)}

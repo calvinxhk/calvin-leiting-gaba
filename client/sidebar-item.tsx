@@ -1,10 +1,12 @@
 import React, { useState } from "react";
 import { View } from "react-native";
+import { TouchSheet } from "./touch-sheet";
+import { ActionRow } from "./action-row";
 import { ArchiveWorkspace } from "./archive-workspace";
 import type { CreationTarget } from "./create-panel";
 import { Entry, ProjectMark, Totals } from "./entry";
 import { FieldOptions } from "./field-options";
-import { Tool } from "./icons";
+import { Icon, Tool } from "./icons";
 import type { Nav } from "./list";
 import {
   hostLabel,
@@ -74,7 +76,7 @@ export function SidebarItem({
   const [hover, over] = useState(false);
   const [inside, enter] = useState(false);
   // The form open under a workspace row: its new name, or the archive check.
-  const [panel, setPanel] = useState<"" | "rename" | "archive">("");
+  const [panel, setPanel] = useState<"" | "actions" | "rename" | "archive">("");
   const shown = c.rowFields[n.key] ?? c.fields[n.level];
   const agent = n.a;
   const project = n.level === "product";
@@ -97,7 +99,28 @@ export function SidebarItem({
       collapse(n.key);
     });
   };
-  const entry = (covered = false) => (
+  const touch = sizes.finger;
+  const closePanel = () => setPanel("");
+  const openActions = () => setPanel("actions");
+  const createHere = () =>
+    create(workspace ? { workspace, name: n.name } : { project: n });
+  function hostCaption() {
+    if (agent && (showHost || shown.includes("始终显示主机")))
+      return hostLabel(hosts, agent.ref.hostId);
+    if (workspace && showHost) return hostLabel(hosts, workspace.ref.hostId);
+    if (!project || toggle || c.hostScope || hosts.length < 2) return;
+    if (n.children.length === 1) return n.children[0].h?.label;
+    if (touch && folded && !shown.includes("主机数"))
+      return n.children.length + " 台主机";
+  }
+  function holdAction(details?: () => void) {
+    if (!touch || !plain) return;
+    if (agent) return details;
+    if (toggle) return;
+    if (project) return showFolders;
+    if (workspace && !workspace.pending) return openActions;
+  }
+  const entry = (covered = false, details?: () => void) => (
     <Entry
       n={n}
       folded={folded}
@@ -108,20 +131,14 @@ export function SidebarItem({
       creator={project ? c.projectCreators[n.key] : undefined}
       shown={shown}
       action={action}
-      bare={!agent}
-      host={
-        (showHost || shown.includes("始终显示主机")) && agent
-          ? hostLabel(hosts, agent.ref.hostId)
-          : showHost && workspace
-            ? hostLabel(hosts, workspace.ref.hostId)
-            : project &&
-                !toggle &&
-                !c.hostScope &&
-                hosts.length > 1 &&
-                n.children.length === 1
-              ? n.children[0].h?.label
-              : undefined
+      trailing={
+        touch && !agent && plain ? (
+          <Totals node={n} shown={shown} plain={!!toggle} />
+        ) : undefined
       }
+      onLongPress={holdAction(details)}
+      bare={!agent}
+      host={hostCaption()}
     />
   );
   // A mouse reveals the row's buttons on approach. A finger keeps the one it
@@ -131,6 +148,20 @@ export function SidebarItem({
   const lifted = drag.hint?.source === n.key || drag.lifted === n.key;
   return (
     <View>
+      {touch && project && index > 0 && !current && !drag.hint && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: sizes.hit + 2,
+            right: 4,
+            height: 1,
+            backgroundColor: colors.border,
+            opacity: 0.6,
+          }}
+        />
+      )}
       {project && drag.hint?.slot === index && (
         <View
           pointerEvents="none"
@@ -148,16 +179,26 @@ export function SidebarItem({
       <View
         ref={project ? (node) => drag.register(n.key, node) : undefined}
         collapsable={false}
-        onPointerEnter={() => over(true)}
+        onPointerEnter={(event) =>
+          over(event.nativeEvent.pointerType === "mouse")
+        }
         onPointerLeave={() => over(false)}
         onFocus={() => enter(keyboardFocus())}
         onBlur={() => enter(false)}
         style={{
           opacity: lifted && drag.hint ? 0.55 : 1,
-          marginLeft: project ? 0 : nested ? 4 + sizes.indent : 4,
+          marginLeft: project
+            ? 0
+            : touch
+              ? nested
+                ? 32
+                : 12
+              : nested
+                ? 4 + sizes.indent
+                : 4,
           borderRadius: sizes.radius,
-          marginTop: project && index ? 6 : 0,
-          borderLeftWidth: 3,
+          marginTop: project && index ? (touch ? 2 : 6) : 0,
+          borderLeftWidth: touch ? 0 : 3,
           borderLeftColor: current ? colors.accent : "transparent",
           backgroundColor: current
             ? colors.selection
@@ -185,7 +226,7 @@ export function SidebarItem({
               project && (
                 <View
                   style={{
-                    width: sizes.avatar + 8,
+                    width: touch ? sizes.hit : sizes.avatar + 8,
                     alignItems: "center",
                     justifyContent: "center",
                   }}
@@ -224,19 +265,23 @@ export function SidebarItem({
               <>
                 {revealed && !toggle && (
                   <View style={{ ...row, gap: 0 }}>
-                    {project &&
-                      (!sizes.finger ||
-                        !folded ||
-                        !n.total ||
-                        picker === n.key) && (
-                        <Tool
-                          icon="folder"
-                          label={"查看工作区 " + n.name}
-                          selected={picker === n.key}
-                          on={showFolders}
-                        />
-                      )}
-                    {workspace && !workspace.pending && (
+                    {project && (!touch || (expandable && !folded)) && (
+                      <Tool
+                        icon="folder"
+                        label={"查看工作区 " + n.name}
+                        selected={picker === n.key}
+                        on={showFolders}
+                      />
+                    )}
+                    {touch && workspace && !workspace.pending && (
+                      <Tool
+                        icon="more"
+                        label={"工作区操作 " + n.name}
+                        selected={!!panel}
+                        on={openActions}
+                      />
+                    )}
+                    {!touch && workspace && !workspace.pending && (
                       <Tool
                         icon="edit"
                         label={"重命名工作区 " + n.name}
@@ -244,7 +289,7 @@ export function SidebarItem({
                         on={() => setPanel(panel === "rename" ? "" : "rename")}
                       />
                     )}
-                    {workspace && !workspace.pending && (
+                    {!touch && workspace && !workspace.pending && (
                       <Tool
                         icon="archive"
                         label={"归档工作区 " + n.name}
@@ -261,45 +306,84 @@ export function SidebarItem({
                         on={() => nav.folder(workspace)}
                       />
                     )}
-                    <Tool
-                      icon="add"
-                      label={(project ? "新建 · " : "新建会话 · ") + n.name}
-                      disabled={workspace?.pending}
-                      on={() =>
-                        create(
-                          workspace
-                            ? { workspace, name: n.name }
-                            : { project: n },
-                        )
-                      }
-                    />
+                    {(!touch || !workspace) && (
+                      <Tool
+                        icon="add"
+                        label={(project ? "新建 · " : "新建会话 · ") + n.name}
+                        disabled={workspace?.pending}
+                        on={createHere}
+                      />
+                    )}
                   </View>
                 )}
-                <Totals node={n} shown={shown} plain={!!toggle} />
+                {!touch && <Totals node={n} shown={shown} plain={!!toggle} />}
               </>
             )}
           </View>
         )}
       </View>
-      {panel === "rename" && workspace && plain && (
-        <View style={{ marginLeft: 4 }}>
-          <RenameWorkspace
-            workspace={workspace}
-            shown={n.name}
-            close={() => setPanel("")}
-          />
-        </View>
-      )}
-      {panel === "archive" && workspace && plain && (
-        <View style={{ marginLeft: 4 }}>
-          <ArchiveWorkspace
-            machine={hostLabel(hosts, workspace.ref.hostId)}
-            workspace={workspace}
-            shown={n.name}
-            sessions={n.total}
-            close={() => setPanel("")}
-          />
-        </View>
+      {panel && workspace && plain && (
+        <TouchSheet title="工作区" close={closePanel}>
+          {panel === "actions" ? (
+            <View style={{ gap: 4 }}>
+              <T bold lines={3}>
+                {n.name}
+              </T>
+              <T muted size={sizes.secondary} lines={3}>
+                {hostLabel(hosts, workspace.ref.hostId)} · {workspace.directory}
+              </T>
+              <ActionRow
+                label={"新建会话 · " + n.name}
+                on={() => {
+                  closePanel();
+                  createHere();
+                }}
+              >
+                <Icon name="add" color={colors.accentText} />
+                <T color={colors.accentText}>新建会话</T>
+              </ActionRow>
+              <ActionRow
+                label={"打开工作区 " + n.name}
+                on={() => {
+                  closePanel();
+                  nav.folder(workspace);
+                }}
+              >
+                <Icon name="open" color={colors.foreground} />
+                <T>打开工作区</T>
+              </ActionRow>
+              <ActionRow
+                label={"重命名工作区 " + n.name}
+                on={() => setPanel("rename")}
+              >
+                <Icon name="edit" color={colors.foreground} />
+                <T>重命名</T>
+              </ActionRow>
+              <View style={{ height: 1, backgroundColor: colors.border }} />
+              <ActionRow
+                label={"归档工作区 " + n.name}
+                on={() => setPanel("archive")}
+              >
+                <Icon name="archive" color={colors.statusDanger} />
+                <T color={colors.statusDanger}>归档工作区</T>
+              </ActionRow>
+            </View>
+          ) : panel === "rename" ? (
+            <RenameWorkspace
+              workspace={workspace}
+              shown={n.name}
+              close={closePanel}
+            />
+          ) : (
+            <ArchiveWorkspace
+              machine={hostLabel(hosts, workspace.ref.hostId)}
+              workspace={workspace}
+              shown={n.name}
+              sessions={n.total}
+              close={closePanel}
+            />
+          )}
+        </TouchSheet>
       )}
       {edit && target === n.key && (
         <Panel>
@@ -329,17 +413,19 @@ export function SidebarItem({
         </Panel>
       )}
       {picker === n.key && project && (
-        <Workspaces
-          project={n}
-          hosts={hosts}
-          fields={c.fields.folder}
-          currentKey={nav.workspaceKey}
-          close={() => pick("")}
-          open={(workspace) => {
-            pick("");
-            nav.folder(workspace);
-          }}
-        />
+        <TouchSheet title={"工作区 · " + n.name} close={() => pick("")}>
+          <Workspaces
+            project={n}
+            hosts={hosts}
+            fields={c.fields.folder}
+            currentKey={nav.workspaceKey}
+            close={() => pick("")}
+            open={(workspace) => {
+              pick("");
+              nav.folder(workspace);
+            }}
+          />
+        </TouchSheet>
       )}
     </View>
   );

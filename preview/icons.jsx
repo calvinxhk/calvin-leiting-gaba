@@ -130,7 +130,8 @@ export function SidebarRow({ icon, label, onPress, active, trailing }) {
           textAlign: "left",
           background: active ? "#8196b52b" : "none",
           padding: "7px 10px",
-          fontSize: 13,
+          fontSize: "var(--native-label, 13px)",
+          minHeight: "var(--native-hit, 30px)",
         }}
       >
         {Glyph && <Glyph size={15} color="currentColor" />}
@@ -141,3 +142,82 @@ export function SidebarRow({ icon, label, onPress, active, trailing }) {
   );
 }
 export const SidebarSeparator = () => <hr />;
+
+// Preview only. Production sheets and their keyboard handling belong to Paseo.
+export function Modal({ title, open, onOpenChange, children }) {
+  const ref = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (open) dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        onOpenChange(false);
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onOpenChange(false);
+      }}
+      style={{
+        position: "fixed",
+        margin: "auto auto 0",
+        width: "min(100%,520px)",
+        maxWidth: "100%",
+        maxHeight: "84dvh",
+        border: 0,
+        padding: 0,
+        borderRadius: "20px 20px 0 0",
+        color: "inherit",
+        background: "var(--surface)",
+      }}
+    >
+      <div
+        style={{
+          position: "sticky",
+          top: 0,
+          zIndex: 1,
+          background: "var(--surface)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "10px 16px 0",
+          fontSize: 17,
+        }}
+      >
+        <strong>{title}</strong>
+        <button
+          aria-label={"关闭" + title}
+          style={{ width: 44, height: 44, borderRadius: 22 }}
+          onClick={() => onOpenChange(false)}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+Modal.Content = function Content({
+  contentContainerStyle,
+  scrollable = true,
+  children,
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        boxSizing: "border-box",
+        height: scrollable ? undefined : "calc(84dvh - 54px)",
+        ...contentContainerStyle,
+      }}
+    >
+      {children}
+    </div>
+  );
+};
+export { FlatList, TextInput } from "react-native";

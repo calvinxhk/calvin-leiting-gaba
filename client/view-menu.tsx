@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, useWindowDimensions } from "react-native";
 import { densityNames, densityOf, setDensity } from "./density";
 import type { IconName } from "./design";
 import { Icon } from "./icons";
@@ -15,14 +15,18 @@ function Line({
   children: React.ReactNode;
 }) {
   const sizes = useSizes();
+  const { fontScale } = useWindowDimensions();
+  const stacked = sizes.finger && fontScale > 1.1;
   return (
-    <View style={{ ...row, gap: 8 }}>
-      <View style={{ width: sizes.control * 3.4 }}>
+    <View style={stacked ? { gap: 4 } : { ...row, gap: 8 }}>
+      <View style={stacked ? undefined : { width: sizes.control * 3.4 }}>
         <T muted size={sizes.control}>
           {label}
         </T>
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+      <View style={stacked ? undefined : { flex: 1, minWidth: 0 }}>
+        {children}
+      </View>
     </View>
   );
 }
@@ -67,7 +71,7 @@ function More({
       <Icon name={icon} color={colors.foregroundMuted} />
       <T size={sizes.control}>{label}</T>
       <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
-        <T muted size={sizes.secondary}>
+        <T muted size={sizes.secondary} lines={sizes.finger ? 2 : 1}>
           {summary}
         </T>
       </View>
@@ -100,9 +104,9 @@ export function ViewMenu({
     <View
       style={{
         gap: 8,
-        padding: 8,
+        padding: sizes.finger ? 0 : 8,
         borderRadius: sizes.radius + 2,
-        borderWidth: 1,
+        borderWidth: sizes.finger ? 0 : 1,
         borderColor: colors.border,
         backgroundColor: colors.surface0,
       }}
