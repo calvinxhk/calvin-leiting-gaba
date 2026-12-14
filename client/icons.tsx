@@ -83,6 +83,7 @@ export function Tool({
         justifyContent: "center",
         minHeight: sizes.hit,
         minWidth: sizes.hit,
+        maxWidth: caption ? "100%" : undefined,
         paddingHorizontal: caption ? 6 : 0,
         borderRadius: sizes.radius,
         borderWidth: 1,

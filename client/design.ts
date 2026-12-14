@@ -88,6 +88,7 @@ export const icons = {
   person: "UserRound",
   visible: "Eye",
   hidden: "EyeOff",
+  left: "ChevronLeft",
   right: "ChevronRight",
   down: "ChevronDown",
   open: "ArrowUpRight",

@@ -297,7 +297,7 @@ export function Hero({
   const [focused, focus] = useState("");
   const cooling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const line = fleetLine(fleet);
-  const tile = narrow ? 50 : 64;
+  const tile = narrow ? 50 : 54;
   const { fontScale, width } = useWindowDimensions();
   const largeType = narrow && sizes.finger && (fontScale > 1.15 || width < 320);
 
@@ -368,8 +368,8 @@ export function Hero({
   const banner = {
     borderRadius: 18,
     overflow: "hidden",
-    padding: narrow ? 14 : 20,
-    gap: narrow ? 12 : 16,
+    padding: narrow ? 14 : 15,
+    gap: narrow ? 12 : 10,
     backgroundColor: storm.deep,
     backgroundImage: `linear-gradient(135deg, ${storm.deep} 0%, ${storm.mid} 64%, #4B31BD 100%)`,
   } as object;
@@ -490,8 +490,8 @@ export function Hero({
               adjustsFontSizeToFit
               style={{
                 color: storm.paper,
-                fontSize: narrow ? 24 : 32,
-                lineHeight: narrow ? 32 : 42,
+                fontSize: narrow ? 24 : 28,
+                lineHeight: narrow ? 32 : 35,
                 fontWeight: "900",
                 fontStyle: "italic",
                 letterSpacing: narrow ? 3 : 5,
@@ -601,10 +601,14 @@ export function Hero({
               onBlur={() => focus("")}
               style={({ pressed }) => ({
                 flexGrow: 1,
-                flexBasis: largeType ? "45%" : narrow ? "21%" : 92,
-                minHeight: sizes.finger ? 52 : undefined,
-                paddingVertical: narrow ? 7 : 9,
-                paddingHorizontal: narrow ? 4 : 12,
+                flexBasis: largeType ? "45%" : "21%",
+                flexDirection: narrow ? "column" : "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: narrow ? 0 : 8,
+                minHeight: sizes.finger ? 52 : 42,
+                paddingVertical: narrow ? 7 : 5,
+                paddingHorizontal: narrow ? 4 : 6,
                 borderRadius: 12,
                 borderWidth: 1,
                 borderColor: chosen ? storm.bolt : frame(gauge.name),
@@ -620,7 +624,7 @@ export function Hero({
               <Text
                 style={{
                   color: gauge.loud && gauge.count ? storm.bolt : storm.paper,
-                  fontSize: narrow ? 20 : 24,
+                  fontSize: narrow ? 20 : 22,
                   textAlign: narrow ? "center" : "left",
                   lineHeight: narrow ? 26 : 30,
                   fontWeight: "800",
@@ -643,30 +647,32 @@ export function Hero({
           );
         })}
       </View>
-      <View style={{ ...row, gap: 6 }}>
-        <View
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: 4,
-            backgroundColor:
-              hostsOnline && hostsOnline === hostsTotal
-                ? "#5BE49B"
-                : storm.bolt,
-          }}
-        />
-        <Text
-          style={{
-            flexShrink: 1,
-            color: storm.haze,
-            fontSize: sizes.secondary,
-          }}
-        >
-          {hostsTotal
-            ? hostsOnline + "/" + hostsTotal + " 台主机在线 · 点闪电试试连击"
-            : "还没有登记主机"}
-        </Text>
-      </View>
+      {narrow && (
+        <View style={{ ...row, gap: 6 }}>
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 4,
+              backgroundColor:
+                hostsOnline && hostsOnline === hostsTotal
+                  ? "#5BE49B"
+                  : storm.bolt,
+            }}
+          />
+          <Text
+            style={{
+              flexShrink: 1,
+              color: storm.haze,
+              fontSize: sizes.secondary,
+            }}
+          >
+            {hostsTotal
+              ? hostsOnline + "/" + hostsTotal + " 台主机在线 · 点闪电试试连击"
+              : "还没有登记主机"}
+          </Text>
+        </View>
+      )}
     </View>
   );
 }

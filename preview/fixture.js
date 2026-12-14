@@ -33,6 +33,13 @@ export const ref = (kind, hostId, id) => ({
   id,
   key: JSON.stringify([kind, hostId, id]),
 });
+// Keep the offline sample useful on any date. Only the most recent
+// activity of a session is available to the real plugin.
+const sampleTime = Date.now();
+const minutesAgo = [
+  4, 13, 22, 36, 51, 75, 132, 190, 270, 339, 401, 480, 660, 820, 1190, 1520,
+  2800, 5300,
+];
 let ws = [];
 let agents = [];
 for (let i = 0; i < 6; i++)
@@ -81,8 +88,11 @@ for (let i = 0; i < 6; i++)
         backgroundWork: { count: 0 },
         parentAgentId: j === 3 ? "parent" : null,
         cwd: directory,
-        createdAt: "2026-12-03T03:30:00Z",
-        lastActivityAt: "2026-12-14T0" + j + ":30:00Z",
+        createdAt: new Date(sampleTime - 10 * 86400000).toISOString(),
+        lastActivityAt: new Date(
+          sampleTime -
+            60000 * minutesAgo[(i * 5 + h * 3 + j * 7) % minutesAgo.length],
+        ).toISOString(),
       });
     }
   }
