@@ -1,0 +1,160 @@
+import React, { useState } from "react";
+import { Pressable, View } from "react-native";
+import { densityNames, densityOf, setDensity } from "./density";
+import type { IconName } from "./design";
+import { Icon } from "./icons";
+import type { Config } from "./model";
+import type { Tab } from "./settings";
+import { Segmented, T, keyboardFocus, row, useColors, useSizes } from "./ui";
+
+function Line({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  const sizes = useSizes();
+  return (
+    <View style={{ ...row, gap: 8 }}>
+      <View style={{ width: sizes.control * 3.4 }}>
+        <T muted size={sizes.control}>
+          {label}
+        </T>
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+    </View>
+  );
+}
+
+function More({
+  icon,
+  label,
+  summary,
+  on,
+}: {
+  icon: IconName;
+  label: string;
+  summary: string;
+  on: () => void;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const [hovered, hover] = useState(false);
+  const [focused, focus] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label + " · " + summary}
+      onPress={on}
+      onHoverIn={() => hover(true)}
+      onHoverOut={() => hover(false)}
+      onFocus={() => focus(keyboardFocus())}
+      onBlur={() => focus(false)}
+      style={({ pressed }) => ({
+        ...row,
+        gap: 8,
+        minHeight: sizes.row,
+        paddingHorizontal: 6,
+        borderRadius: sizes.radius,
+        borderWidth: 1,
+        borderColor: focused ? colors.accentText : "transparent",
+        backgroundColor: hovered ? colors.surface2 : undefined,
+        cursor: "pointer",
+        opacity: pressed ? 0.65 : 1,
+      })}
+    >
+      <Icon name={icon} color={colors.foregroundMuted} />
+      <T size={sizes.control}>{label}</T>
+      <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
+        <T muted size={sizes.secondary}>
+          {summary}
+        </T>
+      </View>
+      <Icon name="right" color={colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+// The whole view menu in one place: the two choices people change often are
+// set right here, and the rest is one press further.
+export function ViewMenu({
+  config,
+  save,
+  hidden,
+  open,
+}: {
+  config: Config;
+  save: (next: Config) => void;
+  // Projects the user has hidden in the hosts now in view.
+  hidden: number;
+  open: (tab: Tab) => void;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const density = densityOf(config);
+  const tuned = Object.keys(config.rowFields).length;
+  const grouped =
+    Object.keys(config.mapping).length + Object.keys(config.collections).length;
+  return (
+    <View
+      style={{
+        gap: 8,
+        padding: 8,
+        borderRadius: sizes.radius + 2,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface0,
+      }}
+    >
+      <Line label="信息量">
+        <Segmented
+          label="每行显示多少信息"
+          value={density}
+          change={(next) => save(setDensity(config, next))}
+          options={densityNames.map((value) => ({ value, label: value }))}
+        />
+      </Line>
+      <Line label="工作区">
+        <Segmented
+          label="工作区层级"
+          value={config.workspaceView}
+          change={(workspaceView) => save({ ...config, workspaceView })}
+          options={[
+            { value: "auto", label: "分层" },
+            { value: "flat", label: "平铺" },
+          ]}
+        />
+      </Line>
+      <View style={{ height: 1, backgroundColor: colors.border }} />
+      <View>
+        <More
+          icon={hidden ? "hidden" : "visible"}
+          label="项目显隐"
+          summary={hidden ? hidden + " 个已隐藏" : "全部显示"}
+          on={() => open("项目")}
+        />
+        <More
+          icon="lower"
+          label="排序"
+          summary={"会话按" + config.sort.agent}
+          on={() => open("排序")}
+        />
+        <More
+          icon="id"
+          label="字段"
+          summary={
+            (density ?? "自定义") + (tuned ? " · " + tuned + " 行单独设置" : "")
+          }
+          on={() => open("字段")}
+        />
+        <More
+          icon="folder"
+          label="归组"
+          summary={grouped ? grouped + " 条规则" : "按项目名"}
+          on={() => open("归组")}
+        />
+      </View>
+    </View>
+  );
+}

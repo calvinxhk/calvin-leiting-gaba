@@ -18,7 +18,6 @@ export const fields = {
   product: ["主机数", "工作区数", "会话数", "待处理", "执行中"],
   host: ["工作区数", "会话数", "待处理", "执行中", "主机 ID"],
   folder: [
-    "路径",
     "分支",
     "标签",
     "置顶",
@@ -26,12 +25,17 @@ export const fields = {
     "会话数",
     "最近提问",
     "原项目",
+    "工作区 ID",
   ],
   agent: [
     "状态",
     "提供方",
     "模型",
     "活动时间",
+    "工作区",
+    "分支",
+    "始终显示主机",
+    "创建时间",
     "会话 ID",
     "模式",
     "子会话",
@@ -40,7 +44,7 @@ export const fields = {
   ],
 };
 export const levels = {
-  product: "产品",
+  product: "项目",
   host: "主机",
   folder: "工作区",
   agent: "会话",
@@ -56,28 +60,24 @@ export const sorts = [
 ] as const;
 const names = z.array(z.string());
 const order = z.enum(sorts);
-const filterSchema = z.object({
-  q: z.string(),
-  hosts: names,
-  states: z.array(z.enum(Object.keys(states) as [State, ...State[]])),
-  tag: z.string(),
-  provider: z.string(),
-  roots: z.boolean(),
-  pinned: z.boolean(),
-  background: z.boolean(),
-});
-export type Filter = z.infer<typeof filterSchema>;
-export const blank: Filter = {
-  q: "",
-  hosts: [],
-  states: [],
-  tag: "",
-  provider: "",
-  roots: false,
-  pinned: false,
-  background: false,
-};
 export const schema = z.object({
+  // Paseo identities are stable across connection and label changes.
+  hostScope: z.string().default(""),
+  hostProfiles: z
+    .record(
+      z.string(),
+      z.object({
+        alias: z.string().default(""),
+        note: z.string().default(""),
+        pinned: z.boolean().default(false),
+      }),
+    )
+    .default({}),
+  workspaceView: z.enum(["auto", "flat"]).default("auto"),
+  // These preferences follow the visible project group, across hosts.
+  projectVisibility: z.record(z.string(), z.boolean()).default({}),
+  hideEmptyProjects: z.boolean().default(false),
+  projectCreators: z.record(z.string(), z.string()).default({}),
   collections: z.record(z.string(), z.string()).default({}),
   mapping: z.record(z.string(), z.string()).default({}),
   sort: z
@@ -85,7 +85,7 @@ export const schema = z.object({
     .default({
       product: "名称",
       host: "名称",
-      folder: "最近活动",
+      folder: "名称",
       agent: "待处理优先",
     }),
   manual: z.record(z.string(), names).default({}),
@@ -98,9 +98,6 @@ export const schema = z.object({
       folder: ["分支", "标签", "会话数"],
       agent: ["状态", "提供方", "活动时间"],
     }),
-  presets: z
-    .array(z.object({ name: z.string(), filter: filterSchema }))
-    .default([]),
   fold: z.record(z.string(), z.boolean()).default({}),
 });
 export type Config = z.infer<typeof schema>;
@@ -118,7 +115,11 @@ export type W = Pick<
   | "lastPromptAt"
   | "indicatorLabel"
   | "background"
->;
+> & {
+  project?: PluginWorkspaceSnapshot["project"];
+  kind?: PluginWorkspaceSnapshot["kind"];
+  pending?: boolean;
+};
 export type A = Pick<
   PluginAgentSnapshot,
   | "ref"
@@ -129,6 +130,7 @@ export type A = Pick<
   | "model"
   | "attentionReason"
   | "requiresAttention"
+  | "createdAt"
   | "lastActivityAt"
   | "parentAgentId"
   | "background"
@@ -137,6 +139,21 @@ export type A = Pick<
   | "cwd"
 >;
 export type Host = PluginHostSummary;
+export function hostLabel(hosts: readonly Host[], id: string) {
+  const host = hosts.find((item) => item.serverId === id);
+  if (!host) return id;
+  const others = hosts.filter(
+    (item) => item.label === host.label && item.serverId !== id,
+  );
+  if (!others.length) return host.label;
+  let length = 6;
+  while (
+    length < id.length &&
+    others.some((item) => item.serverId.slice(-length) === id.slice(-length))
+  )
+    length++;
+  return host.label + " · " + id.slice(-length);
+}
 export function classify(a: A): State {
   if (a.attentionReason === "permission" && a.requiresAttention)
     return "permission";
@@ -150,11 +167,9 @@ export function classify(a: A): State {
   return a.attentionReason === "finished" ? "finished" : "idle";
 }
 export function product(w: W, c: Config) {
+  // A workspace name can be a prompt. Never promote it to a project name.
   return (
-    c.mapping[w.ref.key] ||
-    w.projectDisplayName.trim() ||
-    w.name ||
-    "未命名产品"
+    c.mapping[w.ref.key]?.trim() || w.projectDisplayName?.trim() || "未分组"
   );
 }
 export const title = (a: A) => a.title?.trim() || a.ref.id;
@@ -169,10 +184,41 @@ export type NodeRow = {
   time: number;
   need: number;
   folders?: W[];
+  collection?: string;
   w?: W;
   a?: A;
   h?: Host;
 };
+export function shortWorkspaceId(id: string) {
+  return id.length > 10 ? id.slice(-6) : id;
+}
+
+// Paseo can use the first prompt as the workspace title. Prefer a distinct
+// folder label in the workspace picker when that prompt is already a session.
+export function workspaceLabel(workspace: W, matchesSession: boolean) {
+  const label = folderTitle(workspace);
+  if (!matchesSession) return label;
+  const basename = workspace.directory.split(/[\\/]/).filter(Boolean).pop();
+  return (
+    [workspace.name?.trim(), basename].find(
+      (value) => value && value !== label,
+    ) || "工作区"
+  );
+}
+
+// Keep the actual workspace even when several workspaces share a collection.
+export function sessionLocation(session: NodeRow, config: Config) {
+  const workspace = session.w!;
+  const label = folderTitle(workspace);
+  return {
+    group: product(workspace, config),
+    project: workspace.projectDisplayName?.trim() || "",
+    workspace: workspaceLabel(workspace, label === session.name),
+    directory: workspace.directory,
+    branch: workspace.branch,
+  };
+}
+
 function row(key: string, name: string, level: Level): NodeRow {
   return {
     key,
@@ -192,19 +238,55 @@ function row(key: string, name: string, level: Level): NodeRow {
     need: 0,
   };
 }
-export const includes = (value: string, q: string) =>
-  value.toLowerCase().includes(q.trim().toLowerCase());
+function addCounts(parent: NodeRow, child: NodeRow) {
+  for (const state of Object.keys(states) as State[])
+    parent.counts[state] += child.counts[state];
+  parent.total += child.total;
+  parent.time = Math.max(parent.time, child.time);
+  parent.need += child.need;
+}
+export function branchRow(
+  key: string,
+  name: string,
+  level: Level,
+  children: NodeRow[],
+) {
+  const branch = row(key, name, level);
+  branch.children = children;
+  for (const item of children) addCounts(branch, item);
+  return branch;
+}
 function summarize(r: NodeRow, c: Config) {
-  const arr = r.children;
-  if (!arr.length) return;
-  for (const child of arr) {
+  for (const child of r.children) {
     summarize(child, c);
-    for (const k of Object.keys(states) as State[])
-      r.counts[k] += child.counts[k];
-    r.total += child.total;
-    r.time = Math.max(r.time, child.time);
-    r.need += child.need;
+    addCounts(r, child);
   }
+  sortChildren(r, c);
+}
+
+export function projectVisible(project: NodeRow, config: Config) {
+  return (
+    config.projectVisibility[project.key] ??
+    (!config.hideEmptyProjects || project.total > 0)
+  );
+}
+
+// Project settings need the complete tree even when the user hides every project.
+// Reuse the ordered branches and recalculate only the visible root's totals.
+export function visibleRoot(root: NodeRow, config: Config) {
+  const projects = root.children.filter((project) =>
+    projectVisible(project, config),
+  );
+  if (projects.length === root.children.length) return root;
+  const result = row(root.key, root.name, root.level);
+  result.children = projects;
+  for (const project of projects) addCounts(result, project);
+  return result;
+}
+
+export function sortChildren(r: NodeRow, c: Config) {
+  const arr = r.children;
+  if (arr.length < 2) return;
   const sort = c.sort[arr[0].level];
   const rank = new Map(c.manual[r.key]?.map((key, i) => [key, i]));
   arr.sort(
@@ -226,23 +308,13 @@ function summarize(r: NodeRow, c: Config) {
       a.key.localeCompare(b.key),
   );
 }
-export function build(
-  hosts: readonly Host[],
-  ws: W[],
-  agents: A[],
-  c: Config,
-  f: Filter,
-) {
+export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
   const online = new Map(
     hosts
-      .filter(
-        (h) =>
-          h.status === "online" &&
-          (!f.hosts.length || f.hosts.includes(h.serverId)),
-      )
-      .map((h) => [h.serverId, h]),
+      .filter((host) => host.status === "online")
+      .map((host) => [host.serverId, host]),
   );
-  const root = row("root", "全部产品", "product");
+  const root = row("root", "全部项目", "product");
   const nodes = new Map<string, NodeRow>();
   function add(parent: NodeRow, key: string, name: string, l: Level) {
     let n = nodes.get(key);
@@ -260,10 +332,7 @@ export function build(
       !online.has(a.ref.hostId) ||
       a.ref.hostId !== a.workspace.hostId ||
       seen.has(a.ref.key) ||
-      (!f.background && a.background) ||
-      (f.roots && a.parentAgentId) ||
-      (f.states.length && !f.states.includes(classify(a))) ||
-      !includes(a.provider, f.provider)
+      a.background
     )
       continue;
     seen.add(a.ref.key);
@@ -282,8 +351,10 @@ export function build(
       const a = list[0];
       pending.push({
         ref: a.workspace,
+        pending: true,
+        project: undefined,
         name: "待同步工作区",
-        projectDisplayName: "未关联产品",
+        projectDisplayName: "",
         projectRootPath: "",
         title: null,
         branch: null,
@@ -295,44 +366,14 @@ export function build(
         indicatorLabel: null,
       });
     }
+  const seenFolders = new Set<string>();
   for (const w of [...ws, ...pending]) {
     const h = online.get(w.ref.hostId);
-    if (
-      !h ||
-      (!f.background && w.background) ||
-      (f.pinned && !w.pinnedAt) ||
-      (f.tag.trim() && !w.labels.some((s) => includes(s, f.tag)))
-    )
-      continue;
+    if (!h || w.background || seenFolders.has(w.ref.key)) continue;
+    seenFolders.add(w.ref.key);
     const p = product(w, c),
-      collection = c.collections[w.ref.key],
-      match = includes(
-        [
-          p,
-          collection,
-          h.label,
-          h.serverId,
-          folderTitle(w),
-          w.projectDisplayName,
-          w.directory,
-          w.branch,
-          ...w.labels,
-        ].join(" "),
-        f.q,
-      );
-    const list = (grouped.get(w.ref.key) || []).filter(
-      (a) =>
-        match ||
-        includes(
-          [title(a), a.ref.id, a.provider, a.model, a.cwd].join(" "),
-          f.q,
-        ),
-    );
-    if (
-      !list.length &&
-      (!match || f.states.length || f.provider.trim() || f.roots)
-    )
-      continue;
+      collection = c.collections[w.ref.key];
+    const list = grouped.get(w.ref.key) || [];
     const pr = add(root, JSON.stringify([p]), p, "product");
     const host = add(pr, JSON.stringify([p, h.serverId]), h.label, "host");
     host.h = h;
@@ -344,6 +385,7 @@ export function build(
       collection || folderTitle(w),
       "folder",
     );
+    if (collection) folder.collection = collection;
     if (!folder.folders) folder.folders = [];
     folder.folders.push(w);
     folder.w ??= w;
@@ -351,7 +393,7 @@ export function build(
     for (const a of list) {
       const item = add(folder, "a:" + a.ref.key, title(a), "agent");
       item.a = a;
-      item.folders = [w];
+      item.w = w;
       const st = classify(a);
       item.counts[st] = 1;
       item.total = 1;

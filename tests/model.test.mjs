@@ -3,13 +3,39 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 const { outputFiles } = await bundle({
-  entryPoints: ["client/model.ts"],
+  stdin: {
+    contents:
+      'export * from "./client/model"; export * from "./client/sidebar"; export * from "./client/project-preferences"; export * from "./client/workspace-info";',
+    resolveDir: process.cwd(),
+  },
   write: false,
   bundle: true,
   platform: "node",
   format: "esm",
 });
-const { build, blank, schema, move, classify, tasks } = await import(
+const {
+  build,
+  narrowRoot,
+  sessionMatcher,
+  sidebarRows,
+  expandProject,
+  selectedProject,
+  projectVisible,
+  visibleRoot,
+  setProjectVisible,
+  setProjectCreator,
+  toggleEmptyProjects,
+  showAllProjects,
+  schema,
+  move,
+  classify,
+  tasks,
+  hostLabel,
+  workspaceLabel,
+  workspaceCount,
+  workspaceGroups,
+  sessionLocation,
+} = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -38,10 +64,10 @@ const agents = ws.map((w, i) => ({
   requiresAttention: i === 1,
   lastActivityAt: "2026-01-01",
 }));
-const run = (filter = {}, c = {}, as = agents) =>
-  build(hosts, ws, as, { ...defaults, ...c }, { ...blank, ...filter });
+const run = (c = {}, as = agents) =>
+  build(hosts, ws, as, { ...defaults, ...c });
 test("不同主机同名同 ID、离线缓存、重复快照", () => {
-  const root = run({}, {}, [...agents, ...agents]);
+  const root = run({}, [...agents, ...agents]);
   assert.equal(root.total, 3);
   assert.equal(root.need, 1);
   assert.equal(root.children[0].children.length, 2);
@@ -57,39 +83,43 @@ test("不同主机同名同 ID、离线缓存、重复快照", () => {
       ws,
       agents,
       defaults,
-      blank,
     ).total,
     4,
   );
 });
-test("组合条件、子任务和后台任务", () => {
-  assert.equal(
-    run({
-      q: "task",
-      tag: "we",
-      roots: true,
-      pinned: true,
-      provider: "cla",
-      states: ["permission"],
-      hosts: ["b"],
-    }).total,
-    1,
-  );
-  assert.equal(run({ hosts: ["c"] }).total, 0);
-  assert.equal(run({ q: "alpha", provider: "CODEX" }).total, 1);
+test("保留子会话，隐藏后台助手和后台工作区，忽略重复工作区", () => {
   const extra = [
     { ...agents[0], background: true },
     { ...agents[1], parentAgentId: "parent" },
   ];
-  assert.equal(run({ roots: true }, {}, extra).total, 0);
-  assert.equal(run({ background: true }, {}, extra).total, 2);
+  assert.equal(run({}, extra).total, 1);
+  assert.equal(
+    build(hosts, [{ ...ws[1], background: true }], extra, defaults).total,
+    0,
+  );
+  assert.equal(build(hosts, [...ws, ...ws], agents, defaults).total, 3);
+});
+test("本机只保留当前视图配置，旧版预设在读取时丢弃且不影响列表", () => {
+  const presets = [
+    {
+      name: "只看一台",
+      filter: { q: "不存在", hosts: ["a"], states: ["permission"] },
+    },
+  ];
+  const saved = schema.parse({ presets, hostScope: "a", 旧字段: true });
+  assert.equal("presets" in saved, false);
+  assert.equal("旧字段" in saved, false);
+  assert.deepEqual(Object.keys(saved).sort(), Object.keys(defaults).sort());
+  assert.equal(saved.hostScope, "a");
+  assert.equal(run(schema.parse({ presets })).total, 3);
+  assert.equal(run(schema.parse({ presets })).children[0].children.length, 2);
 });
 test("跨项目归组，集合在主机内合并，不改变源数据", () => {
   const c = {
     mapping: { "a:dir2": "alpha" },
     collections: { "a:dir": "one", "a:dir2": "one", "b:dir": "one" },
   };
-  const root = run({}, c);
+  const root = run(c);
   assert.equal(root.children.length, 1);
   const [a, b] = root.children[0].children;
   assert.equal(a.children.length, 1);
@@ -97,37 +127,26 @@ test("跨项目归组，集合在主机内合并，不改变源数据", () => {
   assert.equal(a.total, 2);
   assert.equal(b.total, 1);
   assert.equal(ws[3].projectDisplayName, "other");
-  assert.equal(run({ q: "one" }, c).total, 3);
+  assert.equal(root.total, 3);
 });
 test("保留尚未取得工作区的会话，拒绝错主机", () => {
-  assert.equal(build(hosts, [], agents, defaults, blank).total, 3);
-  assert.equal(run({}, {}, [{ ...agents[0], workspace: ws[1].ref }]).total, 0);
+  assert.equal(build(hosts, [], agents, defaults).total, 3);
+  assert.equal(run({}, [{ ...agents[0], workspace: ws[1].ref }]).total, 0);
 });
-test("状态与筛选持久化", () => {
-  for (const s of [
-    "permission",
-    "error",
-    "running",
-    "finished",
-    "idle",
-    "closed",
-  ]) {
-    const cfg = { presets: [{ name: s, filter: { ...blank, states: [s] } }] };
-    assert.deepEqual(schema.parse(cfg).presets, cfg.presets);
-  }
+test("区分本轮结束与已处理的授权", () => {
   assert.equal(
     classify({ ...agents[1], attentionReason: "finished" }),
     "finished",
   );
   assert.equal(classify({ ...agents[1], requiresAttention: false }), "idle");
 });
-test("自定义排序和筛选下移动，隐藏项位置不变", () => {
+test("自定义排序移动时保留离线条目的位置", () => {
   const root = run(),
     [a, b] = root.children;
   const c = move(defaults, root, b, -1);
-  assert.equal(run({}, c).children[0].key, b.key);
+  assert.equal(run(c).children[0].key, b.key);
   const x = { ...c, manual: { root: [b.key, "hidden", a.key] } };
-  assert.deepEqual(move(x, run({}, x), a, -1).manual.root, [
+  assert.deepEqual(move(x, run(x), a, -1).manual.root, [
     a.key,
     "hidden",
     b.key,
@@ -151,9 +170,522 @@ test("50 台主机、1000 个工作区、10000 个会话汇总", () => {
     })),
   );
   const start = performance.now(),
-    root = build(fleet, folders, list, defaults, blank);
+    root = build(fleet, folders, list, defaults);
   console.log("仅数据汇总毫秒", Math.round(performance.now() - start));
   assert.equal(root.total, 10000);
   assert.equal(root.children.length, 20);
   assert.equal(root.children[0].children.length, 50);
+});
+
+test("会话操作区分同名主机，主机不可见时保留原 ID", () => {
+  assert.equal(hostLabel(hosts, "a"), "主机 · a");
+  assert.equal(hostLabel(hosts, "b"), "主机 · b");
+  assert.equal(hostLabel([hosts[0]], "a"), "主机");
+  assert.equal(hostLabel(hosts, "unknown"), "unknown");
+});
+
+test("工作区与会话同名时只在会话显示提问，不改原始数据", () => {
+  const title = "把这份设计整理成开发计划";
+  const original = { ...ws[0], title };
+  const node = build(hosts, [original], [{ ...agents[0], title }], defaults)
+    .children[0].children[0].children[0];
+  assert.equal(workspaceLabel(node.w, true), "folder0");
+  assert.equal(node.children[0].name, title);
+  assert.equal(original.title, title);
+  assert.equal(
+    workspaceLabel(
+      { ...original, name: title, directory: "C:\\projects\\notes" },
+      true,
+    ),
+    "notes",
+  );
+  assert.equal(
+    workspaceLabel(
+      { ...original, name: title, directory: "/tmp/my-notes/" },
+      true,
+    ),
+    "my-notes",
+  );
+  assert.equal(
+    workspaceLabel({ ...original, title: "自定义标题" }, false),
+    "自定义标题",
+  );
+});
+
+test("定位当前会话时沿用两层原有顺序，手动折叠后标记移到项目", () => {
+  const root = run();
+  const config = {
+    ...defaults,
+    fold: Object.fromEntries(
+      root.children.map((project) => [project.key, true]),
+    ),
+  };
+  const before = structuredClone(config);
+  const selection = { agentKey: "a:two" };
+  const lines = sidebarRows(root, config, selection);
+  assert.deepEqual(
+    lines.map(({ n }) => [n.level, n.name]),
+    [
+      ["product", "alpha"],
+      ["product", "other"],
+      ["agent", "task3"],
+    ],
+  );
+  assert.equal(lines[1].folded, false);
+  assert.equal(lines[2].current, true);
+  assert.equal(lines[2].showHost, false);
+  assert.deepEqual(config, before);
+  const hidden = sidebarRows(root, config, selection, new Set());
+  assert.deepEqual(
+    hidden.map(({ n, current }) => [n.name, current]),
+    [
+      ["alpha", false],
+      ["other", true],
+    ],
+  );
+});
+
+test("平铺时同 ID 跨主机按完整引用定位，切换会话后只标记新的当前条目", () => {
+  const defaults = schema.parse({ workspaceView: "flat" });
+  const root = run();
+  for (const key of ["a:one", "b:one"]) {
+    const lines = sidebarRows(root, defaults, {
+      agentKey: key,
+      workspaceKey: "a:dir2",
+    });
+    assert.deepEqual(
+      lines.filter((line) => line.current).map((line) => line.n.a.ref.key),
+      [key],
+    );
+    assert.deepEqual(
+      lines.map(({ n }) => n.name),
+      ["alpha", "task1", "task0", "other"],
+    );
+    assert.equal(lines[1].showHost, true);
+    assert.deepEqual(
+      lines.map((line) => line.n.level),
+      ["product", "agent", "agent", "product"],
+    );
+  }
+  const lines = sidebarRows(root, defaults, { workspaceKey: "b:dir" });
+  assert.equal(lines[0].current, true);
+  assert.equal(lines[0].folded, false);
+  assert.equal(lines[1].n.name, "task1");
+  assert.equal(lines[1].current, false);
+  assert.equal(
+    sidebarRows(root, defaults, { agentKey: "missing" }).some(
+      (line) => line.current,
+    ),
+    false,
+  );
+});
+
+test("不同主机和工作区共享手动排序，点击会话后保持保存的顺序", () => {
+  const config = {
+    ...defaults,
+    workspaceView: "flat",
+    mapping: { "a:dir2": "alpha" },
+  };
+  const root = run(config);
+  const lines = sidebarRows(root, config, { agentKey: "a:two" });
+  assert.deepEqual(
+    lines.map((line) => line.n.name),
+    ["alpha", "task1", "task0", "task3"],
+  );
+  const last = lines[3];
+  const next = move(config, last.parent, last.n, -1);
+  const updated = run(next);
+  for (const agentKey of ["a:two", "b:one", "a:one"]) {
+    const changed = sidebarRows(updated, next, { agentKey });
+    assert.deepEqual(
+      changed.map((line) => line.n.name),
+      ["alpha", "task1", "task3", "task0"],
+    );
+    assert.equal(changed.find((line) => line.current).n.a.ref.key, agentKey);
+  }
+});
+
+test("当前工作区没有会话时仅标记项目，保留可打开的原始工作区", () => {
+  const root = run({}, []);
+  const lines = sidebarRows(root, defaults, { workspaceKey: "a:dir2" });
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1].current, true);
+  assert.equal(lines[1].folded, true);
+  assert.deepEqual(lines[1].n.children[0].children[0].folders, [ws[3]]);
+});
+
+test("旧配置默认全部可见；隐藏跨主机项目后统计与侧栏、概览一致，原始数据可恢复", () => {
+  const original = run();
+  const [first, second] = original.children;
+  assert.equal(visibleRoot(original, defaults), original);
+  const next = setProjectVisible(defaults, first, false);
+  const visible = visibleRoot(original, next);
+  assert.deepEqual(visible.children, [second]);
+  assert.equal(visible.need, 0);
+  assert.equal(visible.total, 1);
+  assert.deepEqual(visible.counts, second.counts);
+  assert.equal(visible.time, second.time);
+  assert.deepEqual(
+    tasks(visible).map((item) => item.a.ref.key),
+    ["a:two"],
+  );
+  assert.equal(original.total, 3);
+  assert.deepEqual(defaults.projectVisibility, {});
+  const restored = schema.parse(JSON.parse(JSON.stringify(next)));
+  assert.equal(projectVisible(first, restored), false);
+  assert.equal(visibleRoot(original, showAllProjects(restored)), original);
+});
+
+test("自动隐藏空项目，出现会话时重新显示；单项显隐优先于自动规则", () => {
+  const empty = run({}, agents.slice(0, 2));
+  const project = empty.children[1];
+  assert.equal(project.total, 0);
+  const auto = toggleEmptyProjects(defaults);
+  assert.equal(visibleRoot(empty, auto).children.length, 1);
+  assert.equal(visibleRoot(run(), auto).children.length, 2);
+  const shown = setProjectVisible(auto, project, true);
+  assert.equal(visibleRoot(empty, shown).children.length, 2);
+  assert.deepEqual(toggleEmptyProjects(shown).projectVisibility, {});
+  const hidden = setProjectVisible(defaults, project, false);
+  assert.equal(visibleRoot(run(), hidden).children.length, 1);
+  assert.equal(
+    visibleRoot(run(), toggleEmptyProjects(hidden)).children.length,
+    1,
+  );
+  assert.equal(visibleRoot(empty, showAllProjects(auto)), empty);
+});
+
+test("隐藏当前项目后可通过完整数据找到并单独恢复，其他项目保持隐藏", () => {
+  const root = run();
+  const selection = { agentKey: "b:one" };
+  const hidden = root.children.reduce(
+    (prev, node) => setProjectVisible(prev, node, false),
+    defaults,
+  );
+  const none = visibleRoot(root, hidden);
+  assert.equal(none.total, 0);
+  assert.equal(none.need, 0);
+  assert.ok(Object.values(none.counts).every((count) => count === 0));
+  assert.deepEqual(sidebarRows(none, hidden, selection), []);
+  const selected = selectedProject(root.children, selection);
+  assert.equal(selected.name, "alpha");
+  const restored = setProjectVisible(hidden, selected, true);
+  const partial = visibleRoot(root, restored);
+  assert.equal(partial.children.length, 1);
+  assert.equal(
+    sidebarRows(partial, restored, selection).find((line) => line.current).n.a
+      .ref.key,
+    "b:one",
+  );
+  assert.equal(visibleRoot(root, showAllProjects(restored)), root);
+});
+
+test("创建者由本机按项目名标注，可修改和移除，切换可见性不改标注、排序和归组", () => {
+  const project = run().children[0];
+  const key = project.key;
+  const config = schema.parse({
+    fold: { [key]: true },
+    manual: { root: [key] },
+    mapping: { "b:dir": "alpha" },
+  });
+  const labeled = setProjectCreator(config, key, "  小林  ");
+  const hidden = setProjectVisible(labeled, project, false);
+  const restored = showAllProjects(
+    schema.parse(JSON.parse(JSON.stringify(hidden))),
+  );
+  assert.deepEqual(restored.projectCreators, { [key]: "小林" });
+  assert.deepEqual(restored.fold, config.fold);
+  assert.deepEqual(restored.manual, config.manual);
+  assert.deepEqual(restored.mapping, config.mapping);
+  assert.equal(
+    setProjectCreator(restored, key, "小李").projectCreators[key],
+    "小李",
+  );
+  assert.deepEqual(setProjectCreator(restored, key, " ").projectCreators, {});
+  assert.deepEqual(config.projectCreators, {});
+});
+
+test("没有项目名时统一放在未分组，工作区名称和首条提问不会变成顶级项目", () => {
+  const agent = agents[0];
+  for (const projectDisplayName of ["", "   ", undefined]) {
+    const workspace = {
+      ...ws[0],
+      projectDisplayName,
+      title: agent.title,
+      name: agent.title,
+      directory: "/notes/diary",
+    };
+    const root = build(hosts, [workspace], [agent], defaults);
+    const rows = sidebarRows(root, defaults, { agentKey: agent.ref.key });
+    assert.deepEqual(
+      rows.map(({ n }) => n.name),
+      ["未分组", agent.title],
+    );
+    assert.equal(rows[1].current, true);
+    assert.deepEqual(sessionLocation(rows[1].n, defaults), {
+      group: "未分组",
+      project: "",
+      workspace: "diary",
+      directory: workspace.directory,
+      branch: workspace.branch,
+    });
+    const mapping = { [workspace.ref.key]: "个人笔记" };
+    const mapped = build(hosts, [workspace], [agent], { ...defaults, mapping });
+    assert.equal(mapped.children[0].name, "个人笔记");
+    assert.equal(mapped.total, 1);
+  }
+});
+
+test("工作区延迟到达时保留当前会话，恢复后只出现在真实项目中", () => {
+  const agent = agents[0];
+  const selected = {
+    agentKey: agent.ref.key,
+    workspaceKey: agent.workspace.key,
+  };
+  for (const workspaces of [[], [ws[0]]]) {
+    const root = build(hosts, workspaces, [agent], defaults);
+    const rows = sidebarRows(root, defaults, selected);
+    assert.equal(root.total, 1);
+    assert.equal(root.children.length, 1);
+    assert.equal(rows[1].current, true);
+    assert.equal(rows[1].n.a.ref.key, agent.ref.key);
+    assert.equal(rows[0].n.name, workspaces.length ? "alpha" : "未分组");
+    assert.equal(
+      sessionLocation(rows[1].n, defaults).workspace,
+      workspaces.length ? "folder0" : "待同步工作区",
+    );
+  }
+});
+
+test("会话先后同步时先标记匹配的工作区所属项目，再切换至准确的会话", () => {
+  const selection = { agentKey: "a:new", workspaceKey: "a:dir2" };
+  const waiting = sidebarRows(run(), defaults, selection);
+  assert.equal(waiting[1].n.name, "other");
+  assert.equal(waiting[1].current, true);
+  assert.equal(waiting[2].current, false);
+  const incoming = { ...agents[3], ref: ref("a", "new"), title: "新会话" };
+  const updated = sidebarRows(
+    run({}, [...agents, incoming]),
+    defaults,
+    selection,
+  );
+  assert.equal(updated[1].current, false);
+  assert.deepEqual(
+    updated.filter((line) => line.current).map((line) => line.n.a.ref.key),
+    ["a:new"],
+  );
+  // Even if a stale workspace belongs to the first project, the exact agent wins.
+  assert.equal(
+    selectedProject(run().children, {
+      agentKey: "a:two",
+      workspaceKey: "b:dir",
+    }).name,
+    "other",
+  );
+});
+
+test("项目及工作区集合合并后，详情仍保留每条会话的原项目和工作区", () => {
+  const config = {
+    ...defaults,
+    mapping: { "a:dir2": "alpha" },
+    collections: { "a:dir": "合并", "a:dir2": "合并" },
+  };
+  const folder = run(config).children[0].children[0].children[0];
+  assert.equal(folder.folders.length, 2);
+  const item = folder.children.find((child) => child.a.ref.key === "a:two");
+  assert.deepEqual(sessionLocation(item, config), {
+    group: "alpha",
+    project: "other",
+    workspace: "folder3",
+    directory: ws[3].directory,
+    branch: ws[3].branch,
+  });
+});
+
+test("进入概览或跨项目切换时保留已展开的条目，隐藏规则仍然优先", () => {
+  const root = run();
+  const [first, second] = root.children;
+  const origin = { agentKey: "a:one", workspaceKey: "a:dir" };
+  const opened = expandProject(new Set(), first.key);
+  const overview = sidebarRows(root, defaults, {}, opened);
+  assert.deepEqual(
+    overview.map((line) => line.n.key),
+    sidebarRows(root, defaults, origin).map((line) => line.n.key),
+  );
+  assert.deepEqual(
+    overview.filter((line) => line.n.a).map((line) => line.n.a.ref.key),
+    ["a:one", "b:one"],
+  );
+  assert.equal(
+    overview.some((line) => line.current),
+    false,
+  );
+  const both = expandProject(opened, second.key);
+  assert.equal(expandProject(both, first.key), both);
+  assert.deepEqual([...opened], [first.key]);
+  for (const agentKey of ["a:two", "b:one", "a:one"]) {
+    const next = sidebarRows(root, defaults, { agentKey }, both);
+    assert.deepEqual(
+      next.map((line) => line.n.name),
+      ["alpha", "folder0", "task0", "folder1", "task1", "other", "task3"],
+    );
+    assert.deepEqual(
+      next.filter((line) => line.current).map((line) => line.n.a.ref.key),
+      [agentKey],
+    );
+  }
+  const hidden = setProjectVisible(defaults, first, false);
+  assert.deepEqual(
+    sidebarRows(visibleRoot(root, hidden), hidden, {}, opened).map(
+      (line) => line.n.name,
+    ),
+    ["other"],
+  );
+});
+
+test("切换当前会话不改变任何已选择的项目和会话排序", () => {
+  const seed = run();
+  const opened = new Set(seed.children.map((project) => project.key));
+  for (const sort of [
+    "名称",
+    "名称倒序",
+    "最近活动",
+    "待处理优先",
+    "会话数",
+    "自定义",
+  ]) {
+    const config = {
+      ...defaults,
+      sort: { ...defaults.sort, product: sort, agent: sort },
+      manual: { root: [...opened].reverse() },
+    };
+    const root = run(config);
+    const order = (agentKey) =>
+      sidebarRows(root, config, { agentKey }, opened).map(({ n }) => n.key);
+    assert.deepEqual(order("a:one"), order("b:one"));
+    assert.deepEqual(order("a:two"), order("a:one"));
+    assert.deepEqual(order(undefined), order("a:two"));
+  }
+});
+
+test("同主机同目录两个工作区、零会话，显示一次目录且保留两个入口", () => {
+  const folders = [
+    { ...ws[0], title: "初始化项目", directory: "/projects/shared" },
+    {
+      ...ws[3],
+      title: "解释插件机制",
+      projectDisplayName: "alpha",
+      directory: "/projects/shared",
+    },
+  ];
+  const root = build(hosts, [...folders, folders[0]], [], defaults);
+  const project = root.children[0];
+  assert.equal(project.total, 0);
+  assert.equal(workspaceCount(project), 2);
+  const locations = workspaceGroups(project);
+  assert.equal(locations.length, 1);
+  assert.equal(locations[0].directory, "/projects/shared");
+  assert.deepEqual(
+    locations[0].items
+      .map((item) => [item.label, item.workspace.ref.key, item.sessions])
+      .sort(),
+    [
+      ["初始化项目", "a:dir", 0],
+      ["解释插件机制", "a:dir2", 0],
+    ],
+  );
+});
+
+test("同名工作区集合与相同路径下按主机隔离，每个工作区归属和会话数准确", () => {
+  const folders = ws.map((folder) => ({
+    ...folder,
+    directory: "/repo",
+    projectDisplayName: "alpha",
+  }));
+  const config = {
+    ...defaults,
+    collections: { "a:dir": "产品", "b:dir": "产品", "a:dir2": "产品" },
+  };
+  const project = build(
+    hosts,
+    folders,
+    [...agents, { ...agents[0], ref: ref("a", "duplicate-name") }],
+    config,
+  ).children[0];
+  assert.equal(project.total, 4);
+  assert.equal(workspaceCount(project), 3);
+  const locations = workspaceGroups(project);
+  assert.equal(locations.length, 2);
+  const selected = locations.find((place) => place.hostId === "a");
+  assert.deepEqual(
+    selected.items.map((item) => [item.label, item.collection, item.sessions]),
+    [
+      ["folder0", "产品", 2],
+      ["folder3", "产品", 1],
+    ],
+  );
+  assert.equal(
+    locations.find((place) => place.hostId === "b").items[0].sessions,
+    1,
+  );
+});
+
+test("工作区名称遇到同一工作区的会话标题才去重", () => {
+  const folders = [
+    { ...ws[0], title: agents[0].title },
+    { ...ws[3], title: agents[0].title, projectDisplayName: "alpha" },
+  ];
+  const project = build(hosts, folders, [agents[0]], defaults).children[0];
+  const entries = workspaceGroups(project).flatMap((group) => group.items);
+  assert.equal(
+    entries.find((item) => item.workspace.ref.key === "a:dir").label,
+    "folder0",
+  );
+  assert.equal(
+    entries.find((item) => item.workspace.ref.key === "a:dir2").label,
+    agents[0].title,
+  );
+});
+
+test("状态分页只留下对应会话并重算数量，结果直接列在项目下且默认展开", () => {
+  const root = run();
+  const keep = (focus) => narrowRoot(root, sessionMatcher(focus));
+  const titles = (tree) => tasks(tree).map((node) => node.name);
+  assert.deepEqual(titles(keep("need")), ["task1"]);
+  assert.deepEqual(titles(keep("running")), ["task0"]);
+  assert.deepEqual(titles(keep("finished")), []);
+  assert.equal(keep("all").total, root.total);
+  const waiting = keep("need");
+  assert.equal(waiting.total, 1);
+  assert.equal(waiting.need, 1);
+  assert.equal(waiting.counts.running, 0);
+  assert.deepEqual(
+    waiting.children.map((project) => [project.name, project.total]),
+    [["alpha", 1]],
+  );
+  // The source tree keeps every session for the other tabs.
+  assert.equal(root.total, 3);
+  assert.equal(root.children.length, 2);
+
+  // Saved folds do not hide results, and nothing is written back.
+  const folded = { ...defaults, fold: { [waiting.children[0].key]: true } };
+  const lines = sidebarRows(waiting, folded, {}, new Set(), new Set());
+  assert.deepEqual(
+    lines.map((line) => [line.n.level, line.n.name, line.folded]),
+    [
+      ["product", "alpha", false],
+      ["agent", "task1", false],
+    ],
+  );
+  const closed = sidebarRows(
+    waiting,
+    folded,
+    {},
+    new Set(),
+    new Set([waiting.children[0].key]),
+  );
+  assert.deepEqual(
+    closed.map((line) => [line.n.name, line.folded]),
+    [["alpha", true]],
+  );
 });

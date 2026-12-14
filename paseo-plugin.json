@@ -1,6 +1,6 @@
 {
   "id": "calvin-leiting-gaba",
   "name": "calvin-雷霆嘎巴",
-  "description": "跨主机任务空间与产品目录 · 自定义工作区、筛选和会话字段",
+  "description": "按主机、项目和工作区管理会话，支持主机别名、拖拽排序、新建和归档",
   "requirements": { "paseo": ">=0.20.2", "app": ">=0.20.2" }
 }

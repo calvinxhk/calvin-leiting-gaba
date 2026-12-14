@@ -6,9 +6,15 @@ const result = await build({
   bundle: true,
   minify: true,
   write: false,
-  define: { "process.env.NODE_ENV": '"production"', __DEV__: "false" },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    __DEV__: "false",
+    // React Native Web's animation module still reads the Node-style global.
+    global: "globalThis",
+  },
   alias: {
     "react-native": "react-native-web",
+    "@getpaseo/plugin/client/ui": resolve("preview/icons.jsx"),
     "@getpaseo/plugin/client": resolve("preview/fixture.js"),
   },
 });
