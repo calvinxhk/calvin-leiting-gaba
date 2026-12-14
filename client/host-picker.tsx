@@ -104,6 +104,7 @@ export function HostPicker({
   const colors = useColors();
   const sizes = useSizes();
   const [editing, edit] = useState("");
+  const Body = sizes.finger ? View : ScrollView;
   const counts = hostCounts(all, config);
   const visible = visibleRoot(all, config);
   const online = hosts.filter((host) => host.status === "online").length;
@@ -112,17 +113,26 @@ export function HostPicker({
       close();
   }
   return (
-    <View style={{ flex: 1, gap: 6 }}>
-      <View style={{ ...row, paddingLeft: 6 }}>
-        <T bold flex>
-          主机
-        </T>
-        <T muted size={sizes.secondary}>
-          {online}/{hosts.length} 在线
-        </T>
-        <Tool icon="close" label="关闭主机管理" on={close} />
-      </View>
-      <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+    <View style={{ flex: sizes.finger ? undefined : 1, gap: 6 }}>
+      {!sizes.finger && (
+        <View style={{ ...row, paddingLeft: 6 }}>
+          <T bold flex>
+            主机
+          </T>
+          <T muted size={sizes.secondary}>
+            {online}/{hosts.length} 在线
+          </T>
+          <Tool icon="close" label="关闭主机管理" on={close} />
+        </View>
+      )}
+      <Body
+        {...(sizes.finger
+          ? {}
+          : {
+              style: { flex: 1 },
+              keyboardShouldPersistTaps: "handled" as const,
+            })}
+      >
         <ActionRow
           label="查看全部主机"
           selected={!config.hostScope}
@@ -269,7 +279,7 @@ export function HostPicker({
             添加或重连请到 Paseo 的「主机」。
           </T>
         </View>
-      </ScrollView>
+      </Body>
     </View>
   );
 }

@@ -111,7 +111,8 @@ test("侧栏沿用相同标识和插件名称，主区域只注册雷达站，�
   for (const platform of ["ios", "android"]) {
     const sizes = metrics({ ...base, layout: { platform, compact: false } });
     assert.equal(sizes.finger, true);
-    assert.ok(sizes.hit >= 40 && sizes.row >= 44 && sizes.input >= 16);
+    const target = platform === "android" ? 48 : 44;
+    assert.ok(sizes.hit >= target && sizes.row >= target && sizes.input >= 16);
   }
   globalThis.matchMedia = (query) => ({ matches: query.includes("coarse") });
   try {

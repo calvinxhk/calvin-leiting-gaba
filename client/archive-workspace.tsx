@@ -7,8 +7,8 @@ import { Icon } from "./icons";
 import { shortWorkspaceId, type W } from "./model";
 import { Button, T, row, useColors, useSizes } from "./ui";
 
-// Inline confirmation under the workspace it archives. Archiving is Paseo's
-// own way of removing a workspace, and it is never forced from here.
+// Paseo may remove managed worktrees. Keep the full warning visible and
+// never force an archive.
 export function ArchiveWorkspace({
   workspace,
   machine,
@@ -70,10 +70,10 @@ export function ArchiveWorkspace({
       <T muted selectable size={sizes.secondary} lines={3}>
         {machine} · #{shortWorkspaceId(workspace.ref.id)}
       </T>
-      <T muted selectable size={sizes.secondary} lines={4}>
+      <T muted selectable size={sizes.secondary} lines={sizes.finger ? 0 : 4}>
         {workspace.directory}
       </T>
-      <T muted size={sizes.secondary} lines={6}>
+      <T muted size={sizes.secondary} lines={0}>
         归档后它会从 Paseo 的列表里移除
         {sessions ? "，里面还有 " + sessions + " 个会话" : ""}。
         {workspace.kind === "worktree"
@@ -85,11 +85,11 @@ export function ArchiveWorkspace({
           {error}
         </T>
       )}
-      <View style={{ ...row, justifyContent: "flex-end" }}>
+      <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
         <Button small label="取消" disabled={busy} on={close} />
         <Button
           small
-          selected
+          destructive
           label={busy ? "归档中…" : "确认归档"}
           disabled={busy}
           on={() => void archive()}

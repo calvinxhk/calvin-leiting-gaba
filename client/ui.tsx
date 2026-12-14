@@ -12,9 +12,9 @@ import {
   Text,
   View,
   Pressable,
-  TextInput,
   type ViewStyle,
 } from "react-native";
+import { TextInput } from "@getpaseo/plugin/client/ui";
 import type { panelPalette } from "./contrast";
 import { states, type State } from "./model";
 import { regular, type Sizes } from "./design";
@@ -95,6 +95,7 @@ export function Button({
   disabled = false,
   fill = false,
   quiet = false,
+  destructive = false,
   help,
 }: {
   label: string;
@@ -104,6 +105,7 @@ export function Button({
   disabled?: boolean;
   fill?: boolean;
   quiet?: boolean;
+  destructive?: boolean;
   help?: string;
 }) {
   const c = useColors();
@@ -128,9 +130,11 @@ export function Button({
         borderWidth: 1,
         borderColor: focused
           ? c.foreground
-          : quiet || selected
-            ? "transparent"
-            : c.border,
+          : destructive
+            ? c.statusDanger
+            : quiet || selected
+              ? "transparent"
+              : c.border,
         alignItems: "center",
         justifyContent: "center",
         paddingHorizontal: small ? 10 : 12,
@@ -148,9 +152,15 @@ export function Button({
     >
       <T
         size={small ? sizes.control : sizes.title}
-        bold={selected}
+        bold={selected || destructive}
         color={
-          selected ? c.accentForeground : quiet ? c.accentText : c.foreground
+          destructive
+            ? c.statusDanger
+            : selected
+              ? c.accentForeground
+              : quiet
+                ? c.accentText
+                : c.foreground
         }
       >
         {label}
@@ -440,6 +450,7 @@ export function Segmented<Value extends string>({
 }) {
   const c = useColors();
   const sizes = useSizes();
+  const touch = sizes.finger;
   const [hovered, hover] = React.useState<Value>();
   const [focused, focus] = React.useState<Value>();
   return (
@@ -451,8 +462,8 @@ export function Segmented<Value extends string>({
         padding: 2,
         gap: 2,
         borderRadius: sizes.radius + 2,
-        backgroundColor: c.surface1,
-        borderWidth: 1,
+        backgroundColor: touch ? c.surface2 : c.surface1,
+        borderWidth: touch ? 0 : 1,
         borderColor: c.border,
       }}
     >
@@ -479,14 +490,14 @@ export function Segmented<Value extends string>({
             style={({ pressed }) => ({
               flexGrow: 1,
               flexShrink: 1,
-              flexBasis: stacked ? 0 : "auto",
+              flexBasis: stacked || touch ? 0 : "auto",
               flexDirection: stacked ? "column-reverse" : "row",
               alignItems: "center",
               justifyContent: "center",
               gap: stacked ? 0 : 4,
-              minHeight: sizes.hit - 4,
+              minHeight: touch ? sizes.hit : sizes.hit - 4,
               paddingVertical: stacked ? 3 : 0,
-              paddingHorizontal: stacked ? 2 : 6,
+              paddingHorizontal: stacked || touch ? 2 : 6,
               borderRadius: sizes.radius,
               borderWidth: 1,
               borderColor:
@@ -494,7 +505,11 @@ export function Segmented<Value extends string>({
               cursor: disabled ? "auto" : "pointer",
               opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
               backgroundColor: selected
-                ? c.surface2
+                ? touch
+                  ? c.dark
+                    ? c.selection
+                    : c.surface0
+                  : c.surface2
                 : hovered === option.value
                   ? c.selection
                   : undefined,
@@ -502,8 +517,14 @@ export function Segmented<Value extends string>({
           >
             <T
               size={stacked ? sizes.secondary : sizes.control}
-              bold={selected && !stacked}
-              color={selected ? c.foreground : c.foregroundMuted}
+              bold={selected}
+              color={
+                selected
+                  ? touch
+                    ? c.accentText
+                    : c.foreground
+                  : c.foregroundMuted
+              }
             >
               {option.label}
             </T>

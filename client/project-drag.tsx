@@ -419,7 +419,7 @@ export function ProjectGrip({
         tooltip(label + " · 也可按上下键")(node);
       }}
       style={{
-        width: sizes.avatar + 8,
+        width: sizes.finger ? sizes.hit : sizes.avatar + 8,
         minHeight: sizes.row,
         alignSelf: "stretch",
         justifyContent: "center",

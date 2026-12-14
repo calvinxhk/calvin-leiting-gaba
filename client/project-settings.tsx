@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { FlatList, Pressable, TextInput, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { FlatList, TextInput } from "@getpaseo/plugin/client/ui";
 import { projectVisible, type Config, type NodeRow } from "./model";
 import {
   setProjectCreator,
@@ -44,7 +45,8 @@ export function ProjectSettings({
     <View style={{ flex: 1, minHeight: 0, gap: 6 }}>
       <View style={row}>
         <T flex bold>
-          项目显示 · {visibleCount}/{projects.length}
+          {sizes.finger ? "已显示" : "项目显示 ·"} {visibleCount}/
+          {projects.length}
         </T>
         <Button small label="完成" disabled={saving} on={close} />
       </View>
@@ -70,6 +72,7 @@ export function ProjectSettings({
         data={projects}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         keyExtractor={(project) => project.key}
         ListEmptyComponent={<T muted>暂无在线项目</T>}
         renderItem={({ item: project }) => {
@@ -96,7 +99,7 @@ export function ProjectSettings({
                     ...row,
                     flex: 1,
                     gap: 8,
-                    minHeight: 36,
+                    minHeight: Math.max(36, sizes.hit),
                     paddingHorizontal: 6,
                     paddingVertical: 4,
                     borderRadius: 7,
@@ -160,8 +163,8 @@ export function ProjectSettings({
                       borderWidth: 1,
                       borderRadius: 7,
                       paddingHorizontal: 8,
-                      height: 34,
-                      fontSize: 13,
+                      height: Math.max(34, sizes.hit),
+                      fontSize: sizes.input,
                     }}
                   />
                   <View style={wrap}>

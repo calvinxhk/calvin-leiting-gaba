@@ -44,6 +44,7 @@ function Waiting({ count }: { count: number }) {
 // bolt, the name, and how many sessions wait. One press opens the radar.
 export function BrandRow(props: PluginSidebarItemProps) {
   const { hosts, view, prefs } = useData();
+  const sizes = sizesFor(props.layout);
   useEffect(mountBrandRow, []);
   // Every host at once, minus the projects the user chose to hide.
   const all =
@@ -59,11 +60,11 @@ export function BrandRow(props: PluginSidebarItemProps) {
   };
   return (
     <Colors.Provider value={panelPalette(props.theme.colors)}>
-      <Metrics.Provider value={sizesFor(props.layout)}>
+      <Metrics.Provider value={sizes}>
         <FleetContext.Provider value={fleet}>
           <SidebarRow
             icon={LiveBolt}
-            label="雷霆嘎巴"
+            label={sizes.finger ? "雷霆嘎巴 · 雷达站" : "雷霆嘎巴"}
             active={props.currentScreen?.screenId === "space"}
             onPress={() => props.openScreen({ screenId: "space" })}
             trailing={fleet.need ? <Waiting count={fleet.need} /> : undefined}

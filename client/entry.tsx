@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Pressable, View } from "react-native";
+import React, { useRef, useState } from "react";
+import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import {
   classify,
@@ -174,8 +174,8 @@ export function ProjectMark({
             position: "absolute",
             right: -3,
             bottom: -3,
-            width: 9,
-            height: 9,
+            width: sizes.finger ? 11 : 9,
+            height: sizes.finger ? 11 : 9,
             borderRadius: 5,
             borderWidth: 2,
             borderColor: colors.surface0,
@@ -205,7 +205,14 @@ export function Totals({
     node.need > 0 &&
     (node.level !== "product" || shown.includes("待处理"));
   return (
-    <View style={{ ...row, gap: 6, paddingRight: 6, paddingLeft: 2 }}>
+    <View
+      style={{
+        ...row,
+        gap: 6,
+        paddingRight: sizes.finger ? 0 : 6,
+        paddingLeft: 2,
+      }}
+    >
       {waiting && (
         <View
           ref={tooltip(node.need + " 待处理")}
@@ -261,6 +268,8 @@ export function Entry({
   slot = 0,
   covered = false,
   bare = false,
+  onLongPress,
+  trailing,
 }: {
   n: NodeRow;
   host?: string;
@@ -277,11 +286,17 @@ export function Entry({
   covered?: boolean;
   // The surrounding row paints hover for the whole line, buttons included.
   bare?: boolean;
+  onLongPress?: () => void;
+  trailing?: React.ReactNode;
 }) {
   const colors = useColors();
   const sizes = useSizes();
   const [hover, setHover] = useState(false);
   const [focused, focus] = useState(false);
+  // Touch browsers synthesize a click at release. Opening a sheet before
+  // then can send the click to its backdrop or to an action under the finger.
+  const held = useRef(false);
+  const deferSheet = Platform.OS === "web" && !!onLongPress;
   const project = n.level === "product";
   const workspace = n.level === "folder";
   const section = project || workspace;
@@ -302,7 +317,9 @@ export function Entry({
     n.name +
     (section && shown.includes("会话数") ? " " + n.total + " 会话" : "") +
     (host && !overview ? " · " + host : "") +
-    (creator ? " · 创建者 " + creator : "");
+    (creator ? " · 创建者 " + creator : "") +
+    (sizes.finger && section && n.need ? " · " + n.need + " 待处理" : "") +
+    (sizes.finger && state ? " · " + states[state] : "");
   const titleSize = project
     ? sizes.project
     : workspace
@@ -350,18 +367,40 @@ export function Entry({
               : undefined
       }
       aria-expanded={expands ? !folded : undefined}
-      accessibilityState={{ selected: isActive }}
+      accessibilityState={{
+        selected: isActive,
+        expanded: expands ? !folded : undefined,
+      }}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}
       onFocus={() => focus(keyboardFocus())}
       onBlur={() => focus(false)}
       onPress={action}
+      onLongPress={
+        deferSheet
+          ? () => {
+              held.current = true;
+            }
+          : onLongPress
+      }
+      onPressOut={
+        deferSheet
+          ? (event) => {
+              if (!held.current) return;
+              held.current = false;
+              const type = (event.nativeEvent as { type?: string }).type;
+              if (type === "touchend" || type === "mouseup")
+                requestAnimationFrame(() => onLongPress?.());
+            }
+          : undefined
+      }
+      delayLongPress={400}
       style={({ pressed }) => ({
         flexDirection: "row",
         flex: 1,
         gap: sizes.gap + 2,
         minWidth: 0,
-        alignItems: "flex-start",
+        alignItems: sizes.finger ? "center" : "flex-start",
         minHeight: sizes.row,
         cursor: "pointer",
         borderRadius: sizes.radius,
@@ -371,8 +410,11 @@ export function Entry({
             : undefined,
         borderWidth: 1,
         borderColor: focused ? colors.accentText : "transparent",
-        paddingVertical: Math.max(3, (sizes.row - 2 - lineHeight) / 2),
-        paddingLeft: project ? 4 : 6,
+        opacity: pressed && sizes.finger ? 0.58 : 1,
+        paddingVertical: sizes.finger
+          ? 5
+          : Math.max(3, (sizes.row - 2 - lineHeight) / 2),
+        paddingLeft: project ? (sizes.finger ? 1 : 4) : 6,
         paddingRight: 4,
       })}
     >
@@ -395,19 +437,31 @@ export function Entry({
           )}
         </View>
       )}
-      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <View style={{ ...row, gap: 4, paddingRight: slot }}>
+      <View
+        style={{
+          flex: 1,
+          minWidth: 0,
+          gap: 1,
+          paddingRight: sizes.finger ? slot : 0,
+        }}
+      >
+        <View style={{ ...row, gap: 4, paddingRight: sizes.finger ? 0 : slot }}>
           <T
-            bold={project || isActive || !!agent?.requiresAttention}
+            bold={
+              project ||
+              isActive ||
+              !!agent?.requiresAttention ||
+              (sizes.finger && workspace)
+            }
             size={titleSize}
-            lines={agent || (workspace && sizes.finger) ? 2 : 1}
+            lines={agent || sizes.finger ? 2 : 1}
             color={
               state === "closed" || empty ? colors.foregroundMuted : undefined
             }
           >
             {n.name}
           </T>
-          {expands && (
+          {expands && !sizes.finger && (
             <Icon
               name={folded ? "right" : "down"}
               color={colors.foregroundMuted}
@@ -434,7 +488,7 @@ export function Entry({
           <View
             style={{
               ...row,
-              columnGap: 8,
+              columnGap: sizes.finger ? 6 : 8,
               rowGap: 0,
               // Desktop rows must keep their height when hover actions appear.
               flexWrap: section && !sizes.finger ? "nowrap" : "wrap",
@@ -483,6 +537,13 @@ export function Entry({
         )}
         {agent && <ExtraFields session={n} shown={shown} />}
       </View>
+      {trailing}
+      {sizes.finger && empty && !expands && (
+        <Icon name="folder" color={colors.foregroundMuted} />
+      )}
+      {sizes.finger && expands && (
+        <Icon name={folded ? "right" : "down"} color={colors.foregroundMuted} />
+      )}
     </Pressable>
   );
 }

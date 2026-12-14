@@ -4,7 +4,7 @@
 
 ![雷达站与项目侧栏，使用模拟数据](docs/desktop.png)
 
-[深色侧栏](docs/sidebar-dark.png) · [浅色侧栏](docs/sidebar.png) · [手机雷达站](docs/radar-mobile.png) · [手机侧栏](docs/mobile.png)
+[深色侧栏](docs/sidebar-dark.png) · [浅色侧栏](docs/sidebar.png) · [手机雷达站](docs/radar-mobile.png) · [手机浅色侧栏](docs/mobile-light.png) · [手机深色侧栏](docs/mobile.png)
 
 ## 安装与连接
 
@@ -15,6 +15,14 @@
 3. 在同一客户端通过 Paseo 的 Hosts 添加或重连其他主机。配对链接包含连接信息，请勿发到聊天或 Issue。无需逐台安装插件。
 4. 只有在线主机的可见项目计入统计。离线和连接中的主机仍列在雷达站。同名主机以 ID 后缀区分。
 
+## 手机操作
+
+- 轻点项目名展开或收起，长按项目名查看工作区。按住左侧色标再拖动可排序。
+- 点工作区右侧的「…」或长按名称，打开[工作区菜单](docs/mobile-workspace.png)。可新建会话、打开工作区、重命名或归档。归档前还需确认。
+- 轻点会话进入聊天，长按会话或点「…」查看详情。
+- 点右上角的调节图标打开[视图设置](docs/mobile-settings.png)。切换主机、调整信息量和查看详情时，列表保留在弹层下方。
+- [手机雷达站](docs/radar-mobile.png)优先显示会话。左右滑动浏览主机卡片，点卡片切换范围，点「项目分布」展开立体图。
+
 ## 雷达站
 
 - **先看全局**。即使侧栏只看一台，雷达站默认仍汇总所有在线主机。点主机卡片可单独查看，再点一次返回全局。两处筛选互不影响。
@@ -22,7 +30,7 @@
 - **看项目分布**。拖动立体图旋转，点击项目查看会话。柱高表示会话数量。「收工」表示本轮结束，不能据此判断任务是否交付。
 - **试试连击**。点击紫色闪电触发闪光和喊话，连续点击可叠加次数。开启系统的「减少动态效果」后仍有文字反馈。
 
-## 侧栏
+## 桌面侧栏
 
 - **[状态分页](docs/triage.png)** 「全部、等你、在干、收工」各带数量。筛选时会话直接列在项目下，临时折叠不改已保存的布局。搜索沿用 Paseo 的全局搜索，底部主机入口也由 Paseo 提供。
 - **[主机管理](docs/hosts.png)** 点击「全部主机」切换范围。用铅笔设置本机别名、用途和置顶。当前会话在另一台机器时可点「定位当前」。
@@ -42,5 +50,7 @@ npm run typecheck
 npm test
 npm run preview
 ```
+
+手机交互回归使用离线样例。首次运行前用 `npx playwright install --only-shell chromium webkit` 安装测试浏览器，再运行 `npm run test:mobile`。
 
 用浏览器打开 `dist/demo.html` 试用虚构数据。插件源码入口为 `index.client.tsx`。本地安装后，修改代码可运行 `paseo plugin reload calvin-leiting-gaba`。

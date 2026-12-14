@@ -13,7 +13,8 @@ const { outputFiles } = await build({
       export * from "./client/design";
       export { panelPalette } from "./client/contrast";
       export { Icon, Tool } from "./client/icons";
-      export { Colors } from "./client/ui";
+      export { Colors, Metrics, Segmented } from "./client/ui";
+      export { TouchSheet } from "./client/touch-sheet";
       export { compactField } from "./client/entry";
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
@@ -51,6 +52,10 @@ const { outputFiles } = await build({
 });
 const {
   Colors,
+  Metrics,
+  Segmented,
+  TouchSheet,
+  stackStatus,
   mountBrandRow,
   brandRowShown,
   Icon,
@@ -135,14 +140,14 @@ test("归档与更多采用小图标，保留点击面积和可访问名称", ()
   }
 });
 
-test("触屏尺寸不小于桌面，操作区域至少 40 × 44，输入框字号不触发缩放", () => {
+test("触屏尺寸不小于桌面，操作区域至少 44 × 44，输入框字号不触发缩放", () => {
   for (const key of Object.keys(regular)) {
     if (key === "finger") continue;
     assert.ok(touch[key] >= regular[key], key);
   }
   assert.equal(regular.finger, false);
   assert.equal(touch.finger, true);
-  assert.ok(touch.hit >= 40);
+  assert.ok(touch.hit >= 44);
   assert.ok(touch.row >= 44);
   assert.ok(touch.input >= 16);
   assert.ok(touch.secondary >= 13);
@@ -438,4 +443,68 @@ test("顶部品牌行挂载时隐藏工具栏闪电，最后一行卸载后恢�
   assert.equal(brandRowShown(), true);
   second();
   assert.equal(brandRowShown(), false);
+});
+
+test("状态栏按四个分段的数量位数与系统字体大小换行", () => {
+  assert.equal(stackStatus(375, 6, 1, touch), false);
+  assert.equal(stackStatus(320, 49, 1, touch), false);
+  assert.equal(stackStatus(320, 10000, 1, touch), true);
+  assert.equal(stackStatus(375, 49, 1.8, touch), true);
+  assert.equal(stackStatus(271, 6, 1, regular), true);
+  assert.equal(stackStatus(298, 6, 1, regular), false);
+});
+
+test("触屏操作使用宿主弹层，桌面仍在行内显示", () => {
+  const sheet = (value) =>
+    renderToStaticMarkup(
+      createElement(
+        Metrics.Provider,
+        { value },
+        createElement(
+          TouchSheet,
+          { title: "工作区", close: () => {} },
+          "重命名",
+        ),
+      ),
+    );
+  assert.equal(sheet(regular), "重命名");
+  assert.match(sheet(touch), /<dialog[^>]+aria-label="工作区"/);
+});
+
+test("手机状态分页和行内操作都有完整触控区域及辅助功能标签", () => {
+  const markup = renderToStaticMarkup(
+    createElement(
+      Colors.Provider,
+      {
+        value: {
+          foreground: "#111",
+          foregroundMuted: "#555",
+          accentText: "#246",
+        },
+      },
+      createElement(
+        Metrics.Provider,
+        { value: touch },
+        createElement(Segmented, {
+          label: "按状态筛选会话",
+          value: "all",
+          options: [
+            { value: "all", label: "全部", count: 6 },
+            { value: "need", label: "等你", count: 0 },
+          ],
+          change: () => {},
+        }),
+        createElement(Tool, {
+          icon: "more",
+          label: "工作区操作 应用",
+          on: () => {},
+        }),
+      ),
+    ),
+  );
+  assert.match(markup, /aria-label="全部 6"/);
+  assert.match(markup, /aria-label="等你 0"/);
+  assert.match(markup, /aria-label="工作区操作 应用"/);
+  assert.equal(markup.match(/min-height:44px/g)?.length, 3);
+  assert.match(markup, /min-width:44px/);
 });

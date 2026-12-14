@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from "react";
 import { View, Pressable, ScrollView, FlatList } from "react-native";
+import { ActionRow } from "./action-row";
 import { Hero } from "./brand";
 import { Entry } from "./entry";
-import { Tool } from "./icons";
+import { Icon, Tool } from "./icons";
 import { SessionActions, actionSlot } from "./session";
 import { useData } from "./data";
-import { connectionNames, fleetView, hostCounts } from "./hosts";
-import { hostLabel, sessionLocation, tasks, visibleRoot } from "./model";
+import { connectionNames, hostCounts } from "./hosts";
+import { build, hostLabel, sessionLocation, tasks, visibleRoot } from "./model";
 import {
   Button,
   T,
@@ -53,6 +54,7 @@ function HostChip({
       style={({ pressed }) => ({
         flexGrow: 1,
         flexBasis: 140,
+        minWidth: 140,
         maxWidth: 260,
         minHeight: sizes.finger ? 52 : undefined,
         gap: 2,
@@ -85,7 +87,7 @@ function HostChip({
           {name}
         </T>
         {!!note && (
-          <View style={{ flexShrink: 1, minWidth: 0 }}>
+          <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "45%" }}>
             <T muted size={sizes.secondary}>
               {note}
             </T>
@@ -109,14 +111,15 @@ export function Space({ nav }: { nav: Nav }) {
   // The radar always sweeps every host. Watching one of them is a choice made
   // on this page, apart from the host the sidebar is narrowed to.
   const [watched, watch] = useState("");
+  const [expanded, expand] = useState(false);
   const cfg = prefs.status === "ready" ? prefs.values : null;
   const host = hosts.find((item) => item.serverId === watched);
   const root = useMemo(() => {
     if (!view || !cfg) return undefined;
     return host
-      ? fleetView(hosts, ws, agents, { ...cfg, hostScope: host.serverId }).root
+      ? visibleRoot(build([host], ws, agents, cfg), cfg)
       : visibleRoot(view.all, cfg);
-  }, [view, cfg, host, hosts, ws, agents]);
+  }, [view, cfg, host, ws, agents]);
   const perHost = useMemo(
     () => (view && cfg ? hostCounts(view.all, cfg) : undefined),
     [view, cfg],
@@ -132,6 +135,7 @@ export function Space({ nav }: { nav: Nav }) {
   const narrow = width < 750,
     limit = narrow ? 4 : 9,
     prods = root.children;
+  const phone = narrow && sizes.finger;
   const current = prods.find((p) => p.key === focus);
   const creator = current && cfg.projectCreators[current.key];
   const page = Math.floor(
@@ -142,15 +146,18 @@ export function Space({ nav }: { nav: Nav }) {
   );
   const visible = prods.slice(page * limit, (page + 1) * limit);
   const scope = current || root;
-  const list = tasks(scope)
+  const allSessions = tasks(root);
+  const list = (current ? tasks(scope) : allSessions)
     .filter(
       (t) => !state || series(t, c).some((s) => s.name === state && s.count),
     )
     .sort((a, b) => b.need - a.need || b.time - a.time);
   // Paseo exposes last activity, not the time a permission was requested.
-  const [waiting] = tasks(root)
-    .filter((task) => task.need)
-    .sort((left, right) => left.time - right.time);
+  const waiting = allSessions.reduce<(typeof allSessions)[number] | undefined>(
+    (oldest, task) =>
+      task.need && (!oldest || task.time < oldest.time) ? task : oldest,
+    undefined,
+  );
   const hero = (
     <Hero
       narrow={width < 860}
@@ -167,7 +174,10 @@ export function Space({ nav }: { nav: Nav }) {
       picked={state}
       pick={(name) => {
         // Gauge totals cover every project on the selected host.
-        if (name) select("");
+        if (name) {
+          select("");
+          expand(false);
+        }
         show(name);
       }}
       next={waiting?.a ? () => nav.agent(waiting.a!) : undefined}
@@ -183,8 +193,22 @@ export function Space({ nav }: { nav: Nav }) {
       ]}
     />
   );
+  // Prioritize reachable hosts in the first phone viewport, preserving pins.
+  const cards = phone
+    ? [...hosts].sort(
+        (left, right) =>
+          Number(right.pinned) - Number(left.pinned) ||
+          Number(right.status === "online") - Number(left.status === "online"),
+      )
+    : hosts;
   const fleet = hosts.length > 1 && (
-    <View style={{ ...wrap, gap: narrow ? 6 : 8 }}>
+    <View
+      style={{
+        ...row,
+        flexWrap: phone ? "nowrap" : "wrap",
+        gap: narrow ? 6 : 8,
+      }}
+    >
       <HostChip
         name="全部主机"
         online={online > 0}
@@ -195,7 +219,7 @@ export function Space({ nav }: { nav: Nav }) {
           watch("");
         }}
       />
-      {hosts.map((item) => {
+      {cards.map((item) => {
         const count = perHost.get(item.serverId);
         const live = item.status === "online";
         return (
@@ -228,13 +252,42 @@ export function Space({ nav }: { nav: Nav }) {
   const map = (
     <View style={{ gap: narrow ? 10 : 14 }}>
       {hero}
-      {fleet}
-      {!(narrow && state) && (
-        <>
-          <T muted size={sizes.control} lines={2}>
-            {host ? host.label : "全部主机"} · {prods.length} 个项目 ·{" "}
-            {root.total} 个会话
+      {phone && fleet ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ flexGrow: 0 }}
+          contentContainerStyle={{ paddingRight: 8 }}
+        >
+          {fleet}
+        </ScrollView>
+      ) : (
+        fleet
+      )}
+      {phone && !!prods.length && !state && (
+        <ActionRow
+          label={expanded ? "收起项目分布" : "展开项目分布"}
+          expanded={expanded}
+          on={() => expand(!expanded)}
+        >
+          <Icon name="overview" role="symbol" color={c.accentText} />
+          <T flex bold size={sizes.control}>
+            项目分布
           </T>
+          <T muted size={sizes.secondary}>
+            {prods.length} 个项目
+          </T>
+          <Icon name={expanded ? "down" : "right"} color={c.foregroundMuted} />
+        </ActionRow>
+      )}
+      {!(narrow && state) && (!phone || expanded || !prods.length) && (
+        <>
+          {!phone && (
+            <T muted size={sizes.control} lines={2}>
+              {host ? host.label : "全部主机"} · {prods.length} 个项目 ·{" "}
+              {root.total} 个会话
+            </T>
+          )}
           {prods.length ? (
             <>
               <City
@@ -322,18 +375,46 @@ export function Space({ nav }: { nav: Nav }) {
         ListHeaderComponent={
           <View style={{ gap: 12, paddingBottom: 12 }}>
             {narrow && map}
-            <View style={row}>
-              <T bold size={17} flex>
-                {current ? current.name : host ? host.label : "全部主机"} ·{" "}
-                {list.length}
-              </T>
-              {!!state && (
-                <Tool
-                  icon="close"
-                  caption={state}
-                  label={"清除状态 " + state}
-                  on={() => show("")}
-                />
+            <View style={phone ? wrap : row}>
+              <View
+                style={{
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: phone ? 155 : 0,
+                }}
+              >
+                <T bold size={17} lines={phone ? 2 : 1}>
+                  {current ? current.name : host ? host.label : "全部主机"} ·{" "}
+                  {list.length}
+                </T>
+              </View>
+              {(state || (phone && (current || host))) && (
+                <View style={phone ? wrap : row}>
+                  {phone && host && !current && (
+                    <Tool
+                      icon="close"
+                      caption="全部主机"
+                      label="清除主机筛选"
+                      on={() => watch("")}
+                    />
+                  )}
+                  {phone && current && (
+                    <Tool
+                      icon="close"
+                      caption="全部项目"
+                      label="清除项目筛选"
+                      on={() => select("")}
+                    />
+                  )}
+                  {!!state && (
+                    <Tool
+                      icon="close"
+                      caption={state}
+                      label={"清除状态 " + state}
+                      on={() => show("")}
+                    />
+                  )}
+                </View>
               )}
             </View>
             {creator && (
@@ -350,9 +431,15 @@ export function Space({ nav }: { nav: Nav }) {
                 ))}
               </View>
             )}
-            <T muted size={sizes.secondary} lines={3}>
-              等你拍板含待授权和异常。收工只说明这一轮结束，不代表任务已交付。
-            </T>
+            {(!phone || state === "待处理" || state === "本轮结束") && (
+              <T muted size={sizes.secondary} lines={3}>
+                {phone
+                  ? state === "待处理"
+                    ? "等待授权或出现异常的会话"
+                    : "收工表示本轮结束，任务可能仍需跟进。"
+                  : "等你拍板含待授权和异常。收工只说明这一轮结束，不代表任务已交付。"}
+              </T>
+            )}
           </View>
         }
         ListEmptyComponent={
@@ -380,13 +467,14 @@ export function Space({ nav }: { nav: Nav }) {
                 host={host}
                 openWorkspace={() => nav.folder({ ref: a.workspace })}
               >
-                {(covered) => (
+                {(covered, details) => (
                   <Entry
                     n={item}
                     overview
                     slot={actionSlot(sizes)}
                     covered={covered}
                     action={() => nav.agent(a)}
+                    onLongPress={sizes.finger ? details : undefined}
                     shown={cfg.rowFields[item.key] ?? cfg.fields.agent}
                     host={!current ? location.group + " · " + host : host}
                   />
