@@ -14,17 +14,85 @@ async function checkTarget(locator) {
   assert.ok(box && box.width >= 44 && box.height >= 44, String(locator));
 }
 
+async function tapMark(page, label) {
+  await label.scrollIntoViewIfNeeded();
+  const bounds = await label.boundingBox();
+  assert.ok(bounds);
+  await page.touchscreen.tap(
+    bounds.x + bounds.width / 2,
+    bounds.y + bounds.height / 2,
+  );
+}
+
 async function checkRadar(page, width) {
   const main = page.locator("main");
-  await main.getByText("全部主机 · 49", { exact: true }).waitFor();
-  if (width < 750) {
+  const heading = (name) => main.getByText(name, { exact: true }).waitFor();
+  await heading("全部主机 · 49");
+  const previewCard = button(main, /^展开会话统计/);
+  const sheet = await previewCard.isVisible();
+  if (width < 750) assert.ok(sheet);
+  if (sheet) {
     const first = await button(main, /^打开会话 /).boundingBox();
     assert.ok(first && first.y + 30 <= page.viewportSize().height);
-    assert.equal(await main.getByText("会话分布").count(), 0);
-    await tap(main, "展开项目分布");
-    await tap(main, "向左旋转");
-    await tap(main, "收起项目分布");
+    await checkTarget(previewCard);
+    await previewCard.tap();
   }
+  const chart = sheet ? page.getByRole("dialog", { name: "会话统计" }) : main;
+  const mode = (name) => chart.getByRole("tab", { name, exact: true }).tap();
+  const result = async (count, project = "全部主机") => {
+    if (sheet) await button(chart, "查看 " + count + " 个会话").waitFor();
+    else await heading(project + " · " + count);
+  };
+  await chart.getByRole("tab", { name: "会话雷达" }).waitFor();
+  for (const label of [
+    /^筛选项目 Aurora /,
+    /^最后活跃 1 小时内 /,
+    /^筛选状态 待授权 /,
+  ])
+    await checkTarget(button(chart, label));
+  // Touch the actual dial, not the equivalent accessible list control.
+  await tapMark(page, chart.getByText("01", { exact: true }).first());
+  await result(9, "设计系统");
+  await tapMark(page, chart.getByText("个会话", { exact: true }).first());
+  await result(49);
+  await tap(chart, "最后活跃 1 小时内 · 13");
+  await result(13);
+  await tap(chart, "清除筛选");
+  await tap(chart, "筛选状态 待授权 · 4");
+  await result(4);
+  await tap(chart, "清除筛选");
+  await mode("项目连线");
+  await checkTarget(button(chart, /^筛选主机 构建机 /));
+  await tap(chart, "筛选主机 构建机 · 18 会话");
+  await result(18, "构建机");
+  await tap(chart, "清除筛选");
+  await result(49);
+  await tap(chart, "按提供方连线");
+  const codex = button(chart, /^筛选提供方 Codex /);
+  const amount = Number(
+    (await codex.getAttribute("aria-label")).match(/· (\d+)/)[1],
+  );
+  assert.ok(amount > 0 && amount < 49);
+  await codex.tap();
+  await result(amount);
+  await tap(chart, "清除筛选");
+  await mode("立体图");
+  await tap(chart, "向左旋转");
+  if (await button(chart, "下一组").count()) {
+    await tap(chart, "下一组");
+    await tap(chart, "上一组");
+  }
+  await mode("会话雷达");
+  await tap(chart, /^筛选项目 Aurora /);
+  await result(12, "Aurora");
+  await tap(chart, "最后活跃 1 小时内 · 2");
+  await result(2, "Aurora");
+  if (sheet) await tap(chart, "查看 2 个会话");
+  await heading("Aurora · 2");
+  await tap(main, "清除时间 1 小时内");
+  await heading("Aurora · 12");
+  await tap(main, "清除项目筛选");
+  await heading("全部主机 · 49");
   await tap(main, /^只看主机 构建机/);
   await tap(main, /^只看等你拍板/);
   await main.getByText("构建机 · 4", { exact: true }).waitFor();
@@ -164,4 +232,135 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
     await tap(dialog, "关闭" + title);
     await dialog.waitFor({ state: "detached" });
   }
+});
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + " 桌面热力图、键盘筛选和窗口变化", async (step) => {
+    const browser = await engine.launch();
+    step.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 916 },
+      reducedMotion: "reduce",
+    });
+    const errors = [];
+    page.on("pageerror", (exception) => errors.push(exception.message));
+    page.setDefaultTimeout(4000);
+    await page.goto(preview);
+    const main = page.locator("main");
+    const title = (value) => main.getByText(value, { exact: true }).waitFor();
+    const cell = button(main, "Aurora · 1 小时内 · 2 会话");
+    await cell.waitFor();
+    const first = main.getByText("01", { exact: true }).first();
+    const start = await first.boundingBox();
+    await page.mouse.move(start.x + 3, start.y + 4);
+    await title("个会话");
+    await page.mouse.move(1, 1);
+    await main
+      .getByText("个会话", { exact: true })
+      .waitFor({ state: "detached" });
+    await cell.click();
+    await title("Aurora · 2");
+    assert.equal(
+      await main.getByRole("button", { name: /^打开会话 / }).count(),
+      2,
+    );
+    // Adjacent periods stay available, even while one is active.
+    await button(main, "Aurora · 1–6 小时 · 4 会话").click();
+    await title("Aurora · 4");
+    await button(main, "清除筛选").click();
+    await title("全部主机 · 49");
+    await page.keyboard.press("Tab");
+    const project = button(main, /^筛选项目 Aurora /);
+    await project.focus();
+    await title("个会话");
+    await page.keyboard.press("Enter");
+    await title("Aurora · 12");
+    assert.ok(Math.abs((await first.boundingBox()).y - start.y) < 1);
+    await page.keyboard.press("Space");
+    await title("全部主机 · 49");
+    await page.setViewportSize({ width: 1080, height: 864 });
+    await cell.waitFor({ state: "detached" });
+    await button(main, "后面的主机").click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[aria-label="前面的主机"]')
+          ?.getAttribute("aria-disabled") !== "true",
+    );
+    await button(main, "前面的主机").click();
+    await page.getByRole("tab", { name: "项目连线" }).click();
+    await button(main, /^筛选主机 构建机 /).click();
+    await title("构建机 · 18");
+    await page.getByRole("tab", { name: "会话雷达" }).click();
+    await button(main, "清除筛选").click();
+    await title("全部主机 · 49");
+    await page.setViewportSize({ width: 1600, height: 950 });
+    await cell.waitFor();
+    await button(page, "模拟进度").click();
+    await button(main, "筛选状态 执行中 · 21").waitFor();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("手机横屏的统计内容和底部操作均可滚动到达", async (step) => {
+  const browser = await webkit.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 667, height: 375 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await tap(page.locator("main"), /^展开会话统计/);
+  const dialog = page.getByRole("dialog", { name: "会话统计" });
+  await tap(dialog, /^筛选项目 Aurora /);
+  await tap(dialog, "查看 12 个会话");
+  await page
+    .locator("main")
+    .getByText("Aurora · 12", { exact: true })
+    .waitFor();
+});
+
+test("超宽窗口的雷达和主机连线共用项目，高亮跨图联动", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 2560, height: 1440 },
+    reducedMotion: "reduce",
+  });
+  page.setDefaultTimeout(3500);
+  await page.goto(preview);
+  const main = page.locator("main");
+  const amounts = () =>
+    main
+      .getByRole("button", { name: /^筛选主机 / })
+      .evaluateAll((elements) =>
+        elements
+          .map((element) =>
+            Number(element.getAttribute("aria-label").match(/· (\d+) 会话/)[1]),
+          )
+          .reduce((sum, count) => sum + count, 0),
+      );
+  await button(main, "按主机连线").waitFor();
+  const cell = button(main, "Aurora · 1 小时内 · 2 会话");
+  await cell.waitFor();
+  assert.equal(await amounts(), 49);
+  await cell.hover();
+  await main.getByText("个会话", { exact: true }).waitFor();
+  assert.equal(await amounts(), 12);
+  await page.mouse.move(2, 2);
+  const endpoint = button(main, "筛选项目 Aurora · 12 会话");
+  await endpoint.hover();
+  await main.getByText("个会话", { exact: true }).waitFor();
+  await endpoint.click();
+  await main.getByText("Aurora · 12", { exact: true }).waitFor();
+  await main.getByRole("tab", { name: "立体图" }).click();
+  await button(main, "向右旋转").click();
+  assert.equal(await amounts(), 12);
+  await button(main, "清除筛选").click();
+  await main.getByRole("tab", { name: "会话雷达" }).click();
+  await cell.waitFor();
+  assert.equal(await amounts(), 49);
 });

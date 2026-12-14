@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   ChartColumn,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Ellipsis,
   Eye,
@@ -50,6 +51,7 @@ const glyphs = {
   ArrowUpRight,
   ChartColumn,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Ellipsis,
   Eye,
@@ -220,4 +222,4 @@ Modal.Content = function Content({
     </div>
   );
 };
-export { FlatList, TextInput } from "react-native";
+export { FlatList, ScrollView, TextInput } from "react-native";
