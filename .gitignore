@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+*.tgz
+
+# Local verification on real Paseo instances
+docs/verified.png

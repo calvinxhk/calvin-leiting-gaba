@@ -1,0 +1,19 @@
+import { build } from "esbuild";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+const result = await build({
+  entryPoints: ["preview/demo.jsx"],
+  bundle: true,
+  minify: true,
+  write: false,
+  define: { "process.env.NODE_ENV": '"production"', __DEV__: "false" },
+  alias: {
+    "react-native": "react-native-web",
+    "@getpaseo/plugin/client": resolve("preview/fixture.js"),
+  },
+});
+mkdirSync("dist", { recursive: true });
+writeFileSync(
+  "dist/demo.html",
+  `<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>calvin-雷霆嘎巴 · 交互样例</title><style>body{margin:0;font:13px system-ui}header{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:9px 14px;border-bottom:1px solid #8aa1b533}button{font:12px system-ui;border:0;color:inherit;border-radius:6px;padding:5px 9px;background:#8196b52b;cursor:pointer}header span{color:#b48e65;margin-right:auto}</style><div id="root"></div><script>${result.outputFiles[0].text.replace(/<\\\/script/gi, "<\\\\/script")}</script></html>`,
+);
