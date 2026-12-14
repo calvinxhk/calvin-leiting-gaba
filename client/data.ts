@@ -11,6 +11,7 @@ import {
   useSettings,
 } from "@getpaseo/plugin/client";
 import { schema, type W, type A } from "./model";
+import { hostDirectory, fleetView } from "./hosts";
 const settings = defineSettings({
   id: "product-layout",
   scope: "device",
@@ -36,6 +37,7 @@ function projection<T extends { ref: { key: string } }, Slice>(
 }
 const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
   ({
+    project,
     projectDisplayName,
     projectRootPath,
     directory,
@@ -47,7 +49,9 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     lastPromptAt,
     indicatorLabel,
     background,
+    kind,
   }) => ({
+    project,
     projectDisplayName,
     projectRootPath,
     directory,
@@ -59,6 +63,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     lastPromptAt,
     indicatorLabel,
     background,
+    kind,
   }),
 );
 const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
@@ -70,6 +75,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     model,
     attentionReason,
     requiresAttention,
+    createdAt,
     lastActivityAt,
     parentAgentId,
     background,
@@ -84,6 +90,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     model,
     attentionReason,
     requiresAttention,
+    createdAt,
     lastActivityAt,
     parentAgentId,
     background,
@@ -105,5 +112,14 @@ export function useData() {
     () => a.map((g) => ({ ...JSON.parse(g.title!), ref: g.items[0] })),
     [a],
   );
-  return { hosts, ws, agents, prefs };
+  const config = prefs.status === "ready" ? prefs.values : null;
+  const directory = useMemo(
+    () => hostDirectory(hosts, config?.hostProfiles),
+    [hosts, config?.hostProfiles],
+  );
+  const view = useMemo(
+    () => config && fleetView(directory, ws, agents, config),
+    [directory, ws, agents, config],
+  );
+  return { hosts: directory, ws, agents, prefs, view };
 }

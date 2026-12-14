@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { readFileSync } from "node:fs";
+const manifest = JSON.parse(
+  readFileSync(new URL("../paseo-plugin.json", import.meta.url), "utf8"),
+);
+
+// Exercise the actual registration without a Paseo desktop or a React Native runtime.
+test("侧栏沿用相同标识和插件名称，主区域只注册雷达站，顶部只注册品牌行，底部不占位", async () => {
+  const { outputFiles } = await build({
+    entryPoints: ["index.client.tsx"],
+    write: false,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    plugins: [
+      {
+        name: "stub-views",
+        setup(builder) {
+          builder.onResolve(
+            { filter: /^\.\/client\/(list|space|ui|sidebar-items)$/ },
+            (args) => ({ path: args.path, namespace: "views" }),
+          );
+          builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
+            contents:
+              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null;",
+          }));
+        },
+      },
+    ],
+  });
+  const { default: contribute } = await import(
+    "data:text/javascript;base64," +
+      Buffer.from(outputFiles[0].text).toString("base64")
+  );
+  const screens = new Map();
+  const views = new Map();
+  let Sidebar;
+  const rows = new Map();
+  const row = (place) => (item) => {
+    rows.set(place + ":" + item.id, item);
+    return () => rows.delete(place + ":" + item.id);
+  };
+  const cleanup = contribute({
+    addSidebarHeaderItem: row("header"),
+    addSidebarFooterItem: row("footer"),
+    addScreen({ id, title }) {
+      screens.set(id, title);
+      return () => screens.delete(id);
+    },
+    addSidebarView({ id, title, Component }) {
+      Sidebar = Component;
+      views.set(id, title);
+      return () => views.delete(id);
+    },
+  });
+  assert.deepEqual([...screens], [["space", manifest.name]]);
+  assert.deepEqual([...views], [["sessions", manifest.name]]);
+  // One row in Paseo's own sidebar header, named so the toggle in Settings →
+  // Sidebar says which plugin it belongs to. Hosts already have Paseo's own
+  // entry at the bottom, so the footer is left alone.
+  assert.deepEqual(
+    [...rows].map(([place, item]) => [place, item.title]),
+    [["header:overview", "雷霆嘎巴 · 雷达站"]],
+  );
+  for (const item of rows.values())
+    assert.equal(typeof item.Component, "function");
+  const active = {
+    agent: { key: "agent-a", hostId: "agent-host" },
+    workspace: { key: "workspace-a", hostId: "workspace-host" },
+  };
+  // Colours wrap the density, which wraps the directory.
+  const metrics = (props) => Sidebar(props).props.children.props.value;
+  const directory = (props) => Sidebar(props).props.children.props.children;
+  const navigation = directory({ active, theme: { colors: {} } }).props.nav;
+  assert.equal(navigation.agentKey, active.agent.key);
+  assert.equal(navigation.workspaceKey, active.workspace.key);
+  assert.equal(navigation.currentHostId, "agent-host");
+  let opened;
+  const workspaceOnly = directory({
+    active: { workspace: active.workspace, agent: null },
+    theme: { colors: {} },
+    navigation: {
+      openProject: (ref) => {
+        opened = ref;
+      },
+    },
+  }).props.nav;
+  assert.equal(workspaceOnly.currentHostId, "workspace-host");
+  const target = {
+    kind: "project",
+    hostId: "remote",
+    id: "original-id",
+    key: "remote-key",
+  };
+  workspaceOnly.newWorkspace(target);
+  assert.equal(opened, target);
+  assert.doesNotThrow(() =>
+    Sidebar({
+      active: { agent: null, workspace: null },
+      theme: { colors: {} },
+    }),
+  );
+  // Phones and tablets get finger-sized rows. A narrow desktop window keeps
+  // the dense layout because it is still driven by a mouse.
+  const base = { active, theme: { colors: {} } };
+  const web = (compact) => ({ ...base, layout: { platform: "web", compact } });
+  assert.equal(metrics(base).finger, false);
+  assert.equal(metrics(web(true)).finger, false);
+  for (const platform of ["ios", "android"]) {
+    const sizes = metrics({ ...base, layout: { platform, compact: false } });
+    assert.equal(sizes.finger, true);
+    assert.ok(sizes.hit >= 40 && sizes.row >= 44 && sizes.input >= 16);
+  }
+  globalThis.matchMedia = (query) => ({ matches: query.includes("coarse") });
+  try {
+    assert.equal(metrics(web(false)).finger, true);
+  } finally {
+    delete globalThis.matchMedia;
+  }
+  cleanup();
+  assert.equal(screens.size + views.size + rows.size, 0);
+});

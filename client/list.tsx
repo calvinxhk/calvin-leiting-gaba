@@ -1,149 +1,219 @@
-import React, { useState, useMemo, useSyncExternalStore } from "react";
-import { View, FlatList, Pressable } from "react-native";
+import React, { useState, useMemo, useLayoutEffect, useEffect } from "react";
+import { View, FlatList } from "react-native";
 import {
-  build,
-  blank,
-  classify,
-  move,
-  fields,
-  states,
-  folderTitle,
+  projectVisible,
+  hostLabel,
+  visibleRoot,
   type Config,
-  type NodeRow,
-  type Filter,
   type A,
   type W,
 } from "./model";
+import { ProjectSettings } from "./project-settings";
+import { SidebarItem } from "./sidebar-item";
+import { useProjectDrag } from "./project-drag";
+import { reorderProject } from "./project-order";
+import { setProjectVisible, showAllProjects } from "./project-preferences";
+import {
+  expandProject,
+  narrowRoot,
+  selectedProject,
+  selectedWorkspaceKey,
+  sessionMatcher,
+  sidebarRows,
+  type Focus,
+  type Selection,
+} from "./sidebar";
+import type { IconName } from "./design";
+import { Icon, Tool } from "./icons";
+import { ActionRow } from "./action-row";
+import { RadarButton } from "./brand";
+import { useBrandRow } from "./bridge";
+import { HostPicker } from "./host-picker";
+import { connectionNames } from "./hosts";
+import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
-import { Button, Input, T, row, wrap, StateTag, useColors, Panel } from "./ui";
-import { tabs, type Tab, Settings } from "./settings";
-export type Nav = {
+import { Button, Segmented, T, row, useColors, useSizes, Panel } from "./ui";
+import { type Tab, Settings } from "./settings";
+import { ViewMenu } from "./view-menu";
+export type Nav = Selection & {
+  newWorkspace?: (project: NonNullable<W["project"]>) => void;
   agent: (a: A) => void;
-  folder: (w: W) => void;
-  active?: string;
+  folder: (w: Pick<W, "ref">) => void;
 };
-// A temporary search belongs to the current device session, never its saved product mapping.
-let liveFilter: Filter = blank;
-const listeners = new Set<() => void>();
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-function filter(next: Filter) {
-  liveFilter = next;
-  for (const f of listeners) f();
-}
-const timeFormatter = new Intl.DateTimeFormat("zh-CN", {
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-const fmt = (date?: string | null) =>
-  date && Number.isFinite(Date.parse(date))
-    ? timeFormatter.format(new Date(date))
-    : "";
-function details(n: NodeRow, c: Config) {
-  const a = n.a,
-    w = n.w;
-  const combine = (fn: (w: W) => string | null) =>
-    Array.from(new Set(n.folders?.map(fn).filter(Boolean))).join(" / ");
-  const value: Record<string, string | undefined | null> = {
-    主机数: n.children.length + " 台主机",
-    工作区数:
-      (n.level === "product"
-        ? n.children.reduce((s, h) => s + h.children.length, 0)
-        : n.children.length) + " 个工作区",
-    会话数: n.total + " 会话",
-    待处理: n.need ? n.need + " 待处理" : null,
-    执行中: n.counts.running ? n.counts.running + " 执行中" : null,
-    "主机 ID": n.h?.serverId,
-    路径: combine((w) => w.directory),
-    分支: combine((w) => w.branch),
-    标签: combine((w) => w.labels.map((l) => "#" + l).join(" ")),
-    置顶: n.folders?.some((w) => w.pinnedAt) ? "已置顶" : null,
-    状态: w ? combine((w) => w.indicatorLabel) : null,
-    最近提问: fmt(
-      n.folders
-        ?.map((w) => w.lastPromptAt || "")
-        .sort()
-        .pop(),
-    ),
-    原项目: combine((w) => w.projectDisplayName),
-    提供方: a?.provider,
-    模型: a?.model,
-    活动时间: fmt(a?.lastActivityAt),
-    "会话 ID": a?.ref.id,
-    模式: a?.currentModeId,
-    子会话: a?.parentAgentId ? "子会话" : null,
-    后台作业: a?.backgroundWork.count
-      ? a.backgroundWork.count + " 后台作业"
-      : null,
-    目录: a?.cwd,
-  };
-  return (c.rowFields[n.key] ?? c.fields[n.level])
-    .map((k) => value[k])
-    .filter(Boolean)
-    .join("  ·  ");
-}
-type Line = {
-  n: NodeRow;
-  parent: NodeRow;
-  depth: number;
-  index: number;
-  folded: boolean;
+const emptyFocus: Record<Exclude<Focus, "all">, [string, string]> = {
+  need: ["风平浪静，没人等你", "要你授权或出了岔子的会话，会排在这里。"],
+  running: ["没有在干活的会话", "轰隆隆开工的会话会排在这里。"],
+  finished: [
+    "还没有收工的会话",
+    "嘎巴一声干完一轮、等你回话的会话会排在这里。",
+  ],
 };
-function flatten(
-  parent: NodeRow,
-  fold: Config["fold"],
-  search: boolean,
-  depth = 0,
-  dense = parent.children.length > 8 ||
-    parent.children.reduce((sum, p) => sum + p.children.length, 0) > 24,
-): Line[] {
-  return parent.children.flatMap((n, index) => {
-    const folded =
-      fold[n.key] ?? (!search && (depth >= 2 || (dense && depth === 0)));
-    const line = { n, parent, index, depth, folded };
-    return folded
-      ? [line]
-      : [line, ...flatten(n, fold, search, depth + 1, dense)];
-  });
+
+function Empty({
+  icon,
+  title,
+  hint,
+  children,
+}: {
+  icon: IconName;
+  title: string;
+  hint?: string;
+  children?: React.ReactNode;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  return (
+    <View
+      style={{
+        alignItems: "center",
+        gap: 6,
+        paddingVertical: 36,
+        paddingHorizontal: 16,
+      }}
+    >
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.surface1,
+          borderWidth: 1,
+          borderColor: colors.border,
+          marginBottom: 4,
+        }}
+      >
+        <Icon name={icon} role="symbol" color={colors.foregroundMuted} />
+      </View>
+      <T bold lines={2}>
+        {title}
+      </T>
+      {hint && (
+        <View style={{ maxWidth: 240 }}>
+          <T muted size={sizes.secondary} lines={4}>
+            {hint}
+          </T>
+        </View>
+      )}
+      {children && (
+        <View style={{ ...row, flexWrap: "wrap", paddingTop: 6 }}>
+          {children}
+        </View>
+      )}
+    </View>
+  );
 }
+
 export function Directory({
   nav,
-  side = false,
   overview,
-  expand,
 }: {
   nav: Nav;
-  side?: boolean;
   overview: () => void;
-  expand?: () => void;
 }) {
   const colors = useColors(),
-    { hosts, ws, agents, prefs } = useData();
-  const f = useSyncExternalStore(subscribe, () => liveFilter),
-    [tab, setTab] = useState<Tab>(),
+    { hosts, ws, agents, prefs, view } = useData();
+  const [tab, setTab] = useState<Tab>(),
     [manual, reorder] = useState(false);
   const [edit, editing] = useState(false),
     [target, choose] = useState("");
+  const [options, setOptions] = useState(false);
+
+  const [managingHosts, manageHosts] = useState(false);
+  const [creating, create] = useState<CreationTarget>();
   const [picker, pick] = useState("");
-  const [override, setOverride] = useState<Config["fold"]>({});
-  const active = JSON.stringify(f) !== JSON.stringify(blank);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const sizes = useSizes();
+  const [focus, setFocus] = useState<Focus>("all");
+  const brandRow = useBrandRow();
+  // Folds made while a status tab narrows the list. They last until the tab
+  // changes and never reach the saved layout.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const [width, measure] = useState(0);
+  const tight = width > 0 && width < 272;
+  const [, tick] = useState(0);
+  // Elapsed times such as "3 分钟前" keep moving while nothing else changes.
+  useEffect(() => {
+    const timer = setInterval(() => tick((count) => count + 1), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const narrowed = focus !== "all";
+  useEffect(() => setClosed(new Set()), [focus]);
+  const { agentKey, workspaceKey } = nav;
   const c = prefs.status === "ready" ? prefs.values : null;
-  const root = useMemo(
-    () => (c ? build(hosts, ws, agents, c, f) : null),
-    [hosts, ws, agents, c, f],
+  const root = view?.root;
+  const outside = !!(
+    c?.hostScope &&
+    nav.currentHostId &&
+    c.hostScope !== nav.currentHostId
+  );
+  const current = useMemo(
+    () =>
+      !outside && view
+        ? selectedProject(view.scoped.children, { agentKey, workspaceKey })
+        : undefined,
+    [view, outside, agentKey, workspaceKey],
+  );
+  const hiddenCurrent =
+    current && c && !projectVisible(current, c) ? current : undefined;
+  const currentKey = hiddenCurrent ? undefined : current?.key;
+  const currentWorkspace = currentKey
+    ? selectedWorkspaceKey(current, nav)
+    : undefined;
+  useLayoutEffect(() => {
+    pick("");
+    setOpened((previous) =>
+      expandProject(expandProject(previous, currentKey), currentWorkspace),
+    );
+  }, [agentKey, workspaceKey, currentKey, currentWorkspace, c?.hostScope]);
+  const listed = useMemo(
+    () =>
+      root && focus !== "all" ? narrowRoot(root, sessionMatcher(focus)) : root,
+    [root, focus],
   );
   const lines = useMemo(
-    () => (c && root ? flatten(root, active ? override : c.fold, active) : []),
-    [c, root, active, override],
+    () =>
+      c && listed
+        ? sidebarRows(
+            listed,
+            c,
+            outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
+            opened,
+            narrowed ? closed : undefined,
+          )
+        : [],
+    [
+      listed,
+      c,
+      agentKey,
+      workspaceKey,
+      outside,
+      hiddenCurrent,
+      opened,
+      narrowed,
+      closed,
+    ],
   );
-  if (!c || !root)
+  function dropProject(source: string, slot: number) {
+    if (!view || !c) return;
+    const next = reorderProject(c, view.all, view.root, source, slot);
+    if (next !== c) void save(next);
+  }
+  const drag = useProjectDrag(
+    root?.children ?? [],
+    !!prefs.saving ||
+      !root ||
+      root.children.length < 2 ||
+      narrowed ||
+      manual ||
+      edit ||
+      !!creating ||
+      managingHosts ||
+      tab === "项目",
+    dropProject,
+  );
+  if (!c || !root || !view || !listed)
     return (
       <Panel>
         <T lines={3}>
@@ -154,95 +224,178 @@ export function Directory({
         <Button label="重新加载" on={() => void prefs.reload()} />
       </Panel>
     );
-  function save(next: Config) {
-    if (prefs.status === "ready" && !prefs.saving)
-      void prefs.save(next, prefs.revision);
+  async function save(next: Config) {
+    if (prefs.status !== "ready" || prefs.saving) return false;
+    return prefs.save(next, prefs.revision);
+  }
+  const { all, scoped, online, scopeName, selected } = view;
+  const hiddenCount = scoped.children.length - root.children.length;
+  const unavailable = c.hostScope && selected?.status !== "online";
+  function manageProjects() {
+    setOptions(true);
+    setTab("项目");
+    editing(false);
+    reorder(false);
+    pick("");
   }
   const onlineHosts = new Set(
     hosts.filter((h) => h.status === "online").map((h) => h.serverId),
   );
-  const online = onlineHosts.size;
-  const change = (next: Filter) => {
-    filter(next);
-    setOverride({});
-  };
-  const collapse = (next: Config["fold"]) =>
-    active ? setOverride(next) : save({ ...c, fold: next });
-  const header = (
-    <View style={{ gap: 9, paddingBottom: 10 }}>
-      <View style={row}>
-        <Button label="◈  空间概览" fill on={overview} />
-        <Button
-          label="▤  产品目录"
+  const failure = prefs.saveError && (
+    <Panel>
+      <T lines={3} color={colors.statusDanger}>
+        保存失败 · {prefs.saveError}
+      </T>
+      <Button label="重读设置" on={() => void prefs.reload()} />
+    </Panel>
+  );
+  const scoped_ = !!c.hostScope;
+  const healthy = scoped_
+    ? selected?.status === "online"
+    : online === hosts.length && online > 0;
+  // The bolt speaks for every host, whichever one the list is narrowed to.
+  const everywhere = visibleRoot(all, c);
+  const toolbar = (
+    <View style={{ gap: 6, paddingBottom: 6 }}>
+      <View style={{ ...row, gap: 2 }}>
+        {!brandRow && (
+          <RadarButton
+            fleet={{
+              online,
+              total: everywhere.total,
+              need: everywhere.need,
+              running: everywhere.counts.running,
+              finished: everywhere.counts.finished,
+            }}
+            on={overview}
+          />
+        )}
+        <ActionRow
+          label={"切换和管理主机 · " + scopeName}
           fill
-          selected
-          on={expand || (() => setTab(undefined))}
+          on={() => manageHosts(true)}
+        >
+          <View
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              marginHorizontal: 2,
+              backgroundColor: healthy
+                ? colors.lampSuccess
+                : colors.lampWarning,
+            }}
+          />
+          <T bold size={sizes.project}>
+            {scopeName}
+          </T>
+          {!healthy && (
+            <View style={{ flexShrink: 0 }}>
+              <T muted tabular size={sizes.secondary}>
+                {scoped_
+                  ? selected
+                    ? connectionNames[selected.status]
+                    : "未连接"
+                  : online + "/" + hosts.length + (tight ? "" : " 在线")}
+              </T>
+            </View>
+          )}
+          <Icon name="down" color={colors.foregroundMuted} />
+        </ActionRow>
+        <Tool
+          icon="options"
+          label="视图设置"
+          selected={options}
+          on={() => {
+            setOptions(!options);
+            setTab(undefined);
+          }}
         />
       </View>
-      {!side && (
-        <View style={{ paddingVertical: 12, gap: 4 }}>
-          <T size={23} bold>
-            产品目录
-          </T>
-          <T muted>跨主机工作区 · calvin-雷霆嘎巴</T>
-        </View>
-      )}
-      <View style={row}>
-        <View style={{ flex: 1 }}>
-          <Input
-            value={f.q}
-            set={(q) => change({ ...f, q })}
-            placeholder="搜索产品、路径或会话"
+      {options && !tab && (
+        <View pointerEvents={prefs.saving ? "none" : "auto"}>
+          <ViewMenu
+            config={c}
+            save={(next) => void save(next)}
+            hidden={hiddenCount}
+            open={(next) => (next === "项目" ? manageProjects() : setTab(next))}
           />
         </View>
-        {active && <Button small label="清空" on={() => change(blank)} />}
-      </View>
-      <View style={wrap}>
-        {tabs.map((t) => (
-          <Button
-            small
-            key={t}
-            label={t + (t === "筛选" && active ? " •" : "")}
-            selected={tab === t}
-            on={() => setTab(t === tab ? undefined : t)}
-          />
-        ))}
-      </View>
-      {active && (
-        <T size={11} muted lines={3}>
-          {[
-            ...f.states.map((k) => states[k]),
-            ...f.hosts.map(
-              (id) => hosts.find((h) => h.serverId === id)?.label || id,
-            ),
-            f.tag && "#" + f.tag,
-            f.provider,
-            f.pinned && "仅置顶",
-            f.roots && "仅主会话",
-            f.background && "含后台助手",
-          ]
-            .filter(Boolean)
-            .join(" · ") || "按关键词搜索"}
-        </T>
       )}
-      {prefs.saveError && (
-        <Panel>
-          <T lines={3} color={colors.statusDanger}>
-            保存失败 · {prefs.saveError}
-          </T>
-          <Button label="重读设置" on={() => void prefs.reload()} />
-        </Panel>
-      )}
+      {failure}
+    </View>
+  );
+  const layout = {
+    flex: 1,
+    minHeight: 0,
+    backgroundColor: colors.surface0,
+    padding: 8,
+  };
+  if (managingHosts)
+    return (
+      <View style={layout}>
+        {failure}
+        <HostPicker
+          hosts={hosts}
+          config={c}
+          all={all}
+          currentHostId={nav.currentHostId}
+          saving={prefs.saving}
+          save={save}
+          close={() => manageHosts(false)}
+        />
+      </View>
+    );
+  if (creating)
+    return (
+      <View style={layout}>
+        <CreatePanel
+          intent={creating}
+          hosts={hosts}
+          scope={c.hostScope}
+          ws={ws}
+          agents={agents}
+          nav={nav}
+          close={() => create(undefined)}
+        />
+      </View>
+    );
+  if (tab === "项目")
+    return (
+      <View style={layout}>
+        {toolbar}
+        <ProjectSettings
+          projects={scoped.children}
+          config={c}
+          saving={prefs.saving}
+          save={save}
+          close={() => {
+            setTab(undefined);
+            setOptions(false);
+          }}
+        />
+      </View>
+    );
+  const header = (
+    <View
+      style={{
+        gap: 4,
+        paddingBottom: tab || hiddenCurrent || manual || edit ? 8 : 0,
+      }}
+    >
       {tab && (
         <View pointerEvents={prefs.saving ? "none" : "auto"}>
           <Settings
             tab={tab}
             c={c}
-            f={f}
-            filter={change}
             save={save}
             hosts={hosts}
-            ws={ws.filter((w) => onlineHosts.has(w.ref.hostId))}
+            ws={ws.filter(
+              (w) =>
+                !w.background &&
+                onlineHosts.has(w.ref.hostId) &&
+                (!c.hostScope || c.hostScope === w.ref.hostId),
+            )}
             close={() => setTab(undefined)}
           />
         </View>
@@ -252,6 +405,7 @@ export function Directory({
           label={edit ? "完成单条设置" : "设置单个条目"}
           selected={edit}
           on={() => {
+            setOptions(false);
             editing(!edit);
             reorder(false);
             setTab(undefined);
@@ -266,6 +420,7 @@ export function Directory({
           label={manual ? "完成调整" : "调整顺序"}
           selected={manual}
           on={() => {
+            setOptions(false);
             reorder(!manual);
             editing(false);
             setTab(undefined);
@@ -275,255 +430,223 @@ export function Directory({
       {manual && tab !== "排序" && (
         <Button label="完成调整" on={() => reorder(false)} />
       )}
-      <View style={wrap}>
-        <T size={11} muted>
-          {root.children.length} 产品 · {root.total} 会话 · {online}/
-          {hosts.length} 主机在线
-        </T>
-        {root.need > 0 && (
-          <T size={11} color={colors.statusWarning}>
-            {root.need} 待处理
+      {hiddenCurrent && (
+        <View style={{ ...row, paddingHorizontal: 5 }}>
+          <T muted flex size={sizes.secondary} lines={2}>
+            {agentKey ? "当前会话所在项目已隐藏" : "当前项目已隐藏"}
           </T>
-        )}
-      </View>
-      {online !== hosts.length && (
-        <T size={11} muted lines={3}>
-          未计入 ·{" "}
-          {hosts
-            .filter((h) => h.status !== "online")
-            .map((h) => h.label)
-            .join("、")}
-        </T>
+          <Button
+            small
+            label="显示当前项目"
+            disabled={prefs.saving}
+            on={() => void save(setProjectVisible(c, hiddenCurrent, true))}
+          />
+        </View>
       )}
-      <View style={row}>
-        <Button
-          small
-          label="展开全部"
-          on={() =>
-            collapse(
-              Object.fromEntries(
-                flatten(root, {}, true)
-                  .filter((l) => !l.n.a)
-                  .map((l) => [l.n.key, false]),
-              ),
-            )
-          }
-        />
-        <Button
-          small
-          label="折叠全部"
-          on={() =>
-            collapse(
-              Object.fromEntries(root.children.map((n) => [n.key, true])),
-            )
-          }
-        />
-      </View>
     </View>
   );
   return (
     <View
-      style={{
-        flex: 1,
-        minHeight: 0,
-        backgroundColor: colors.surface0,
-        padding: side ? 8 : 18,
-      }}
+      style={layout}
+      onLayout={(event) => measure(event.nativeEvent.layout.width)}
     >
-      <FlatList
-        style={{ flex: 1 }}
-        keyboardShouldPersistTaps="handled"
-        data={lines}
-        keyExtractor={(l) => l.n.key}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          <Panel>
-            <T lines={3}>
-              {!online
-                ? "等待主机连接"
-                : active
-                  ? "没有符合条件的工作区"
-                  : "当前没有可见工作区"}
+      {toolbar}
+      <View style={{ paddingBottom: 6 }}>
+        {(drag.hint || drag.lifted) && (
+          <View
+            style={{
+              ...row,
+              position: "absolute",
+              left: 6,
+              right: 6,
+              top: 0,
+              bottom: 6,
+            }}
+          >
+            <T bold size={sizes.control} color={colors.accentText}>
+              {!drag.hint
+                ? "拖到目标位置后松手"
+                : drag.hint.slot === root.children.length
+                  ? "放到末尾"
+                  : "放到「" + root.children[drag.hint.slot]?.name + "」前"}
             </T>
-            {active && <Button label="重置筛选" on={() => change(blank)} />}
-          </Panel>
-        }
-        renderItem={({ item: { n, parent, index, depth, folded } }) => {
-          const d = details(n, c),
-            isActive =
-              !!nav.active &&
-              (n.a
-                ? nav.active === n.a.ref.key
-                : !!n.folders?.some((w) => w.ref.key === nav.active));
-          const same =
-            n.h && hosts.filter((h) => h.label === n.h?.label).length > 1;
-          const shown = c.rowFields[n.key] ?? c.fields[n.level];
-          const grouped = !!n.w && !!c.collections[n.w.ref.key];
-          const showFolders = () => pick(picker === n.key ? "" : n.key);
-          const action = () => {
-            if (!n.children.length && grouped) showFolders();
-            else if (n.a) nav.agent(n.a);
-            else if (!n.children.length && n.w) nav.folder(n.w);
-            else
-              collapse({ ...(active ? override : c.fold), [n.key]: !folded });
-          };
-          return (
-            <View>
-              <View
-                style={{
-                  ...row,
-                  gap: 2,
-                  marginLeft: depth * (side ? 10 : 21),
-                  borderRadius: 8,
-                  marginTop: depth === 0 ? 6 : 1,
-                  backgroundColor: isActive
-                    ? colors.surface2
-                    : depth === 0
-                      ? colors.surface1
-                      : undefined,
-                }}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={n.name}
-                  accessibilityState={{
-                    selected: isActive,
-                    expanded: n.children.length ? !folded : undefined,
+          </View>
+        )}
+        <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
+          <Segmented
+            label="按状态筛选会话"
+            stacked={tight}
+            value={focus}
+            change={(next) => setFocus(next === focus ? "all" : next)}
+            options={[
+              { value: "all", label: "全部", count: root.total },
+              {
+                value: "need",
+                label: "等你",
+                count: root.need,
+                alert: colors.statusWarning,
+              },
+              {
+                value: "running",
+                label: "在干",
+                count: root.counts.running,
+              },
+              {
+                value: "finished",
+                label: "收工",
+                count: root.counts.finished,
+              },
+            ]}
+          />
+        </View>
+      </View>
+      {outside && nav.currentHostId && (
+        <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
+          <T flex muted lines={2} size={sizes.secondary}>
+            {agentKey ? "当前会话在 " : "当前工作区在 "}
+            {hostLabel(hosts, nav.currentHostId)}
+          </T>
+          <Button
+            small
+            label="定位当前"
+            disabled={prefs.saving}
+            on={() => {
+              const hostScope = nav.currentHostId!;
+              const project = selectedProject(all.children, nav);
+              const next = project ? setProjectVisible(c, project, true) : c;
+              void save({ ...next, hostScope });
+            }}
+          />
+        </View>
+      )}
+      <View
+        style={{ flex: 1, minHeight: 0 }}
+        ref={drag.viewport}
+        collapsable={false}
+      >
+        <FlatList
+          ref={drag.list}
+          onContentSizeChange={(_, height) => drag.contentHeight(height)}
+          onScroll={(event) => drag.onScroll(event.nativeEvent.contentOffset.y)}
+          scrollEventThrottle={16}
+          scrollEnabled={!drag.lifted}
+          ListFooterComponent={
+            <View style={{ paddingBottom: 12 }}>
+              {drag.hint?.slot === root.children.length && (
+                <View
+                  style={{
+                    height: 2,
+                    borderRadius: 1,
+                    backgroundColor: colors.accent,
                   }}
-                  onPress={action}
-                  style={({ pressed }) => ({
-                    ...row,
-                    flex: 1,
-                    paddingVertical: 6,
-                    paddingHorizontal: 5,
-                    opacity: pressed ? 0.6 : 1,
-                  })}
-                >
-                  <T
-                    size={14}
-                    color={depth === 0 ? colors.accent : colors.foregroundMuted}
-                  >
-                    {n.children.length ? (folded ? "▸" : "▾") : n.a ? "·" : "◇"}
-                  </T>
-                  <View style={{ flex: 1, gap: 1 }}>
-                    <T
-                      bold={depth < 2 || isActive}
-                      size={depth === 0 ? 14 : 13}
-                      lines={2}
-                    >
-                      {n.name}
-                      {grouped ? " · " + n.folders?.length + " 目录" : null}
-                      {same ? " · " + n.h?.serverId.slice(-6) : ""}
-                    </T>
-                    <View style={wrap}>
-                      {n.a && shown.includes("状态") && (
-                        <StateTag state={classify(n.a)} />
-                      )}
-                      {!!d && (
-                        <T size={11} muted lines={3}>
-                          {d}
-                        </T>
-                      )}
-                    </View>
-                  </View>
-                </Pressable>
-                {edit ? (
-                  <Button
-                    small
-                    label="字段"
-                    help={"设置字段 " + n.name}
-                    selected={target === n.key}
-                    on={() => choose(target === n.key ? "" : n.key)}
-                  />
-                ) : manual ? (
-                  <View style={{ gap: 2 }}>
-                    {[-1, 1].map((i) => (
-                      <Button
-                        key={i}
-                        small
-                        label={i === 1 ? "↓" : "↑"}
-                        help={(i === 1 ? "下移" : "上移") + n.name}
-                        disabled={!parent.children[index + i] || prefs.saving}
-                        on={() => save(move(c, parent, n, i))}
-                      />
-                    ))}
-                  </View>
-                ) : grouped ? (
-                  <Button
-                    small
-                    label="▤"
-                    help={"查看目录 " + n.name}
-                    on={showFolders}
-                  />
-                ) : n.w && n.children.length > 0 ? (
-                  <Button
-                    small
-                    label="↗"
-                    help={"打开工作区 " + n.name}
-                    on={() => nav.folder(n.w!)}
-                  />
-                ) : null}
-              </View>
-              {edit && target === n.key && (
-                <Panel>
-                  <T size={12} bold>
-                    只调整「{n.name}」
-                  </T>
-                  <View style={wrap}>
-                    {fields[n.level].map((k) => (
-                      <Button
-                        key={k}
-                        small
-                        label={k}
-                        disabled={prefs.saving}
-                        selected={shown.includes(k)}
-                        on={() =>
-                          save({
-                            ...c,
-                            rowFields: {
-                              ...c.rowFields,
-                              [n.key]: shown.includes(k)
-                                ? shown.filter((v) => v !== k)
-                                : [...shown, k],
-                            },
-                          })
-                        }
-                      />
-                    ))}
-                  </View>
-                  <Button
-                    small
-                    label="恢复层级默认"
-                    on={() => {
-                      const next = { ...c.rowFields };
-                      delete next[n.key];
-                      save({ ...c, rowFields: next });
-                    }}
-                  />
-                </Panel>
+                />
               )}
-              {picker === n.key && n.w && (
-                <Panel>
-                  {n.folders?.map((w) => (
-                    <Pressable
-                      accessibilityRole="button"
-                      key={w.ref.key}
-                      onPress={() => nav.folder(w)}
-                    >
-                      <T size={12} bold>
-                        {folderTitle(w)} ↗
-                      </T>
-                      <T muted lines={4} size={11}>
-                        {w.directory}
-                      </T>
-                    </Pressable>
-                  ))}
-                </Panel>
+              {hiddenCount > 0 && !narrowed && lines.length > 0 && (
+                <View style={{ ...row, paddingTop: 10, paddingLeft: 2 }}>
+                  <Tool
+                    icon="hidden"
+                    label="管理已隐藏项目"
+                    caption={"已隐藏 " + hiddenCount + " 个项目"}
+                    on={manageProjects}
+                  />
+                </View>
               )}
             </View>
-          );
-        }}
-      />
+          }
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+          data={lines}
+          keyExtractor={(l) => l.n.key}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            focus !== "all" ? (
+              <Empty
+                icon={focus === "need" ? "done" : "agent"}
+                title={emptyFocus[focus][0]}
+                hint={emptyFocus[focus][1]}
+              >
+                <Button small label="查看全部" on={() => setFocus("all")} />
+              </Empty>
+            ) : (
+              <Empty
+                icon={unavailable || !online ? "host" : "product"}
+                title={
+                  unavailable
+                    ? "所选主机尚未连接"
+                    : !online
+                      ? "等待主机连接"
+                      : hiddenCount
+                        ? "已隐藏全部项目"
+                        : "当前没有可见工作区"
+                }
+                hint={
+                  unavailable
+                    ? "恢复连接后，这里的项目会自动显示。"
+                    : !online
+                      ? "连接恢复后会自动显示项目和会话。"
+                      : hiddenCount
+                        ? undefined
+                        : "在 Paseo 中打开一个工作区，它会出现在这里。"
+                }
+              >
+                {c.hostScope && (
+                  <Button
+                    small
+                    label="查看全部主机"
+                    disabled={prefs.saving}
+                    on={() => void save({ ...c, hostScope: "" })}
+                  />
+                )}
+                {!!hiddenCount && (
+                  <Button
+                    label="全部显示"
+                    small
+                    disabled={prefs.saving}
+                    on={() => void save(showAllProjects(c))}
+                  />
+                )}
+              </Empty>
+            )
+          }
+          renderItem={({ item }) => (
+            <SidebarItem
+              moveProject={dropProject}
+              line={item}
+              config={c}
+              nav={nav}
+              hosts={hosts}
+              saving={prefs.saving}
+              save={save}
+              edit={edit}
+              manual={manual}
+              picker={picker}
+              pick={pick}
+              target={target}
+              choose={choose}
+              create={create}
+              drag={drag}
+              toggle={
+                narrowed
+                  ? (key) =>
+                      setClosed((previous) => {
+                        const next = new Set(previous);
+                        if (!next.delete(key)) next.add(key);
+                        return next;
+                      })
+                  : undefined
+              }
+              collapse={(key) =>
+                setOpened((previous) => {
+                  if (!previous.has(key)) return previous;
+                  const next = new Set(previous);
+                  next.delete(key);
+                  return next;
+                })
+              }
+            />
+          )}
+        />
+      </View>
     </View>
   );
 }

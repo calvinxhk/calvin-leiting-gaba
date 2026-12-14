@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, View, Pressable } from "react-native";
-import { Button, T, row, useColors, type Palette } from "./ui";
+import { Button, T, row, useColors, type Palette, useSizes } from "./ui";
+import { Tool } from "./icons";
 import type { NodeRow } from "./model";
 
 type Point = [number, number];
@@ -104,6 +105,7 @@ function Box({
     dy: XYZ = [0, size, 0],
     up: XYZ = [0, 0, height];
   const colors = useColors();
+  const sizes = useSizes();
   const roof: XYZ = [x - r * 0.68, y - r * 0.68, z + height];
   return (
     <>
@@ -224,6 +226,7 @@ export function City({
   select: (key: string) => void;
   height: number;
 }) {
+  const sizes = useSizes();
   const c = useColors(),
     [width, setWidth] = useState(0),
     [angle, rotate] = useState(initial),
@@ -395,7 +398,7 @@ export function City({
             return (
               <Pressable
                 key={p.key}
-                accessibilityLabel={"查看产品 " + p.name}
+                accessibilityLabel={"查看项目 " + p.name}
                 accessibilityRole="button"
                 onPress={() => select(p.key)}
                 style={{
@@ -420,7 +423,7 @@ export function City({
                   }}
                 >
                   <T
-                    size={11}
+                    size={sizes.secondary}
                     bold
                     color={on ? c.accentForeground : c.foreground}
                   >
@@ -434,38 +437,34 @@ export function City({
       )}
       <View style={{ position: "absolute", left: 14, top: 12 }}>
         <T size={10} bold muted>
-          CALVIN / TASK SPACE
+          会话分布
         </T>
       </View>
       <View style={{ ...row, position: "absolute", top: 10, right: 14 }}>
-        <T muted size={11}>
-          ↻ {Math.round(((((angle * 180) / Math.PI) % 360) + 360) % 360)}° ·{" "}
+        <T muted size={sizes.secondary}>
+          {Math.round(((((angle * 180) / Math.PI) % 360) + 360) % 360)}° ·{" "}
           {Math.round(zoom * 100)}%
         </T>
       </View>
       <View style={{ ...row, position: "absolute", bottom: 10, right: 10 }}>
-        <Button
-          small
-          label="↶"
-          help="向左旋转"
+        <Tool
+          icon="rotateLeft"
+          label="向左旋转"
           on={() => rotate(angle - 0.35)}
         />
-        <Button
-          small
-          label="↷"
-          help="向右旋转"
+        <Tool
+          icon="rotateRight"
+          label="向右旋转"
           on={() => rotate(angle + 0.35)}
         />
-        <Button
-          small
-          label="−"
-          help="缩小"
+        <Tool
+          icon="zoomOut"
+          label="缩小"
           on={() => scale(Math.max(0.6, zoom - 0.15))}
         />
-        <Button
-          small
-          label="+"
-          help="放大"
+        <Tool
+          icon="zoomIn"
+          label="放大"
           on={() => scale(Math.min(1.55, zoom + 0.15))}
         />
         <Button

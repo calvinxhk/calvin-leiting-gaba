@@ -1,22 +1,22 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { createCollectionQuery } from "../node_modules/@getpaseo/plugin/dist/client/query.js";
-let hosts = ["Mac mini", "构建机", "设计工作站", "归档机"].map((label, i) => ({
-  serverId: ["mini", "linux", "studio", "archive"][i],
+let hosts = [
+  "Mac mini",
+  "构建机",
+  "设计工作站",
+  "归档机",
+  "Mac mini",
+  "测试机",
+].map((label, i) => ({
+  serverId: ["mini", "linux", "studio", "archive", "srv_office", "test"][i],
   label,
-  status: i === 3 ? "offline" : "online",
+  status: i === 3 ? "offline" : i === 5 ? "connecting" : "online",
 }));
-const products = [
-  "Nebula",
-  "Atlas",
-  "Aurora",
-  "星桥",
-  "设计系统",
-  "数据平台",
-];
+const products = ["Nebula", "Atlas", "Aurora", "星桥", "设计系统", "数据平台"];
 const titles = [
   "课程目录与检索",
   "移动端适配",
-  "界面走查",
+  "界面走查与侧边栏交互验收，整理不同屏幕宽度下的布局问题",
   "批量导入",
   "导出进度",
   "数据同步",
@@ -27,37 +27,49 @@ const titles = [
   "体验优化",
   "指标分析",
 ];
-const ref = (kind, hostId, id) => ({
+export const ref = (kind, hostId, id) => ({
   kind,
   hostId,
   id,
   key: JSON.stringify([kind, hostId, id]),
 });
-const ws = [];
+let ws = [];
 let agents = [];
 for (let i = 0; i < 6; i++)
   for (let h = 0; h < 4; h++) {
     if (h === 2 && i % 2) continue;
-    const hostId = hosts[h].serverId,
+    // Atlas has two distinct workspaces sharing a checkout on the same host.
+    const shared = i === 1 && h < 2;
+    const hostId = shared ? hosts[0].serverId : hosts[h].serverId,
       projectDisplayName = products[i],
       name = ["应用", "服务", "设计", "备份"][h] + " · " + projectDisplayName,
-      directory = "/Projects/" + projectDisplayName + "/" + h;
-    const workspace = ref("workspace", hostId, "folder" + i);
+      directory = shared
+        ? "/Projects/Atlas"
+        : "/Projects/" + projectDisplayName + "/" + h;
+    const suffix = shared ? i + "-" + h : String(i);
+    const workspace = ref("workspace", hostId, "folder" + suffix);
     ws.push({
       ref: workspace,
+      project: ref("project", hostId, "project" + i),
+      title: shared
+        ? h
+          ? "检查文档站点的发布流程"
+          : "整理产品需求与设计稿"
+        : null,
       projectDisplayName,
       name,
       directory,
       projectRootPath: directory,
       labels: [i % 2 ? "体验" : "研发"],
-      branch: h ? "develop" : "main",
+      branch: h && !shared ? "develop" : "main",
       pinnedAt: i ? null : "2026-10-12",
       indicatorLabel: "样例",
+      kind: h && !shared ? "worktree" : "local_checkout",
     });
     for (let j = 0; j < 1 + ((i * 2 + h + 3) % 5); j++) {
       const k = (i * 3 + h * 2 + j) % 10;
       agents.push({
-        ref: ref("agent", hostId, "session" + i + "-" + j),
+        ref: ref("agent", hostId, "session" + suffix + "-" + j),
         workspace,
         title: titles[(i + h * 4 + j) % titles.length],
         provider: j % 2 ? "Claude" : "Codex",
@@ -69,6 +81,7 @@ for (let i = 0; i < 6; i++)
         backgroundWork: { count: 0 },
         parentAgentId: j === 3 ? "parent" : null,
         cwd: directory,
+        createdAt: "2026-12-03T03:30:00Z",
         lastActivityAt: "2026-12-14T0" + j + ":30:00Z",
       });
     }
@@ -127,6 +140,132 @@ export function useSettings(def) {
       localStorage.setItem("calvin-demo", JSON.stringify(values));
       emit();
       return true;
+    },
+  };
+}
+
+// Keep demo mutations in memory and match the host as well as the session ID.
+export function getPaseoClient(hostId) {
+  const snapshot = async () => ({
+    entries: [
+      {
+        provider: "codex",
+        label: "Codex",
+        status: "ready",
+        models: [
+          {
+            id: "standard",
+            label: "标准模型",
+            isDefault: true,
+            thinkingOptions: [
+              { id: "low", label: "低" },
+              { id: "high", label: "高" },
+            ],
+          },
+          { id: "fast", label: "快速模型" },
+        ],
+      },
+      {
+        provider: "claude",
+        label: "Claude",
+        status: hostId === "linux" ? "unavailable" : "ready",
+        models: [{ id: "standard", label: "标准模型" }],
+      },
+    ],
+  });
+  return {
+    providers: { snapshot, waitForReady: snapshot },
+    workspaces: {
+      ref(id) {
+        const workspace = ws.find(
+          (item) => item.ref.hostId === hostId && item.ref.id === id,
+        );
+        return {
+          refresh: async () => ({ workspaceDirectory: workspace?.directory }),
+          async archive() {
+            if (
+              !workspace ||
+              !hosts.some(
+                (host) => host.serverId === hostId && host.status === "online",
+              )
+            )
+              return { archivedAt: null, error: "目标主机或工作区不可用" };
+            ws = ws.filter((item) => item.ref.key !== workspace.ref.key);
+            agents = agents.filter(
+              (agent) => agent.workspace.key !== workspace.ref.key,
+            );
+            emit();
+            return { archivedAt: new Date().toISOString(), error: null };
+          },
+          async setTitle(title) {
+            if (
+              !workspace ||
+              !hosts.some(
+                (host) => host.serverId === hostId && host.status === "online",
+              )
+            )
+              throw Error("目标主机或工作区不可用");
+            ws = ws.map((item) =>
+              item.ref.key === workspace.ref.key ? { ...item, title } : item,
+            );
+            emit();
+            return { title };
+          },
+          agents: {
+            async create({ title, prompt, config }) {
+              if (
+                !workspace ||
+                !hosts.some(
+                  (host) =>
+                    host.serverId === hostId && host.status === "online",
+                )
+              )
+                throw Error("目标主机或工作区不可用");
+              const refId = "demo-" + Date.now();
+              const [provider, model] = config.provider.split("/");
+              const createdAt = new Date().toISOString();
+              agents = [
+                ...agents,
+                {
+                  ref: ref("agent", hostId, refId),
+                  workspace: workspace.ref,
+                  title: title || prompt || "新会话",
+                  provider,
+                  model,
+                  status: prompt ? "running" : "idle",
+                  attentionReason: null,
+                  requiresAttention: false,
+                  backgroundWork: { count: 0 },
+                  cwd: workspace.directory,
+                  createdAt,
+                  lastActivityAt: createdAt,
+                },
+              ];
+              emit();
+              return { id: refId };
+            },
+          },
+        };
+      },
+    },
+    agents: {
+      ref(id) {
+        return {
+          async archive() {
+            if (
+              !hosts.some(
+                (host) => host.serverId === hostId && host.status === "online",
+              )
+            )
+              throw Error("主机已离线");
+            agents = agents.filter(
+              (agent) => agent.ref.hostId !== hostId || agent.ref.id !== id,
+            );
+            emit();
+            return { archivedAt: new Date().toISOString() };
+          },
+        };
+      },
     },
   };
 }

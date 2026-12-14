@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import contribute from "../index.client";
-import { useHosts, flip, change } from "./fixture";
+import { useHosts, flip, change, ref } from "./fixture";
 const colors = {
   surface0: "#0c111b",
   surface1: "#131e2c",
@@ -29,8 +29,20 @@ const day = {
   statusDanger: "#c63232",
 };
 const screens = {};
+// The plugin's rows in the host's own sidebar header and footer.
+const rows = { header: [], footer: [] };
+// `?row=0` stands for the brand row being switched off in Paseo's settings.
+const brandRow = new URLSearchParams(location.search).get("row") !== "0";
 let sidebar, go;
 const cleanup = contribute({
+  addSidebarHeaderItem: (item) => {
+    rows.header.push(item);
+    return () => {};
+  },
+  addSidebarFooterItem: (item) => {
+    rows.footer.push(item);
+    return () => {};
+  },
   addSidebarView: (v) => {
     sidebar = v.Component;
     return () => {};
@@ -44,7 +56,12 @@ const cleanup = contribute({
 function Demo() {
   const [id, set] = useState("space"),
     [dark, theme] = useState(true),
+    [active, select] = useState({
+      agent: ref("agent", "mini", "session4-1"),
+      workspace: ref("workspace", "mini", "folder4"),
+    }),
     [opened, open] = useState(""),
+    [Popover, popover] = useState(null),
     [width, resize] = useState(window.innerWidth);
   React.useEffect(() => {
     const handle = () => resize(window.innerWidth);
@@ -54,6 +71,7 @@ function Demo() {
   const hosts = useHosts();
   go = (key) => {
     open("");
+    if (key === "space") select({});
     set(key);
   };
   const compact = width < 800;
@@ -64,7 +82,27 @@ function Demo() {
     layout: { compact, platform: "web" },
     host: { id: "mini", label: "Mac mini" },
   };
-  const nav = (x) => open(JSON.stringify(x));
+  const native = (items) => (
+    <div className="native">
+      {items.map((item) => (
+        <item.Component
+          key={item.id}
+          {...props}
+          currentScreen={Screen ? { screenId: id, params: {} } : null}
+          openScreen={(p) => go(p.screenId)}
+          openPopover={(Content) => popover(() => Content)}
+        />
+      ))}
+    </div>
+  );
+  const nav = (target) => {
+    open(JSON.stringify(target));
+    const kind = target.kind || (target.agentId ? "agent" : "workspace");
+    const selected = target.key
+      ? target
+      : ref(kind, target.serverId, target.agentId || target.workspaceId);
+    select({ [kind]: selected });
+  };
   return (
     <div
       style={{
@@ -79,7 +117,7 @@ function Demo() {
         <strong>calvin-雷霆嘎巴</strong>
         <span>样例数据</span>
         <button onClick={() => go("side")}>侧边栏</button>
-        <button onClick={() => go("space")}>概览</button>
+        <button onClick={() => go("space")}>雷达站</button>
         <button onClick={() => theme(!dark)}>切换主题</button>
         <button onClick={flip}>
           构建机{hosts[1].status === "online" ? "离线" : "上线"}
@@ -97,16 +135,45 @@ function Demo() {
             style={{
               display: "flex",
               flexDirection: "column",
+              position: "relative",
               width: compact ? "100%" : 298,
               borderRight: "1px solid " + props.theme.colors.border,
             }}
           >
+            {brandRow && native(rows.header)}
             <Sidebar
               {...props}
-              active={{}}
-              navigation={{ openAgent: nav, openWorkspace: nav }}
+              active={active}
+              navigation={{
+                openAgent: nav,
+                openWorkspace: nav,
+                openProject: nav,
+              }}
               dismiss={() => {}}
             />
+            {native(rows.footer)}
+            {Popover && (
+              <div
+                id="popover"
+                style={{
+                  position: "absolute",
+                  left: 8,
+                  bottom: 48,
+                  maxWidth: "calc(100% - 16px)",
+                  borderRadius: 12,
+                  border: "1px solid " + props.theme.colors.border,
+                  background: props.theme.colors.surface0,
+                  boxShadow: "0 12px 40px #0006",
+                  zIndex: 5,
+                }}
+              >
+                <Popover
+                  {...props}
+                  close={() => popover(null)}
+                  openScreen={(p) => go(p.screenId)}
+                />
+              </div>
+            )}
           </aside>
         )}
         {Screen && (

@@ -1,0 +1,371 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+const { outputFiles } = await build({
+  stdin: {
+    contents: ["model", "hosts", "sidebar", "project-order", "creation"]
+      .map((name) => 'export * from "./client/' + name + '";')
+      .join("\n"),
+    resolveDir: process.cwd(),
+  },
+  write: false,
+  bundle: true,
+  platform: "node",
+  format: "esm",
+});
+const {
+  build: tree,
+  schema,
+  hostDirectory,
+  hostCounts,
+  fleetView,
+  setHostProfile,
+  sidebarRows,
+  selectedWorkspaceKey,
+  tasks,
+  resolveWorkspace,
+  projectLocations,
+  selectableModels,
+  createSession,
+  createdAgent,
+  loadModels,
+  insertionSlot,
+  reorderProject,
+} = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(outputFiles[0].text).toString("base64")
+);
+
+const config = schema.parse({});
+const machines = ["dev-123456", "lab-123456", "other"].map(
+  (serverId, index) => ({
+    serverId,
+    label: "Mini",
+    status: index === 2 ? "offline" : "online",
+  }),
+);
+const [dev, lab, offline] = machines.map((host) => host.serverId);
+const hosts = hostDirectory(machines);
+const ref = (hostId, id) => ({ hostId, id, key: JSON.stringify([hostId, id]) });
+const workspace = (hostId, id, project = "Alpha") => ({
+  ref: ref(hostId, id),
+  project: ref(hostId, project),
+  projectDisplayName: project,
+  projectRootPath: "/same",
+  name: "同名工作区",
+  directory: "/same",
+  branch: "main",
+  labels: [],
+  background: false,
+});
+const ws = [
+  workspace(dev, "a"),
+  workspace(lab, "a"),
+  workspace(dev, "b"),
+  workspace(offline, "a"),
+  workspace(lab, "c", "Beta"),
+];
+const agents = ws.map((item) => ({
+  ref: ref(item.ref.hostId, item.ref.id + "-agent"),
+  workspace: item.ref,
+  title: "同一标题",
+  status: "idle",
+  cwd: item.directory,
+}));
+const keys = (node) => node.children.map((project) => project.key);
+
+test("旧偏好默认显示全部主机，名称与后六位相同仍能区分，重复快照不重复计数", () => {
+  const old = schema.parse({ projectCreators: { demo: "Ada" } });
+  assert.equal(old.hostScope, "");
+  assert.equal(old.workspaceView, "auto");
+  const directory = hostDirectory([...machines, machines[0]], old.hostProfiles);
+  assert.equal(directory.length, 3);
+  assert.equal(new Set(directory.map((host) => host.label)).size, 3);
+  const assigned = setHostProfile(old, lab, {
+    alias: "  构建机  ",
+    note: " 上海 ",
+    pinned: true,
+  });
+  const renamed = hostDirectory(
+    machines.map((host) => ({ ...host, label: "Mac" })),
+    assigned.hostProfiles,
+  );
+  assert.equal(renamed[0].original, "Mac");
+  assert.equal(renamed[0].label, "构建机");
+  assert.equal(renamed[0].serverId, lab);
+  assert.equal(renamed[0].note, "上海");
+  assert.equal(assigned.projectCreators.demo, "Ada");
+  assert.deepEqual(
+    setHostProfile(assigned, lab, { alias: "", note: "", pinned: false }),
+    old,
+  );
+});
+
+test("主机切换同步收窄项目、会话与工作区，离线或被移除时不暗中切换", () => {
+  const view = fleetView(hosts, ws, agents, config);
+  assert.equal(view.root.total, 4);
+  assert.equal(view.online, 2);
+  assert.deepEqual(hostCounts(view.all, config).get(dev), {
+    projects: 1,
+    sessions: 2,
+    need: 0,
+    running: 0,
+  });
+  // The radar's host strip also says how many sessions are at work.
+  const busy = agents.map((agent) => ({ ...agent, status: "running" }));
+  assert.equal(
+    hostCounts(fleetView(hosts, ws, busy, config).all, config).get(dev).running,
+    2,
+  );
+  const chosen = { ...config, hostScope: lab };
+  const single = fleetView(hosts, ws, agents, chosen);
+  assert.deepEqual(
+    tasks(single.root).map((item) => item.a.ref.hostId),
+    [lab, lab],
+  );
+  assert.equal(single.all.total, 4);
+  for (const hostScope of [offline, "not-configured"]) {
+    const data = fleetView(hosts, ws, agents, { ...chosen, hostScope });
+    assert.equal(data.root.total, 0);
+    assert.equal(data.scoped.children.length, 0);
+    assert.notEqual(data.scopeName, "全部主机");
+  }
+  const visible = {
+    ...chosen,
+    projectVisibility: { [single.root.children[0].key]: false },
+  };
+  assert.equal(fleetView(hosts, ws, agents, visible).root.total, 1);
+  assert.equal(hostCounts(view.all, visible).get(dev), undefined);
+  const empty = { ...config, hideEmptyProjects: true };
+  const onlyLab = fleetView(hosts, ws, [agents[1]], empty);
+  assert.equal(hostCounts(onlyLab.all, empty).get(dev), undefined);
+});
+
+test("同目录和同名集合保留独立工作区，每个会话只出现一次，折叠后当前标记逐级上移", () => {
+  const grouped = {
+    ...config,
+    collections: Object.fromEntries(ws.map((item) => [item.ref.key, "合集"])),
+  };
+  const root = tree(hosts, ws, agents, grouped);
+  const selected = { agentKey: agents[2].ref.key, workspaceKey: ws[1].ref.key };
+  const lines = sidebarRows(root, grouped, selected);
+  const headers = lines.filter((line) => line.n.level === "folder");
+  assert.equal(headers.length, 3);
+  assert.equal(new Set(headers.map((item) => item.n.key)).size, 3);
+  assert.equal(
+    new Set(
+      headers
+        .filter((item) => item.n.w.ref.hostId === dev)
+        .map((item) => item.n.name),
+    ).size,
+    2,
+  );
+  assert.equal(lines.filter((line) => line.n.a).length, 3);
+  assert.equal(
+    lines.find((line) => line.current).n.a.ref.key,
+    agents[2].ref.key,
+  );
+  const project = root.children[0];
+  const workspaceKey = selectedWorkspaceKey(project, selected);
+  const collapsed = { ...grouped, fold: { [workspaceKey]: true } };
+  const closed = sidebarRows(root, collapsed, selected, new Set([project.key]));
+  assert.equal(closed.find((line) => line.current).n.w.ref.key, ws[2].ref.key);
+  assert.equal(
+    sidebarRows(root, collapsed, selected, new Set()).find(
+      (line) => line.current,
+    ).n.key,
+    project.key,
+  );
+  const single = fleetView(hosts, ws, agents, { ...grouped, hostScope: lab });
+  assert.equal(
+    sidebarRows(single.root, grouped, { agentKey: agents[1].ref.key }).some(
+      (line) => line.n.level === "folder",
+    ),
+    false,
+  );
+});
+
+test("全部空工作区仍能分层，每个入口独立，平铺视图可恢复", () => {
+  const root = tree(hosts, ws, [], config);
+  const selected = { workspaceKey: ws[0].ref.key };
+  const rows = sidebarRows(root, config, selected);
+  assert.equal(rows.filter((line) => line.n.level === "folder").length, 3);
+  assert.equal(rows.find((line) => line.current).n.w.ref.key, ws[0].ref.key);
+  assert.equal(
+    sidebarRows(root, { ...config, workspaceView: "flat" }, selected).length,
+    2,
+  );
+});
+
+test("跨多个项目上下拖放，首次排序保留不可见和离线项目的槽位，回放与取消无副作用", () => {
+  const all = tree(
+    hosts,
+    ["A", "B", "C", "D", "E"].map((name, i) => workspace(dev, String(i), name)),
+    [],
+    config,
+  );
+  const [a, b, c, d, e] = keys(all);
+  const visible = {
+    ...all,
+    children: all.children.filter((item) => item.key !== b && item.key !== d),
+  };
+  const saved = reorderProject(config, all, visible, a, 3);
+  assert.deepEqual(saved.manual.root, [c, b, e, d, a]);
+  assert.equal(saved.sort.product, "自定义");
+  assert.equal(saved.sort.agent, config.sort.agent);
+  assert.equal(config.manual.root, undefined);
+  const ordered = { ...saved, manual: { root: [c, b, "离线", e, d, a] } };
+  const sorted = {
+    ...all,
+    children: [2, 1, 4, 3, 0].map((i) => all.children[i]),
+  };
+  const scoped = {
+    ...visible,
+    children: [2, 4, 0].map((i) => all.children[i]),
+  };
+  assert.deepEqual(reorderProject(ordered, sorted, scoped, a, 0).manual.root, [
+    a,
+    b,
+    "离线",
+    c,
+    d,
+    e,
+  ]);
+  assert.equal(reorderProject(ordered, sorted, scoped, a, 3), ordered);
+  assert.equal(reorderProject(ordered, sorted, scoped, d, 2), ordered);
+  assert.equal(reorderProject(ordered, sorted, scoped, e, 1), ordered);
+  assert.equal(
+    insertionSlot(
+      [
+        { index: 3, center: 500 },
+        { index: 0, center: 20 },
+      ],
+      150,
+    ),
+    3,
+  );
+  assert.equal(insertionSlot([{ index: 0, center: 20 }], 500), 1);
+  assert.equal(insertionSlot([], 100), undefined);
+});
+
+test("工作区、主机和项目 ID 联合定位，阻止同名目标、目录漂移和离线重定向", () => {
+  const locations = projectLocations(ws.slice(0, 3));
+  assert.deepEqual(
+    locations.map((item) => item.ref.hostId),
+    [dev, lab],
+  );
+  assert.equal(
+    projectLocations([{ ...ws[0], project: ws[1].project }]).length,
+    0,
+  );
+  assert.equal(resolveWorkspace(ws[0], hosts, ws, dev), ws[0]);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws, lab), undefined);
+  assert.equal(resolveWorkspace(ws[3], hosts, ws, ""), undefined);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws.slice(1), ""), undefined);
+  assert.equal(
+    resolveWorkspace({ ...ws[0], directory: "/old" }, hosts, ws, ""),
+    undefined,
+  );
+  assert.equal(createdAgent(agents, ws[1], agents[0].ref.id), agents[1]);
+  assert.equal(createdAgent(agents, ws[2], agents[0].ref.id), undefined);
+});
+
+const provider = {
+  provider: "test",
+  status: "ready",
+  models: [
+    {
+      id: "vendor/model",
+      label: "标准",
+      thinkingOptions: [{ id: "high", label: "高" }],
+    },
+    { id: "hidden", isSelectable: false },
+  ],
+};
+const draft = {
+  provider: "test",
+  model: "vendor/model",
+  thinking: "high",
+  title: " 示例 ",
+  prompt: "  ",
+};
+
+test("模型来自所选主机，跳过禁用、不可选择或未就绪的条目", async () => {
+  const catalog = await loadModels(ws[1], (hostId) => {
+    assert.equal(hostId, lab);
+    return {
+      providers: {
+        snapshot: async ({ cwd }) => {
+          assert.equal(cwd, "/same");
+          return { entries: [{ status: "loading" }] };
+        },
+        waitForReady: async () => ({
+          entries: [
+            { ...provider, enabled: false },
+            provider,
+            { ...provider, status: "error" },
+            { ...provider, status: "unavailable" },
+          ],
+        }),
+      },
+    };
+  });
+  assert.equal(catalog.length, 1);
+  assert.deepEqual(
+    catalog[0].models.map((model) => model.id),
+    ["vendor/model"],
+  );
+});
+
+test("复用精确工作区创建会话，空消息不发起任务，显式带消息可提交，目录变化时停止", async () => {
+  const catalog = selectableModels({ entries: [provider] });
+  const calls = [];
+  let directory = "/same";
+  const client = (hostId) => ({
+    workspaces: {
+      ref: (id) => ({
+        async refresh() {
+          return { workspaceDirectory: directory };
+        },
+        agents: {
+          async create(request) {
+            calls.push({ hostId, id, request });
+            return { id: "created" };
+          },
+        },
+      }),
+    },
+  });
+  const id = await createSession(ws[1], catalog, draft, "request-1", client);
+  assert.equal(id, "created");
+  assert.deepEqual(calls[0], {
+    hostId: lab,
+    id: "a",
+    request: {
+      idempotencyKey: "request-1",
+      title: "示例",
+      config: { provider: "test/vendor/model", thinkingOptionId: "high" },
+    },
+  });
+  await createSession(
+    ws[2],
+    catalog,
+    { ...draft, thinking: "", prompt: "  检查文档  " },
+    "request-2",
+    client,
+  );
+  assert.equal(calls[1].id, "b");
+  assert.equal(calls[1].request.prompt, "检查文档");
+  assert.equal(calls[1].request.config.thinkingOptionId, undefined);
+  await assert.rejects(
+    createSession(ws[1], catalog, { ...draft, thinking: "wrong" }, "x", client),
+    /不可用/,
+  );
+  directory = "/changed";
+  await assert.rejects(
+    createSession(ws[1], catalog, draft, "y", client),
+    /目录已变化/,
+  );
+  assert.equal(calls.length, 2);
+});
