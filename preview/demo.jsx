@@ -116,10 +116,10 @@ function Demo() {
       }}
     >
       <header>
-        <strong>calvin-雷霆嘎巴</strong>
+        <strong>星港 ORBIT</strong>
         <span>样例数据</span>
         <button onClick={() => go("side")}>侧边栏</button>
-        <button onClick={() => go("space")}>雷达站</button>
+        <button onClick={() => go("space")}>会话总览</button>
         <button onClick={() => theme(!dark)}>切换主题</button>
         <button onClick={flip}>
           构建机{hosts[1].status === "online" ? "离线" : "上线"}

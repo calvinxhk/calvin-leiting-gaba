@@ -22,6 +22,7 @@ import {
   Segmented,
   T,
   useColors,
+  useSheetColors,
   useSizes,
 } from "./ui";
 
@@ -62,7 +63,7 @@ function Preview({ data, open }: { data: RadarData; open: () => void }) {
   const title = data.selected?.name ?? data.projects.length + " 个项目";
   const description = "会话雷达 · " + title;
   const detail =
-    "近 1 小时活跃 " + data.recent + " · " + data.workspaceCount + " 个工作区";
+    "近 1h 活跃 " + data.recent + " · " + data.workspaceCount + " 工作区";
   return (
     <Pressable
       accessibilityRole="button"
@@ -119,6 +120,7 @@ export function RadarBoard({
 }: Props) {
   const sizes = useSizes();
   const colors = useColors();
+  const sheetColors = useSheetColors();
   const { height, fontScale } = useWindowDimensions();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Chart>("radar");
@@ -376,7 +378,7 @@ export function RadarBoard({
   const footer = (
     <View
       style={{
-        borderTopColor: colors.border,
+        borderTopColor: sheetColors.border,
         borderTopWidth: 1,
         paddingTop: 8,
         gap: 6,

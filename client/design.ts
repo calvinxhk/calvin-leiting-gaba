@@ -55,8 +55,8 @@ export function sizesFor(layout?: { platform: "ios" | "android" | "web" }) {
   return matchMedia?.("(pointer: coarse)").matches ? touch : regular;
 }
 
-// Allow for two Chinese characters, the count, and both insets in each segment.
-export function stackStatus(
+// Tighten all four readouts together when the largest count needs more room.
+export function compactStatus(
   width: number,
   total: number,
   fontScale: number,
@@ -65,8 +65,11 @@ export function stackStatus(
   if (!width) return false;
   if (!sizes.finger && width < 272) return true;
   const digits = String(Math.max(0, total)).length;
-  const textWidth = 2 * sizes.control + digits * sizes.secondary * 0.65;
-  return width < 26 + 4 * (19 + textWidth * fontScale);
+  // Numbers sit above the labels. Allow for the signal next to the label,
+  // plus the list margins and some breathing room between adjacent columns.
+  const labelWidth = 2 * sizes.control * fontScale + 18;
+  const numberWidth = digits * (sizes.finger ? 29 : 26) * 0.65 * fontScale;
+  return width < 24 + 4 * (Math.max(labelWidth, numberWidth) + 20);
 }
 
 export const icons = {
@@ -108,24 +111,12 @@ export const icons = {
 } as const;
 
 export type IconName = keyof typeof icons;
-// 雷 for thunder, 雷达 for radar: the page that sweeps every host at once.
-export const overviewName = "雷达站";
-
-// The brand keeps its own colours on any host theme: a storm tile and an
-// electric bolt. `boltInk` is the bolt on light paper, where yellow washes out.
-export const storm = {
-  deep: "#141033",
-  mid: "#2B2175",
-  glow: "#6F5CFF",
-  haze: "#B9B2F0",
-  bolt: "#FFD23F",
-  boltInk: "#B57A00",
-  paper: "#FFFFFF",
-};
+export const pluginName = "星港 ORBIT";
+export const overviewName = "星港 · 会话总览";
 
 // Project marks borrow one of a few hues so a project keeps its colour across
 // hosts and sessions. The tint is mixed for the host's light or dark paper.
-const hues = [222, 262, 318, 8, 34, 150, 184, 200];
+const hues = [213, 231, 263, 24, 41, 166, 184, 201];
 export function projectTone(name: string, dark: boolean) {
   let hash = 0;
   for (const character of name)
@@ -133,8 +124,8 @@ export function projectTone(name: string, dark: boolean) {
   const hue = hues[hash % hues.length];
   return dark
     ? {
-        background: `hsla(${hue}, 62%, 62%, 0.2)`,
-        foreground: `hsl(${hue}, 82%, 80%)`,
+        background: `hsla(${hue}, 44%, 59%, 0.18)`,
+        foreground: `hsl(${hue}, 63%, 80%)`,
       }
     : {
         background: `hsla(${hue}, 70%, 46%, 0.13)`,

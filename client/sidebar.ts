@@ -1,6 +1,6 @@
 import {
   branchRow,
-  classify,
+  stageCounts,
   folderTitle,
   shortWorkspaceId,
   sortChildren,
@@ -128,13 +128,7 @@ export type Focus = (typeof focuses)[number];
 
 // Which sessions a status tab keeps.
 export function sessionMatcher(focus: Focus) {
-  return (session: NodeRow) => {
-    const agent = session.a;
-    if (!agent) return false;
-    if (focus === "need") return session.need > 0;
-    if (focus === "all") return true;
-    return classify(agent) === focus;
-  };
+  return (session: NodeRow) => !!session.a && stageCounts(session)[focus] > 0;
 }
 
 // A copy of the tree holding only the kept sessions, with every count

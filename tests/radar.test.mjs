@@ -24,6 +24,7 @@ const result = await bundle({
 const {
   build,
   schema,
+  stageCounts,
   visibleRoot,
   radarData,
   projectSignals,
@@ -128,6 +129,25 @@ test("运行中的已读提问只计为待回答，雷达、立体图和等你�
   assert.equal(projectSignals(question.projects[0].node)["待回答"], 1);
   assert.equal(question.signalCounts.get("执行中"), 0);
   assert.equal(waiting.waiting.name, "任务2");
+});
+
+test("收工合并已结束和待命，细分筛选仍能定位休眠或空闲的会话", () => {
+  const root = sample();
+  const summary = stageCounts(root);
+  const view = (status) => radarData(root, now, { ...all, status });
+  const settled = view("收工");
+  assert.equal(settled.sessions.length, summary.finished);
+  assert.equal(settled.summary.counts.closed, 1);
+  assert.equal(settled.summary.counts.idle, 1);
+  assert.equal(settled.summary.counts.finished, 1);
+  assert.equal(view("本轮结束").sessions.length, 1);
+  assert.equal(view("空闲 / 休眠").sessions.length, 2);
+  assert.equal(
+    view("执行中").sessions.length +
+      view("待处理").sessions.length +
+      settled.sessions.length,
+    root.total,
+  );
 });
 
 test("雷达、摘要、状态和时间都来自同一份可见会话，工作区提示不计为活跃", () => {

@@ -3,6 +3,7 @@ import { Pressable, View, useWindowDimensions } from "react-native";
 import {
   ages,
   intervals,
+  matchesSignal,
   needsAction,
   signals,
   type RadarData,
@@ -16,8 +17,8 @@ const labels: Record<Signal, string> = {
   待确认: "待确认",
   异常: "异常",
   执行中: "在干",
-  本轮结束: "收工",
-  "空闲 / 关闭": "待命",
+  本轮结束: "已结束",
+  "空闲 / 休眠": "待命",
 };
 
 function Key({
@@ -103,7 +104,7 @@ function Symbol({ kind }: { kind: Signal }) {
         borderRadius: needsAction(kind) ? 1.5 : 5,
         borderColor: tones[kind],
         backgroundColor:
-          kind === "空闲 / 关闭" || kind === "待回答" ? undefined : tones[kind],
+          kind === "空闲 / 休眠" || kind === "待回答" ? undefined : tones[kind],
         borderWidth: 1.5,
         transform: [
           { rotate: kind === "待确认" || kind === "待回答" ? "45deg" : "0deg" },
@@ -167,8 +168,7 @@ export function RadarControls({
       >
         {signals.map((kind) => {
           const count = data.signalCounts.get(kind) ?? 0;
-          const active =
-            status === kind || (status === "待处理" && needsAction(kind));
+          const active = !!status && matchesSignal(status, kind);
           const number = (
             <T color={ink.paper} bold tabular size={scale}>
               {count}

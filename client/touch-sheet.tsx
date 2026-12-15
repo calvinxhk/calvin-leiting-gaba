@@ -1,6 +1,6 @@
 import React, { type ReactNode } from "react";
 import { Modal } from "@getpaseo/plugin/client/ui";
-import { Colors, Metrics, useColors, useSizes } from "./ui";
+import { Colors, Metrics, useSheetColors, useSizes } from "./ui";
 
 // Keep desktop panels inline. Paseo owns the sheet gestures, safe area and
 // keyboard clearance on a phone. Only mount an open sheet, never one per row.
@@ -17,7 +17,7 @@ export function TouchSheet({
 }) {
   // Paseo mounts the native sheet body outside the plugin tree. Capture both
   // contexts here and restore them inside Modal.Content, across the portal.
-  const colors = useColors();
+  const colors = useSheetColors();
   const sizes = useSizes();
   if (!sizes.finger) return <>{children}</>;
   return (

@@ -29,12 +29,19 @@ export const signals = [
   "异常",
   "执行中",
   "本轮结束",
-  "空闲 / 关闭",
+  "空闲 / 休眠",
 ] as const;
 export type Signal = (typeof signals)[number];
 
 export function needsAction(kind: Signal) {
   return kind === "待回答" || kind === "待确认" || kind === "异常";
+}
+
+export function matchesSignal(status: string, kind: Signal) {
+  if (!status) return true;
+  if (status === "待处理") return needsAction(kind);
+  if (status === "收工") return kind === "本轮结束" || kind === "空闲 / 休眠";
+  return status === kind;
 }
 
 export function lastActive(time: number, now: number): Age {
@@ -51,7 +58,7 @@ export function signal(row: NodeRow): Signal {
   if (row.counts.error) return "异常";
   if (row.counts.running) return "执行中";
   if (row.counts.finished) return "本轮结束";
-  return "空闲 / 关闭";
+  return "空闲 / 休眠";
 }
 
 // The chart layers and the project row use the same order and counts.
@@ -62,7 +69,7 @@ export function projectSignals({ counts }: NodeRow): Record<Signal, number> {
     异常: counts.error,
     执行中: counts.running,
     本轮结束: counts.finished,
-    "空闲 / 关闭": counts.idle + counts.closed,
+    "空闲 / 休眠": counts.idle + counts.closed,
   };
 }
 
@@ -113,11 +120,7 @@ export function radarData(root: NodeRow, now: number, filter: RadarFilter) {
       const age = lastActive(row.time, now);
       if (inScope && (!filter.age || age === filter.age))
         signalCounts.set(kind, signalCounts.get(kind)! + 1);
-      if (
-        filter.status &&
-        !(filter.status === "待处理" ? row.need : filter.status === kind)
-      )
-        continue;
+      if (!matchesSignal(filter.status, kind)) continue;
       if (inScope) ageCounts.set(age, ageCounts.get(age)! + 1);
       periods[ages.indexOf(age)]++;
       if (filter.age && age !== filter.age) continue;

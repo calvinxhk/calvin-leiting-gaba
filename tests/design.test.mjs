@@ -11,7 +11,7 @@ const { outputFiles } = await build({
   stdin: {
     contents: `
       export * from "./client/design";
-      export { panelPalette } from "./client/contrast";
+      export { panelPalette, orbitPalette } from "./client/contrast";
       export { Icon, Tool } from "./client/icons";
       export { Colors, Metrics, Segmented } from "./client/ui";
       export { StatusTabs } from "./client/status-tabs";
@@ -20,7 +20,8 @@ const { outputFiles } = await build({
       export { compactField } from "./client/entry";
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
-      export { fleetLine, logoMark, shout } from "./client/brand";
+      export { fleetLine } from "./client/brand";
+      export { mark, panorama, station } from "./client/orbit-media";
       export { densities, densityOf, setDensity } from "./client/density";
       export { mountBrandRow, brandRowShown } from "./client/bridge";
       export { archiveWorkspace } from "./client/archive";
@@ -59,7 +60,7 @@ const {
   StatusTabs,
   TouchSheet,
   Modal,
-  stackStatus,
+  compactStatus,
   mountBrandRow,
   brandRowShown,
   Icon,
@@ -77,9 +78,10 @@ const {
   renameWorkspace,
   titleLimit,
   fleetLine,
-  logoMark,
-  shout,
-  storm,
+  orbitPalette,
+  mark,
+  panorama,
+  station,
   densities,
   densityOf,
   setDensity,
@@ -138,7 +140,7 @@ test("归档与更多采用小图标，保留点击面积和可访问名称", ()
     assert.match(markup, /min-width:30px/);
     assert.ok(markup.includes('aria-label="' + label + '"'));
   }
-  assert.equal(overviewName, "雷达站");
+  assert.equal(overviewName, "星港 · 会话总览");
   for (const icon of ["overview", "options"]) {
     assert.match(button(icon, icon, true), /<svg[^>]+width="14" height="14"/);
   }
@@ -247,7 +249,6 @@ test("浅色和深色界面的辅助文字和状态在普通、悬停及选中�
         "surface0",
         "surface1",
         "surface2",
-        "stationPaper",
         "selection",
       ]) {
         const pair = [
@@ -278,25 +279,39 @@ test("宿主动态颜色无法计算时沿用原值", () => {
   assert.equal(adjusted.accentText, raw.accent);
   assert.equal(adjusted.selection, raw.surface2);
   assert.equal(adjusted.dark, true);
-  assert.equal(adjusted.stationPaper, undefined);
 });
 
-test("山景只接收规范化的不透明底色，动态或半透明背景保留宿主原貌", () => {
-  const paper = (surface0) => panelPalette({ surface0 }).stationPaper;
-  const white = paper("#ffffff");
-  assert.match(white, /^#[0-9a-f]{6}$/);
-  for (const value of ["#fff", "#FFFF", "#ffffffFF", "rgba(255, 255, 255, 1)"])
-    assert.equal(paper(value), white);
-  for (const value of [
-    "#0000",
-    "#000000DD",
-    "rgba(12,12,12,0.2)",
-    "rgb(0,0,256)",
-    "var(--bg)",
-    null,
-    { dynamic: true },
-  ])
-    assert.equal(paper(value), undefined);
+test("星港在两种宿主主题下都保留深空底色，弹层使用原生对比度", () => {
+  for (const [paper, ink] of [
+    ["#ffffff", "#151515"],
+    ["#151515", "#eeeeee"],
+  ]) {
+    const host = {
+      surface0: paper,
+      surface1: paper,
+      surface2: paper,
+      foreground: ink,
+      foregroundMuted: ink,
+      accent: ink,
+    };
+    const palette = orbitPalette(host);
+    assert.equal(palette.dark, true);
+    assert.deepEqual(palette.sheet, panelPalette(host));
+    for (const bg of ["surface0", "surface1", "surface2", "selection"])
+      for (const fg of [
+        "foreground",
+        "foregroundMuted",
+        "accentText",
+        "statusSuccess",
+        "statusWarning",
+        "statusDanger",
+      ])
+        assert.ok(
+          (luminance(palette[fg]) + 0.05) / (luminance(palette[bg]) + 0.05) >=
+            4.5,
+          fg + " on " + bg,
+        );
+  }
 });
 
 test("工作区重命名发往所在主机，名称压成一行并限长，留空交还默认名称", async () => {
@@ -325,64 +340,43 @@ test("工作区重命名发往所在主机，名称压成一行并限长，留�
   ]);
 });
 
-test("状态语按等你、在干、收工的先后取一句，带雷霆嘎巴的口吻，并指向对应分页", () => {
-  const fleet = { online: 2, total: 9, need: 0, running: 0, finished: 0 };
-  assert.deepEqual(fleetLine({ ...fleet, online: 0, need: 3 }), {
-    state: "closed",
-    text: "断电了，主机都不在线",
-  });
-  assert.deepEqual(fleetLine({ ...fleet, need: 3, running: 4, finished: 1 }), {
-    state: "permission",
-    text: "3 个会话等你拍板",
-    focus: "need",
-  });
-  assert.deepEqual(fleetLine({ ...fleet, running: 4, finished: 1 }), {
-    state: "running",
-    text: "轰隆隆，4 个会话在干活",
-    focus: "running",
-  });
-  assert.deepEqual(fleetLine({ ...fleet, finished: 1 }), {
-    state: "finished",
-    text: "嘎巴！1 个会话收工",
-    focus: "finished",
-  });
+test("总览优先提示离线和需要处理的会话，空闲时不声称任务完成", () => {
+  const fleet = { online: 2, all: 9, need: 0, running: 0, finished: 9 };
+  assert.equal(fleetLine({ ...fleet, online: 0, need: 3 }), "暂无在线主机");
   assert.equal(
-    fleetLine({ ...fleet, online: 0, scoped: true }).text,
-    "断电了，这台主机不在线",
+    fleetLine({ ...fleet, online: 0, scoped: true }),
+    "这台主机已离线",
   );
-  assert.deepEqual(fleetLine(fleet), {
-    state: "idle",
-    text: "风平浪静，全员待命",
-  });
-  assert.equal(fleetLine({ ...fleet, total: 0 }).text, "万里无云，还没有会话");
+  assert.equal(
+    fleetLine({ ...fleet, need: 3, running: 4 }),
+    "3 个会话等你处理",
+  );
+  assert.equal(fleetLine({ ...fleet, running: 4 }), "4 个会话执行中");
+  assert.equal(fleetLine(fleet), "暂无待处理请求");
+  assert.equal(fleetLine({ ...fleet, all: 0, finished: 0 }), "还没有会话");
 });
 
-test("连劈闪电时喊话依次轮换，超过一轮后带上连击数", () => {
-  assert.deepEqual([1, 2, 3, 4, 7].map(shout), [
-    "嘎巴！",
-    "雷霆嘎巴！",
-    "无情哈拉少！",
-    "嘎巴！ ×4",
-    "嘎巴！ ×7",
-  ]);
-  assert.equal(shout(0), "嘎巴！");
-});
-
-test("标志是 Paseo 接受的自包含 SVG，用品牌自己的雷暴色，不随主题变", async () => {
-  const { findSvgIconProblem } = await import("@getpaseo/plugin");
-  const svg = logoMark();
-  assert.equal(findSvgIconProblem(svg), null);
-  for (const color of [storm.glow, storm.mid, storm.bolt])
-    assert.ok(svg.includes(color), color);
-  // The bolt on light paper is dark enough to read as text-sized content.
-  const [red, green, blue] = [1, 3, 5].map(
-    (start) => parseInt(storm.boltInk.slice(start, start + 2), 16) / 255,
+test("标志与清单一致，空间站与横幅使用随包分发的本地图片", async () => {
+  const { readFileSync } = await import("node:fs");
+  const manifest = JSON.parse(
+    readFileSync(new URL("../paseo-plugin.json", import.meta.url)),
   );
-  const linear = (value) =>
-    value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  const luminance =
-    0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
-  assert.ok(1.05 / (luminance + 0.05) >= 3, storm.boltInk);
+  const decode = (asset, format) => {
+    assert.ok(asset.uri.startsWith("data:image/" + format + ";base64,"));
+    return Buffer.from(asset.uri.split(",")[1], "base64");
+  };
+  const logo = decode(mark, "png");
+  assert.deepEqual(
+    logo,
+    readFileSync(new URL("../" + manifest.icon, import.meta.url)),
+  );
+  assert.equal(logo.toString("ascii", 1, 4), "PNG");
+  assert.equal(logo.readUInt32BE(16), logo.readUInt32BE(20));
+  for (const scene of [station, panorama]) {
+    const jpeg = decode(scene, "jpeg");
+    assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+    assert.equal(jpeg.readUInt16BE(jpeg.length - 2), 0xffd9);
+  }
 });
 
 test("信息量三档互不相同，手动改过字段后不再对应任何一档，单行设置不受影响", () => {
@@ -458,7 +452,7 @@ test("触屏设备用手指尺寸，鼠标驱动的网页保持紧凑", () => {
   assert.equal(sizesFor().finger, false);
 });
 
-test("顶部品牌行挂载时隐藏工具栏闪电，最后一行卸载后恢复入口", () => {
+test("顶部品牌行挂载时隐藏工具栏的总览入口，最后一行卸载后恢复入口", () => {
   assert.equal(brandRowShown(), false);
   const first = mountBrandRow();
   const second = mountBrandRow();
@@ -469,13 +463,13 @@ test("顶部品牌行挂载时隐藏工具栏闪电，最后一行卸载后恢�
   assert.equal(brandRowShown(), false);
 });
 
-test("状态栏按四个分段的数量位数与系统字体大小换行", () => {
-  assert.equal(stackStatus(375, 6, 1, touch), false);
-  assert.equal(stackStatus(320, 49, 1, touch), false);
-  assert.equal(stackStatus(320, 10000, 1, touch), true);
-  assert.equal(stackStatus(375, 49, 1.8, touch), true);
-  assert.equal(stackStatus(271, 6, 1, regular), true);
-  assert.equal(stackStatus(298, 6, 1, regular), false);
+test("状态栏按四个分段的数量位数与系统字体大小收紧", () => {
+  assert.equal(compactStatus(375, 6, 1, touch), false);
+  assert.equal(compactStatus(320, 49, 1, touch), false);
+  assert.equal(compactStatus(320, 10000, 1, touch), true);
+  assert.equal(compactStatus(375, 49, 1.8, touch), true);
+  assert.equal(compactStatus(271, 6, 1, regular), true);
+  assert.equal(compactStatus(298, 6, 1, regular), false);
 });
 
 test("触屏操作使用宿主弹层，桌面仍在行内显示", () => {
@@ -485,9 +479,13 @@ test("触屏操作使用宿主弹层，桌面仍在行内显示", () => {
         Metrics.Provider,
         { value },
         createElement(
-          TouchSheet,
-          { title: "工作区", close: () => {} },
-          "重命名",
+          Colors.Provider,
+          { value: orbitPalette({ surface0: "#fff" }) },
+          createElement(
+            TouchSheet,
+            { title: "工作区", close: () => {} },
+            "重命名",
+          ),
         ),
       ),
     );
@@ -520,10 +518,10 @@ test("会话统计在宿主单独挂载后保留主题和各平台的触控尺�
       accentText: "#23784b",
       foregroundMuted: "#515155",
     };
-    const themed = (child) =>
+    const themed = (child, palette) =>
       createElement(
         Colors.Provider,
-        { value: colors },
+        { value: palette },
         createElement(Metrics.Provider, { value: sizes }, child),
       );
     body = undefined;
@@ -534,11 +532,15 @@ test("会话统计在宿主单独挂载后保留主题和各平台的触控尺�
           { title: "会话统计", scrollable: false, close: () => {} },
           tabs,
         ),
+        orbitPalette(colors),
       ),
     );
     assert.ok(body);
     const markup = renderToStaticMarkup(body);
-    assert.equal(markup, renderToStaticMarkup(themed(tabs)));
+    assert.equal(
+      markup,
+      renderToStaticMarkup(themed(tabs, panelPalette(colors))),
+    );
     assert.ok(markup.includes("min-height:" + sizes.hit + "px"));
   }
 });
@@ -558,9 +560,14 @@ test("手机状态分页和行内操作都有完整触控区域及辅助功能�
         Metrics.Provider,
         { value: touch },
         createElement(StatusTabs, {
-          root: { total: 6, need: 0, counts: { running: 4, finished: 1 } },
+          root: {
+            total: 6,
+            need: 0,
+            counts: { running: 4, finished: 1, closed: 1, idle: 0 },
+          },
           value: "all",
-          stacked: false,
+          tight: false,
+          width: 390,
           change: () => {},
         }),
         createElement(Tool, {
@@ -576,7 +583,7 @@ test("手机状态分页和行内操作都有完整触控区域及辅助功能�
     [...markup.matchAll(/aria-label="(全部|在干|等你|收工) (\d+)"/g)].map(
       ([, name, count]) => name + count,
     ),
-    ["全部6", "在干4", "等你0", "收工1"],
+    ["全部6", "在干4", "等你0", "收工2"],
   );
   assert.match(markup, /aria-label="工作区操作 应用"/);
   assert.equal(markup.match(/min-height:44px/g)?.length, 5);

@@ -10,7 +10,16 @@ import {
 } from "./model";
 import { Icon, Tool, tooltip } from "./icons";
 import type { IconName, Sizes } from "./design";
-import { Button, T, row, useColors, wrap, useSizes, keyboardFocus } from "./ui";
+import {
+  Button,
+  T,
+  row,
+  useColors,
+  useSheetColors,
+  wrap,
+  useSizes,
+  keyboardFocus,
+} from "./ui";
 
 import { subscribe, isPending, archiveSession } from "./archive";
 import { TouchSheet } from "./touch-sheet";
@@ -86,7 +95,7 @@ export function SessionActions({
   // Receives whether the actions are showing over the row's time.
   children: (covered: boolean, details: () => void) => ReactNode;
 }) {
-  const colors = useColors();
+  const sheet = useSheetColors();
   const sizes = useSizes();
   const toast = useToast();
   const [panel, show] = useState<"archive" | "more">();
@@ -110,7 +119,7 @@ export function SessionActions({
     try {
       if (await archiveSession(agent.ref, getPaseoClient)) {
         show(undefined);
-        toast.show("嘎巴！已归档「" + name + "」", { variant: "success" });
+        toast.show("已归档「" + name + "」", { variant: "success" });
       }
     } catch (error) {
       fail(
@@ -177,9 +186,9 @@ export function SessionActions({
               marginBottom: 6,
               padding: 10,
               gap: 6,
-              backgroundColor: current ? colors.surface0 : colors.surface1,
+              backgroundColor: current ? sheet.surface0 : sheet.surface1,
               borderWidth: 1,
-              borderColor: colors.border,
+              borderColor: sheet.border,
               borderRadius: sizes.radius + 2,
             }}
           >
@@ -200,7 +209,7 @@ export function SessionActions({
                 </T>
                 {active && (
                   <T
-                    color={colors.statusWarning}
+                    color={sheet.statusWarning}
                     lines={0}
                     size={sizes.secondary}
                   >
@@ -209,7 +218,7 @@ export function SessionActions({
                 )}
                 {!!error && (
                   <T
-                    color={colors.statusDanger}
+                    color={sheet.statusDanger}
                     lines={4}
                     size={sizes.secondary}
                   >

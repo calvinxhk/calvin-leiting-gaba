@@ -13,6 +13,8 @@ import {
   build,
   hostLabel,
   sessionLocation,
+  stageCounts,
+  settledDetail,
   type NodeRow,
   visibleRoot,
 } from "./model";
@@ -83,6 +85,7 @@ export function Space({ nav }: { nav: Nav }) {
     watch(id);
     change({ ...allFilters, status: state });
   }
+  const counts = stageCounts(root);
   const hero = (
     <Hero
       narrow={
@@ -91,26 +94,13 @@ export function Space({ nav }: { nav: Nav }) {
       fleet={{
         online: host ? +(host.status === "online") : online,
         scoped: !!host,
-        total: root.total,
-        need: root.need,
-        running: root.counts.running,
-        finished: root.counts.finished,
+        ...counts,
       }}
       hostsOnline={online}
       hostsTotal={hosts.length}
       picked={state}
-      pick={(name) => change({ ...allFilters, status: name })}
+      pick={(status) => change({ ...allFilters, status })}
       next={waiting?.a ? () => nav.agent(waiting.a!) : undefined}
-      gauges={[
-        { name: "执行中", label: "在干活", count: root.counts.running },
-        { name: "待处理", label: "等你拍板", count: root.need, loud: true },
-        { name: "本轮结束", label: "收工", count: root.counts.finished },
-        {
-          name: "空闲 / 关闭",
-          label: "待命",
-          count: root.counts.idle + root.counts.closed,
-        },
-      ]}
     />
   );
   const map = (
@@ -148,8 +138,8 @@ export function Space({ nav }: { nav: Nav }) {
             {host && host.status !== "online"
               ? "这台主机不在线，连上之后它的项目会回到雷达上。"
               : !online
-                ? "断电了，主机都不在线。"
-                : "雷达上空空如也。项目被隐藏时，可在侧栏「视图设置 → 项目显隐」里恢复。"}
+                ? "暂无在线主机。"
+                : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"}
           </T>
         </Panel>
       )}
@@ -260,13 +250,11 @@ export function Space({ nav }: { nav: Nav }) {
                 ))}
               </View>
             )}
-            {(!phone || state === "待处理" || state === "本轮结束") && (
-              <T muted size={sizes.secondary} lines={3}>
-                {phone
-                  ? state === "待处理"
-                    ? "等待回答、确认或处理异常的会话"
-                    : "本轮已结束，读过仍保留。任务可能还需跟进。"
-                  : "等你拍板包含待回答、待确认和异常。收工表示本轮已结束，读过仍保留。"}
+            {list.length > 0 && (state === "待处理" || state === "收工") && (
+              <T muted tabular size={sizes.secondary} lines={3}>
+                {state === "待处理"
+                  ? "等待回答、确认或处理异常的会话"
+                  : settledDetail(data.summary)}
               </T>
             )}
           </View>

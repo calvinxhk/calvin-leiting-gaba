@@ -6,11 +6,10 @@ import type {
 } from "@getpaseo/plugin/client";
 import { Directory, type Nav } from "./client/list";
 import { Colors, Metrics } from "./client/ui";
-import { sizesFor } from "./client/design";
+import { overviewName, pluginName, sizesFor } from "./client/design";
 import { BrandRow } from "./client/sidebar-items";
-import { panelPalette } from "./client/contrast";
+import { orbitPalette } from "./client/contrast";
 import { Space } from "./client/space";
-const pluginName = "calvin-雷霆嘎巴";
 const metrics = sizesFor;
 function screenNav(p: PluginScreenProps): Nav {
   return {
@@ -30,7 +29,7 @@ export default function contribute(client: PluginClientContext) {
       if (p.layout.compact) p.dismiss();
     };
     return (
-      <Colors.Provider value={panelPalette(p.theme.colors)}>
+      <Colors.Provider value={orbitPalette(p.theme.colors)}>
         <Metrics.Provider value={metrics(p.layout)}>
           <Directory
             overview={openOverview}
@@ -53,7 +52,7 @@ export default function contribute(client: PluginClientContext) {
       id: "space",
       title: pluginName,
       Component: (p) => (
-        <Colors.Provider value={panelPalette(p.theme.colors)}>
+        <Colors.Provider value={orbitPalette(p.theme.colors)}>
           <Metrics.Provider value={metrics(p.layout)}>
             <Space nav={screenNav(p)} />
           </Metrics.Provider>
@@ -64,7 +63,7 @@ export default function contribute(client: PluginClientContext) {
     // any sidebar view and can be switched off in Settings → Sidebar.
     client.addSidebarHeaderItem({
       id: "overview",
-      title: "雷霆嘎巴 · 雷达站",
+      title: overviewName,
       Component: BrandRow,
     }),
     client.addSidebarView({

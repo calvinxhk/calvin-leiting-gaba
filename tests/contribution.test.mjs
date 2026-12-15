@@ -7,7 +7,7 @@ const manifest = JSON.parse(
 );
 
 // Exercise the actual registration without a Paseo desktop or a React Native runtime.
-test("侧栏沿用相同标识和插件名称，主区域只注册雷达站，顶部只注册品牌行，底部不占位", async () => {
+test("侧栏沿用相同标识和插件名称，主区域只注册会话总览，顶部只注册品牌行，底部不占位", async () => {
   const { outputFiles } = await build({
     entryPoints: ["index.client.tsx"],
     write: false,
@@ -34,6 +34,8 @@ test("侧栏沿用相同标识和插件名称，主区域只注册雷达站，�
     "data:text/javascript;base64," +
       Buffer.from(outputFiles[0].text).toString("base64")
   );
+  assert.equal(manifest.id, "calvin-leiting-gaba");
+  assert.equal(manifest.name, "星港 ORBIT");
   const screens = new Map();
   const views = new Map();
   let Sidebar;
@@ -62,7 +64,7 @@ test("侧栏沿用相同标识和插件名称，主区域只注册雷达站，�
   // entry at the bottom, so the footer is left alone.
   assert.deepEqual(
     [...rows].map(([place, item]) => [place, item.title]),
-    [["header:overview", "雷霆嘎巴 · 雷达站"]],
+    [["header:overview", "星港 · 会话总览"]],
   );
   for (const item of rows.values())
     assert.equal(typeof item.Component, "function");

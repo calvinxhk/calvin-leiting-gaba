@@ -77,13 +77,20 @@ for (let i = 0; i < 6; i++)
       const k = (i * 3 + h * 2 + j) % 10;
       // A question remains open after a read clears the attention flag.
       const question = i === 4 && h === 1 && j === 0;
+      const sleeping = k === 9 && h === 1;
       agents.push({
         ref: ref("agent", hostId, "session" + suffix + "-" + j),
         workspace,
         title: titles[(i + h * 4 + j) % titles.length],
         provider: j % 2 ? "Claude" : "Codex",
         model: j % 2 ? "Sonnet" : "GPT",
-        status: k < 4 || question ? "running" : k === 8 ? "error" : "idle",
+        status: sleeping
+          ? "closed"
+          : k < 4 || question
+            ? "running"
+            : k === 8
+              ? "error"
+              : "idle",
         attentionReason: question
           ? null
           : k === 4
@@ -93,7 +100,9 @@ for (let i = 0; i < 6; i++)
               : null,
         requiresAttention: !question && (k === 4 || k === 6 || k === 7),
         lastUserMessageAt:
-          k === 9 ? null : new Date(sampleTime - 86400000).toISOString(),
+          k === 9 && !sleeping
+            ? null
+            : new Date(sampleTime - 86400000).toISOString(),
         pendingPermissions: question
           ? [{ kind: "question" }]
           : k === 4
