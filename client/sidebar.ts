@@ -25,6 +25,9 @@ export type SidebarLine = {
   current: boolean;
   showHost: boolean;
   nested?: boolean;
+  // The workspace row a nested session sits under. Its siblings in `parent`
+  // are the sessions of that workspace only.
+  group?: string;
 };
 
 export function selectedProject(projects: NodeRow[], selection: Selection) {
@@ -208,7 +211,11 @@ export function sidebarRows(
       children: sessions,
     };
     sortChildren(parent, config);
-    function appendSessions(children: NodeRow[], nested: boolean) {
+    function appendSessions(
+      children: NodeRow[],
+      nested: boolean,
+      group?: string,
+    ) {
       const container = { ...parent, children };
       children.forEach((session, sessionIndex) =>
         output.push({
@@ -219,6 +226,7 @@ export function sidebarRows(
           current: session === currentSession,
           showHost: !nested && project.children.length > 1,
           nested,
+          group,
         }),
       );
     }
@@ -239,7 +247,7 @@ export function sidebarRows(
         current: active && (!currentSession || collapsed),
         showHost: project.children.length > 1,
       });
-      if (!collapsed) appendSessions(workspace.children, true);
+      if (!collapsed) appendSessions(workspace.children, true, workspace.key);
     });
   });
   return output;

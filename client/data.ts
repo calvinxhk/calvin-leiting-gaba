@@ -103,6 +103,12 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
 );
 const activity = createActivityStore(getPaseoClient);
 
+// The panels choose their colours before the rest of the data arrives.
+export function useAppearance() {
+  const prefs = useSettings(settings);
+  return prefs.status === "ready" ? prefs.values.appearance : "auto";
+}
+
 export function useData() {
   const hosts = useHosts(),
     w = useWorkspaces(work),

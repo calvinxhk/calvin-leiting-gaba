@@ -21,7 +21,7 @@ const { outputFiles } = await build({
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
       export { fleetLine } from "./client/brand";
-      export { mark, panorama, station } from "./client/orbit-media";
+      export { mark, panorama, panoramaDay, station, stationDay } from "./client/orbit-media";
       export { densities, densityOf, setDensity } from "./client/density";
       export { mountBrandRow, brandRowShown } from "./client/bridge";
       export { archiveWorkspace } from "./client/archive";
@@ -81,7 +81,9 @@ const {
   orbitPalette,
   mark,
   panorama,
+  panoramaDay,
   station,
+  stationDay,
   densities,
   densityOf,
   setDensity,
@@ -281,37 +283,66 @@ test("宿主动态颜色无法计算时沿用原值", () => {
   assert.equal(adjusted.dark, true);
 });
 
-test("星港在两种宿主主题下都保留深空底色，弹层使用原生对比度", () => {
-  for (const [paper, ink] of [
+test("星港默认跟随宿主明暗，也可固定浅色或深色，文字在各底色上清晰可读，弹层使用原生对比度", () => {
+  const hosts = [
     ["#ffffff", "#151515"],
     ["#151515", "#eeeeee"],
-  ]) {
-    const host = {
-      surface0: paper,
-      surface1: paper,
-      surface2: paper,
-      foreground: ink,
-      foregroundMuted: ink,
-      accent: ink,
-    };
-    const palette = orbitPalette(host);
-    assert.equal(palette.dark, true);
-    assert.deepEqual(palette.sheet, panelPalette(host));
-    for (const bg of ["surface0", "surface1", "surface2", "selection"])
+  ].map(([paper, ink]) => ({
+    surface0: paper,
+    surface1: paper,
+    surface2: paper,
+    foreground: ink,
+    foregroundMuted: ink,
+    accent: ink,
+  }));
+  const [lightHost, darkHost] = hosts;
+  const contrast = (left, right) => {
+    const [high, low] = [luminance(left), luminance(right)].sort(
+      (a, b) => b - a,
+    );
+    return (high + 0.05) / (low + 0.05);
+  };
+  assert.equal(orbitPalette(lightHost).dark, false);
+  assert.equal(orbitPalette(darkHost).dark, true);
+  assert.equal(orbitPalette(darkHost, "light").dark, false);
+  assert.equal(orbitPalette(lightHost, "dark").dark, true);
+  // The light paper continues the sky at the top of the daylight station.
+  assert.equal(orbitPalette(lightHost).surface0, "#F1F5FD");
+  assert.notEqual(
+    orbitPalette(lightHost).chart.background,
+    orbitPalette(darkHost).chart.background,
+  );
+  for (const host of hosts)
+    for (const appearance of ["auto", "light", "dark"]) {
+      const palette = orbitPalette(host, appearance);
+      assert.deepEqual(palette.sheet, panelPalette(host));
+      for (const bg of ["surface0", "surface1", "surface2", "selection"])
+        for (const fg of [
+          "foreground",
+          "foregroundMuted",
+          "accentText",
+          "statusSuccess",
+          "statusWarning",
+          "statusDanger",
+        ])
+          assert.ok(
+            contrast(palette[fg], palette[bg]) >= 4.5,
+            appearance + " " + fg + " on " + bg,
+          );
+      // Chart labels share the dial and legend colours.
+      const { chart } = palette;
       for (const fg of [
-        "foreground",
-        "foregroundMuted",
-        "accentText",
-        "statusSuccess",
-        "statusWarning",
-        "statusDanger",
+        chart.paper,
+        chart.soft,
+        chart.trace,
+        ...Object.values(chart.tones),
       ])
-        assert.ok(
-          (luminance(palette[fg]) + 0.05) / (luminance(palette[bg]) + 0.05) >=
-            4.5,
-          fg + " on " + bg,
-        );
-  }
+        for (const bg of [chart.background, chart.panel])
+          assert.ok(
+            contrast(fg, bg) >= 4.5,
+            appearance + " chart " + fg + " on " + bg,
+          );
+    }
 });
 
 test("工作区重命名发往所在主机，名称压成一行并限长，留空交还默认名称", async () => {
@@ -356,7 +387,7 @@ test("总览优先提示离线和需要处理的会话，空闲时不声称任�
   assert.equal(fleetLine({ ...fleet, all: 0, finished: 0 }), "还没有会话");
 });
 
-test("标志与清单一致，空间站与横幅使用随包分发的本地图片", async () => {
+test("标志与清单一致，浅色和深色的空间站与横幅都使用随包分发的本地图片", async () => {
   const { readFileSync } = await import("node:fs");
   const manifest = JSON.parse(
     readFileSync(new URL("../paseo-plugin.json", import.meta.url)),
@@ -372,7 +403,7 @@ test("标志与清单一致，空间站与横幅使用随包分发的本地图�
   );
   assert.equal(logo.toString("ascii", 1, 4), "PNG");
   assert.equal(logo.readUInt32BE(16), logo.readUInt32BE(20));
-  for (const scene of [station, panorama]) {
+  for (const scene of [station, panorama, stationDay, panoramaDay]) {
     const jpeg = decode(scene, "jpeg");
     assert.equal(jpeg.readUInt16BE(0), 0xffd8);
     assert.equal(jpeg.readUInt16BE(jpeg.length - 2), 0xffd9);

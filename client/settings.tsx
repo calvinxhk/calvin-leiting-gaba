@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { View, Pressable } from "react-native";
 import {
   levels,
+  sessionSorts,
   sorts,
   folderTitle,
   product,
@@ -193,9 +194,11 @@ export function Settings({
         <FieldSettings config={c} save={save} />
       ) : (
         <>
-          <T muted size={sizes.control} lines={3}>
-            {sizes.finger ? "按住项目左侧的色标再拖动" : "拖动项目左侧的色标"}
-            ，或点「调整顺序」逐项移动。移动后该层切换为自定义。
+          <T muted size={sizes.control} lines={6}>
+            {sizes.finger
+              ? "按住项目的色标或会话的状态灯再拖动"
+              : "拖动项目的色标或会话的状态灯"}
+            ，或点「调整顺序」逐项移动。移动后该层切换为自定义。会话默认按创建时间排列，新会话在最上面，状态变化不会改变顺序。
           </T>
           {(
             [
@@ -209,7 +212,7 @@ export function Settings({
                 {levels[k]}
               </T>
               <View style={wrap}>
-                {sorts.map((s) => (
+                {(k === "agent" ? sessionSorts : sorts).map((s) => (
                   <Button
                     key={s}
                     small

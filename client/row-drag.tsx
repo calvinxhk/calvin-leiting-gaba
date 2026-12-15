@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   FlatList,
   Platform,
@@ -6,15 +6,16 @@ import {
   type PointerEvent,
   type ViewStyle,
 } from "react-native";
-import { tooltip } from "./icons";
+import { Icon, tooltip } from "./icons";
 import { useColors, useSizes, keyboardFocus } from "./ui";
 import { ProjectMark } from "./entry";
 import type { SidebarLine } from "./sidebar";
 import type { NodeRow } from "./model";
-import { insertionSlot } from "./project-order";
+import { insertionSlot, type DragGroup } from "./project-order";
 
 type Drag = {
   source: string;
+  group: DragGroup;
   keys: string[];
   start: number;
   y: number;
@@ -41,10 +42,12 @@ function measure(
   }
 }
 
-export function useProjectDrag(
-  projects: NodeRow[],
+// One gesture moves a row among its own siblings: a project in the list, or
+// a session inside its workspace. `groups` maps each draggable row to them.
+export function useRowDrag(
+  groups: ReadonlyMap<string, DragGroup>,
   disabled: boolean,
-  commit: (source: string, slot: number) => void,
+  commit: (group: DragGroup, source: string, slot: number) => void,
 ) {
   const list = useRef<FlatList<SidebarLine>>(null);
   const viewport = useRef<View>(null);
@@ -52,26 +55,32 @@ export function useProjectDrag(
   const scroll = useRef(0);
   const height = useRef(0);
   const drag = useRef<Drag | undefined>(undefined);
-  const [hint, hintAt] = useState<{ source: string; slot: number }>();
+  const [hint, hintAt] = useState<{
+    source: string;
+    slot: number;
+    group: DragGroup;
+  }>();
   // A finger lifts the row by holding it, before any movement.
   const [lifted, lift] = useState<string>();
-  const keys = projects.map((project) => project.key);
-  const order = JSON.stringify(keys);
+  // The rows a gesture would move among, if they are still the ones on screen.
+  function current(source: string, keys?: string[]) {
+    const group = groups.get(source);
+    if (!group || group.keys.length < 2) return;
+    if (keys && JSON.stringify(keys) !== JSON.stringify(group.keys)) return;
+    return group;
+  }
   function cancel() {
     if (drag.current?.frame != null) cancelAnimationFrame(drag.current.frame);
     drag.current = undefined;
     hintAt(undefined);
     lift(undefined);
   }
-  // A refresh can hide or reorder a project during a gesture. Never save
-  // the old drop index against a different set of rows.
+  // A refresh can hide or reorder a row during a gesture. Never save the
+  // old drop index against a different set of rows.
   useEffect(() => {
-    if (
-      disabled ||
-      (drag.current && JSON.stringify(drag.current.keys) !== order)
-    )
-      cancel();
-  }, [disabled, order]);
+    const state = drag.current;
+    if (disabled || (state && !current(state.source, state.keys))) cancel();
+  }, [disabled, groups]);
   useEffect(
     () => () => {
       if (drag.current?.frame != null) cancelAnimationFrame(drag.current.frame);
@@ -91,9 +100,18 @@ export function useProjectDrag(
   }
 
   function start(source: string, x: number, y: number, held = false) {
-    if (disabled || drag.current || !viewport.current) return;
+    const group = current(source);
+    if (disabled || !group || drag.current || !viewport.current) return;
     if (held) lift(source);
-    const state: Drag = { source, start: y, x, y, keys, centers: new Map() };
+    const state: Drag = {
+      source,
+      group,
+      start: y,
+      x,
+      y,
+      keys: group.keys,
+      centers: new Map(),
+    };
     drag.current = state;
     measure(viewport.current, (left, top, width, height) => {
       state.bounds = { left, top, width, height };
@@ -128,7 +146,7 @@ export function useProjectDrag(
     );
     if (slot !== undefined && slot !== state.slot) {
       state.slot = slot;
-      hintAt({ source: state.source, slot });
+      hintAt({ source: state.source, slot, group: state.group });
     }
     const speed = y < 32 ? -7 : y > size - 32 ? 7 : 0;
     if (!speed) {
@@ -167,12 +185,10 @@ export function useProjectDrag(
     move(x, y);
     const state = drag.current;
     cancel();
-    if (
-      !disabled &&
-      state?.slot !== undefined &&
-      JSON.stringify(state.keys) === order
-    )
-      commit(state.source, state.slot);
+    if (!disabled && state?.slot !== undefined) {
+      const group = current(state.source, state.keys);
+      if (group) commit(group, state.source, state.slot);
+    }
     return (
       !!state && (state.slot !== undefined || Math.abs(y - state.start) >= 4)
     );
@@ -209,8 +225,13 @@ export function useProjectDrag(
       if (drag.current?.source === source) cancel();
     },
     step(source: string, direction: number) {
-      if (!disabled)
-        commit(source, keys.indexOf(source) + (direction > 0 ? 2 : -1));
+      const group = current(source);
+      if (!disabled && group)
+        commit(
+          group,
+          source,
+          group.keys.indexOf(source) + (direction > 0 ? 2 : -1),
+        );
     },
   };
 }
@@ -226,21 +247,31 @@ type WebNode = {
   removeEventListener(type: string, listener: (event: WebEvent) => void): void;
 };
 
-// How long a finger rests on the mark before the project lifts. Shorter
-// touches scroll the list or toggle the project as usual.
+// How long a finger rests on a handle before the row lifts. Shorter touches
+// scroll the list or press the row as usual.
 const holdDelay = 320;
 const holdSlop = 8;
 
-// The project's mark doubles as its drag handle. A mouse drags at once, a
-// finger holds first, and a press without movement toggles the project.
-export function ProjectGrip({
-  project,
+export type RowDrag = ReturnType<typeof useRowDrag>;
+
+// A mouse drags at once, a finger holds first, and a press without movement
+// does what pressing the row would.
+function DragHandle({
+  id,
+  label,
+  hint,
   drag,
   press,
+  style,
+  children,
 }: {
-  project: NodeRow;
-  drag: ReturnType<typeof useProjectDrag>;
+  id: string;
+  label: string;
+  hint: string;
+  drag: RowDrag;
   press: () => void;
+  style: ViewStyle;
+  children: (grip: boolean) => ReactNode;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -254,9 +285,7 @@ export function ProjectGrip({
   const holding = useRef(false);
   const swipe = useRef<number>(undefined);
   const element = useRef<View | null>(null);
-  const active =
-    drag.hint?.source === project.key || drag.lifted === project.key;
-  const label = "拖拽排序 " + project.name;
+  const active = drag.hint?.source === id || drag.lifted === id;
   function release() {
     if (hold.current) clearTimeout(hold.current.timer);
     hold.current = undefined;
@@ -271,7 +300,7 @@ export function ProjectGrip({
         hold.current = undefined;
         holding.current = true;
         capture?.();
-        drag.start(project.key, x, y, true);
+        drag.start(id, x, y, true);
       }, holdDelay),
     };
   }
@@ -318,7 +347,7 @@ export function ProjectGrip({
       if (pointerType === "mouse") {
         if (button !== 0) return;
         capture();
-        drag.start(project.key, pageX, pageY);
+        drag.start(id, pageX, pageY);
       } else {
         // Capture now, so the swipe and the later drag both keep arriving
         // after the finger leaves the mark.
@@ -358,9 +387,9 @@ export function ProjectGrip({
     onBlur: () => {
       focus(false);
       release();
-      // Pressing another project's mark blurs this one. Only the mark that
+      // Pressing another row's handle blurs this one. Only the handle that
       // owns the gesture may end it.
-      drag.abandon(project.key);
+      drag.abandon(id);
     },
     onKeyDown: (event: { key: string; preventDefault: () => void }) => {
       if (event.key === "Escape") drag.cancel();
@@ -370,7 +399,7 @@ export function ProjectGrip({
       }
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
-      drag.step(project.key, event.key === "ArrowUp" ? -1 : 1);
+      drag.step(id, event.key === "ArrowUp" ? -1 : 1);
     },
   };
   return (
@@ -403,27 +432,20 @@ export function ProjectGrip({
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={label}
-      accessibilityHint="拖动或按上下键调整项目顺序，手指需先按住"
+      accessibilityHint={hint}
       accessibilityActions={[
         { name: "increment", label: "下移" },
         { name: "decrement", label: "上移" },
       ]}
       onAccessibilityAction={(event) =>
-        drag.step(
-          project.key,
-          event.nativeEvent.actionName === "increment" ? 1 : -1,
-        )
+        drag.step(id, event.nativeEvent.actionName === "increment" ? 1 : -1)
       }
       ref={(node) => {
         element.current = node;
         tooltip(label + " · 也可按上下键")(node);
       }}
       style={{
-        width: sizes.finger ? sizes.hit : sizes.avatar + 8,
-        minHeight: sizes.row,
-        alignSelf: "stretch",
-        justifyContent: "center",
-        alignItems: "center",
+        ...style,
         borderRadius: sizes.radius,
         borderWidth: 1,
         borderColor: focused ? colors.accentText : "transparent",
@@ -438,7 +460,100 @@ export function ProjectGrip({
           : {}),
       }}
     >
-      <ProjectMark project={project} grip={hover || active || focused} />
+      {children(hover || active || focused)}
     </View>
+  );
+}
+
+// The project's mark doubles as its drag handle.
+export function ProjectGrip({
+  project,
+  drag,
+  press,
+}: {
+  project: NodeRow;
+  drag: RowDrag;
+  press: () => void;
+}) {
+  const sizes = useSizes();
+  return (
+    <DragHandle
+      id={project.key}
+      label={"拖拽排序 " + project.name}
+      hint="拖动或按上下键调整项目顺序，手指需先按住"
+      drag={drag}
+      press={press}
+      style={{
+        width: sizes.finger ? sizes.hit : sizes.avatar + 8,
+        minHeight: sizes.row,
+        alignSelf: "stretch",
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      {(grip) => <ProjectMark project={project} grip={grip} />}
+    </DragHandle>
+  );
+}
+
+// A session's status lamp doubles as its handle. The handle lies over the
+// lamp, so the row keeps its layout, and turns into a grip under the pointer
+// or keyboard focus. A press without movement opens the session.
+export function SessionGrip({
+  session,
+  drag,
+  press,
+}: {
+  session: NodeRow;
+  drag: RowDrag;
+  press: () => void;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const lineHeight = Math.ceil(sizes.title * 1.45);
+  // The lamp sits after the row's 1-point border and 6-point inset. Under a
+  // finger the handle reaches into the indent on its left and stops before
+  // the title, where a long press still opens the session's details.
+  const lampEnd = 7 + sizes.symbol;
+  const place: ViewStyle = sizes.finger
+    ? {
+        left: lampEnd + 3 - sizes.hit,
+        width: sizes.hit,
+        alignItems: "flex-end",
+        justifyContent: "center",
+      }
+    : {
+        left: 0,
+        width: lampEnd + 7,
+        alignItems: "center",
+        justifyContent: "flex-start",
+        paddingTop: 1 + Math.max(3, (sizes.row - 2 - lineHeight) / 2),
+      };
+  return (
+    <DragHandle
+      id={session.key}
+      label={"拖拽排序 " + session.name}
+      hint="拖动或按上下键调整会话顺序，手指需先按住"
+      drag={drag}
+      press={press}
+      style={{ position: "absolute", top: 0, bottom: 0, ...place }}
+    >
+      {(grip) =>
+        grip && (
+          <View
+            style={{
+              width: sizes.symbol + 8,
+              height: lineHeight,
+              borderRadius: 5,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.surface2,
+            }}
+          >
+            <Icon name="grip" color={colors.foregroundMuted} />
+          </View>
+        )
+      }
+    </DragHandle>
   );
 }

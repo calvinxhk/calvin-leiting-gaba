@@ -60,9 +60,21 @@ export const sorts = [
   "会话数",
   "自定义",
 ] as const;
+// Sessions keep a fixed order: newest first, or wherever they were dragged.
+// Status and activity never move them, so a row stays where the eye left it.
+export const sessionSorts = ["创建时间", "名称", "名称倒序", "自定义"] as const;
+export const appearances = {
+  auto: "跟随 Paseo",
+  light: "浅色",
+  dark: "深色",
+};
+export type Appearance = keyof typeof appearances;
 const names = z.array(z.string());
 const order = z.enum(sorts);
 export const schema = z.object({
+  appearance: z
+    .enum(Object.keys(appearances) as [Appearance, ...Appearance[]])
+    .catch("auto"),
   // Paseo identities are stable across connection and label changes.
   hostScope: z.string().default(""),
   hostProfiles: z
@@ -83,12 +95,18 @@ export const schema = z.object({
   collections: z.record(z.string(), z.string()).default({}),
   mapping: z.record(z.string(), z.string()).default({}),
   sort: z
-    .object({ product: order, host: order, folder: order, agent: order })
+    .object({
+      product: order,
+      host: order,
+      folder: order,
+      // Earlier versions defaulted to the activity-driven order.
+      agent: z.enum(sessionSorts).catch("创建时间"),
+    })
     .default({
       product: "名称",
       host: "名称",
       folder: "名称",
-      agent: "待处理优先",
+      agent: "创建时间",
     }),
   manual: z.record(z.string(), names).default({}),
   rowFields: z.record(z.string(), names).default({}),
@@ -315,26 +333,35 @@ export function visibleRoot(root: NodeRow, config: Config) {
   return result;
 }
 
+const created = (row: NodeRow) => Date.parse(row.a?.createdAt ?? "") || 0;
+
 export function sortChildren(r: NodeRow, c: Config) {
   const arr = r.children;
   if (arr.length < 2) return;
-  const sort = c.sort[arr[0].level];
+  const level = arr[0].level;
+  const sort: string = c.sort[level];
   const rank = new Map(c.manual[r.key]?.map((key, i) => [key, i]));
+  // A session created after the last drag has no place yet. It starts at the
+  // top, where new sessions appear in the creation-time order.
+  const unplaced = level === "agent" ? -1 : Infinity;
   arr.sort(
     (a, b) =>
       (sort === "名称倒序"
         ? b.name.localeCompare(a.name, "zh-CN", { numeric: true })
-        : sort === "待处理优先"
-          ? b.need - a.need ||
-            b.counts.running - a.counts.running ||
-            b.time - a.time
-          : sort === "最近活动"
-            ? b.time - a.time
-            : sort === "会话数"
-              ? b.total - a.total
-              : sort === "自定义"
-                ? (rank.get(a.key) ?? Infinity) - (rank.get(b.key) ?? Infinity)
-                : 0) ||
+        : sort === "创建时间"
+          ? created(b) - created(a)
+          : sort === "待处理优先"
+            ? b.need - a.need ||
+              b.counts.running - a.counts.running ||
+              b.time - a.time
+            : sort === "最近活动"
+              ? b.time - a.time
+              : sort === "会话数"
+                ? b.total - a.total
+                : sort === "自定义"
+                  ? (rank.get(a.key) ?? unplaced) -
+                      (rank.get(b.key) ?? unplaced) || created(b) - created(a)
+                  : 0) ||
       a.name.localeCompare(b.name, "zh-CN", { numeric: true }) ||
       a.key.localeCompare(b.key),
   );

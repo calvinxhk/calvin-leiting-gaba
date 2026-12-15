@@ -10,8 +10,13 @@ import {
 } from "./model";
 import { ProjectSettings } from "./project-settings";
 import { SidebarItem } from "./sidebar-item";
-import { useProjectDrag } from "./project-drag";
-import { reorderProject } from "./project-order";
+import { useRowDrag } from "./row-drag";
+import {
+  dragGroups,
+  reorderProject,
+  reorderSessions,
+  type DragGroup,
+} from "./project-order";
 import { setProjectVisible, showAllProjects } from "./project-preferences";
 import {
   expandProject,
@@ -199,23 +204,26 @@ export function Directory({
       closed,
     ],
   );
-  function dropProject(source: string, slot: number) {
+  const groups = useMemo(() => dragGroups(root, lines), [root, lines]);
+  function drop(group: DragGroup, source: string, slot: number) {
     if (!view || !c) return;
-    const next = reorderProject(c, view.all, view.root, source, slot);
+    const next =
+      group.level === "product"
+        ? reorderProject(c, view.all, view.root, source, slot)
+        : reorderSessions(c, group.store, group.keys, source, slot);
     if (next !== c) void save(next);
   }
-  const drag = useProjectDrag(
-    root?.children ?? [],
+  const drag = useRowDrag(
+    groups,
     !!prefs.saving ||
       !root ||
-      root.children.length < 2 ||
       narrowed ||
       manual ||
       edit ||
       !!creating ||
       managingHosts ||
       tab === "项目",
-    dropProject,
+    drop,
   );
   // Changing the host starts a new list. Opening and dismissing a settings
   // sheet without changing the scope must keep the current scroll position.
@@ -523,9 +531,11 @@ export function Directory({
             <T bold size={sizes.control} color={colors.accentText}>
               {!drag.hint
                 ? "拖到目标位置后松手"
-                : drag.hint.slot === root.children.length
-                  ? "放到末尾"
-                  : "放到「" + root.children[drag.hint.slot]?.name + "」前"}
+                : drag.hint.slot === drag.hint.group.keys.length
+                  ? drag.hint.group.level === "product"
+                    ? "放到末尾"
+                    : "放到最后"
+                  : "放到「" + drag.hint.group.names[drag.hint.slot] + "」前"}
             </T>
           </View>
         )}
@@ -579,15 +589,16 @@ export function Directory({
           scrollEnabled={!drag.lifted}
           ListFooterComponent={
             <View style={{ paddingBottom: 12 }}>
-              {drag.hint?.slot === root.children.length && (
-                <View
-                  style={{
-                    height: 2,
-                    borderRadius: 1,
-                    backgroundColor: colors.accent,
-                  }}
-                />
-              )}
+              {drag.hint?.group.id === root.key &&
+                drag.hint.slot === root.children.length && (
+                  <View
+                    style={{
+                      height: 2,
+                      borderRadius: 1,
+                      backgroundColor: colors.accent,
+                    }}
+                  />
+                )}
               {hiddenCount > 0 && !narrowed && lines.length > 0 && (
                 <View
                   style={{ ...row, paddingTop: touch ? 3 : 10, paddingLeft: 2 }}
@@ -659,7 +670,10 @@ export function Directory({
           }
           renderItem={({ item }) => (
             <SidebarItem
-              moveProject={dropProject}
+              moveRow={(key, slot) => {
+                const group = groups.get(key);
+                if (group) drop(group, key, slot);
+              }}
               line={item}
               config={c}
               nav={nav}

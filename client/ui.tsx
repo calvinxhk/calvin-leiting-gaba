@@ -22,6 +22,8 @@ type PanelColors = ReturnType<typeof panelPalette>;
 export type Palette = PanelColors & { sheet?: PanelColors };
 export const Colors = createContext<Palette>(null!);
 export const useColors = () => useContext(Colors);
+// The overview charts' own card colours for the current appearance.
+export const useInk = () => useContext(Colors).chart;
 // Desktop metrics unless the host reports a compact, finger-driven layout.
 export const Metrics = createContext<Sizes>(regular);
 export const useSizes = () => useContext(Metrics);

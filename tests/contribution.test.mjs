@@ -19,12 +19,12 @@ test("侧栏沿用相同标识和插件名称，主区域只注册会话总览�
         name: "stub-views",
         setup(builder) {
           builder.onResolve(
-            { filter: /^\.\/client\/(list|space|ui|sidebar-items)$/ },
+            { filter: /^\.\/client\/(list|space|ui|sidebar-items|theme)$/ },
             (args) => ({ path: args.path, namespace: "views" }),
           );
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
-              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null;",
+              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, OrbitColors = () => null;",
           }));
         },
       },

@@ -1,7 +1,6 @@
 import React from "react";
 import { View } from "react-native";
-import { ink } from "./radar-art";
-import { T, row } from "./ui";
+import { T, row, useInk } from "./ui";
 
 // A suffix often distinguishes sibling repos or machines. Native supports
 // middle ellipsis but the web renderer clips only at the end. Reserve space
@@ -15,6 +14,7 @@ export function RadarName({
   size: number;
   end?: boolean;
 }) {
+  const ink = useInk();
   const chars = Array.from(name);
   const ending = name.match(/[-_. ·/][a-zA-Z0-9]{1,7}$/u)?.[0];
   const keep =

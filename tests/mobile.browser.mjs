@@ -693,3 +693,86 @@ for (const engine of [chromium, webkit]) {
     },
   );
 }
+
+test("会话按创建时间排列，拖动状态灯可调整顺序，手指先按住，单击仍打开会话", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const handles = (page) =>
+    page
+      .locator("aside")
+      .locator('[aria-label^="拖拽排序 "]')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("aria-label").slice(5)),
+      );
+  const workspace = ["发布前检查", "任务回放", "体验优化"];
+  const center = async (page, name) => {
+    const handle = page
+      .locator("aside")
+      .getByLabel("拖拽排序 " + name, { exact: true });
+    await handle.scrollIntoViewIfNeeded();
+    const box = await handle.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + 16 };
+  };
+
+  // A mouse drags at once and a click without movement opens the session.
+  const desk = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+  });
+  await desk.goto(preview);
+  await button(desk, "侧边栏").click();
+  assert.deepEqual((await handles(desk)).slice(1, 4), workspace);
+  const from = await center(desk, "发布前检查");
+  const below = await center(desk, "体验优化");
+  await desk.mouse.move(from.x, from.y);
+  await desk.mouse.down();
+  await desk.mouse.move(from.x, below.y + 30, { steps: 12 });
+  await desk.locator("aside").getByText("放到最后", { exact: true }).waitFor();
+  await desk.mouse.up();
+  await desk.waitForTimeout(300);
+  assert.deepEqual((await handles(desk)).slice(1, 4), [
+    "任务回放",
+    "体验优化",
+    "发布前检查",
+  ]);
+  assert.equal(await desk.locator("#target").count(), 0);
+  // Status changes from the host leave the order alone.
+  await button(desk, "模拟进度").click();
+  assert.deepEqual((await handles(desk)).slice(1, 4), [
+    "任务回放",
+    "体验优化",
+    "发布前检查",
+  ]);
+  const click = await center(desk, "任务回放");
+  await desk.mouse.click(click.x, click.y);
+  await desk.locator("#target").waitFor();
+  await button(desk, /^模拟跳转/).click();
+
+  // A finger holds the lamp before the row lifts, then drags it.
+  const phone = await browser.newPage({
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+  });
+  phone.setDefaultTimeout(4000);
+  const input = await phone.context().newCDPSession(phone);
+  await phone.goto(preview);
+  await tap(phone, "侧边栏");
+  assert.deepEqual((await handles(phone)).slice(1, 4), workspace);
+  const start = await center(phone, "发布前检查");
+  const end = await center(phone, "体验优化");
+  const touch = (type, points) =>
+    input.send("Input.dispatchTouchEvent", { type, touchPoints: points });
+  await touch("touchStart", [start]);
+  await phone.waitForTimeout(450);
+  for (let y = start.y; y <= end.y + 30; y += 12)
+    await touch("touchMove", [{ x: start.x, y }]);
+  await touch("touchEnd", []);
+  await phone.waitForTimeout(300);
+  assert.deepEqual((await handles(phone)).slice(1, 4), [
+    "任务回放",
+    "体验优化",
+    "发布前检查",
+  ]);
+  assert.equal(await phone.getByRole("dialog").count(), 0);
+  assert.equal(await phone.locator("#target").count(), 0);
+});

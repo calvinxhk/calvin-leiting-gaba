@@ -1,4 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { chartInk } from "./chart-ink";
+import type { Appearance } from "./model";
 type Palette = PluginTheme["colors"];
 type RGB = [number, number, number];
 
@@ -89,12 +91,14 @@ export function panelPalette(colors: Palette) {
     statusWarning: readable(colors.statusWarning),
     statusDanger: readable(colors.statusDanger),
     accentText: readable(colors.accent),
+    chart: chartInk(dark),
   };
 }
 
-// The panels share the same deep-space ink. Sheets are rendered by Paseo
-// on its own background and must use the host colours, even in light mode.
-const orbit = panelPalette({
+// The panels draw their own paper so the station artwork always sits on a
+// matching sky. Sheets are rendered by Paseo on its own background and must
+// use the host colours.
+const night = panelPalette({
   surface0: "#080F18",
   surface1: "#101B29",
   surface2: "#18283A",
@@ -107,7 +111,25 @@ const orbit = panelPalette({
   statusWarning: "#FFB46F",
   statusDanger: "#FF909D",
 });
+// Matches the pale morning sky at the top of the daylight station.
+const day = panelPalette({
+  surface0: "#F1F5FD",
+  surface1: "#FFFFFF",
+  surface2: "#E2EAF6",
+  border: "#D3DCEA",
+  foreground: "#122035",
+  foregroundMuted: "#506179",
+  accent: "#1F6FD1",
+  accentForeground: "#FFFFFF",
+  statusSuccess: "#1767C0",
+  statusWarning: "#B15200",
+  statusDanger: "#C2304B",
+});
 
-export function orbitPalette(host: Palette) {
-  return { ...orbit, lampSuccess: "#79DCC9", sheet: panelPalette(host) };
+export function orbitPalette(host: Palette, appearance: Appearance = "auto") {
+  const sheet = panelPalette(host);
+  const dark = appearance === "auto" ? sheet.dark : appearance === "dark";
+  return dark
+    ? { ...night, lampSuccess: "#79DCC9", sheet }
+    : { ...day, lampSuccess: "#12A086", sheet };
 }

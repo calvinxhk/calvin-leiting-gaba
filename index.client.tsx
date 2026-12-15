@@ -5,10 +5,10 @@ import type {
   PluginScreenProps,
 } from "@getpaseo/plugin/client";
 import { Directory, type Nav } from "./client/list";
-import { Colors, Metrics } from "./client/ui";
+import { Metrics } from "./client/ui";
 import { overviewName, pluginName, sizesFor } from "./client/design";
 import { BrandRow } from "./client/sidebar-items";
-import { orbitPalette } from "./client/contrast";
+import { OrbitColors } from "./client/theme";
 import { Space } from "./client/space";
 const metrics = sizesFor;
 function screenNav(p: PluginScreenProps): Nav {
@@ -29,7 +29,7 @@ export default function contribute(client: PluginClientContext) {
       if (p.layout.compact) p.dismiss();
     };
     return (
-      <Colors.Provider value={orbitPalette(p.theme.colors)}>
+      <OrbitColors host={p.theme.colors}>
         <Metrics.Provider value={metrics(p.layout)}>
           <Directory
             overview={openOverview}
@@ -44,7 +44,7 @@ export default function contribute(client: PluginClientContext) {
             }}
           />
         </Metrics.Provider>
-      </Colors.Provider>
+      </OrbitColors>
     );
   }
   const clean = [
@@ -52,11 +52,11 @@ export default function contribute(client: PluginClientContext) {
       id: "space",
       title: pluginName,
       Component: (p) => (
-        <Colors.Provider value={orbitPalette(p.theme.colors)}>
+        <OrbitColors host={p.theme.colors}>
           <Metrics.Provider value={metrics(p.layout)}>
             <Space nav={screenNav(p)} />
           </Metrics.Provider>
-        </Colors.Provider>
+        </OrbitColors>
       ),
     }),
     // The brand's row in Paseo's own sidebar header. It stays available under

@@ -6,13 +6,13 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { ink, sectorAt, tones } from "./radar-art";
+import { sectorAt } from "./radar-art";
 import { Dial, ordinal } from "./radar-dial";
 import { projectSignals, signals, type RadarProject } from "./radar-data";
 import { tooltip } from "./icons";
 import { RadarName } from "./radar-name";
 import { heatScale, HeatHeader, HeatRow } from "./radar-heat";
-import { keyboardFocus, row, T, useSizes } from "./ui";
+import { keyboardFocus, row, T, useSizes, useInk } from "./ui";
 
 export function ProjectLine({
   project,
@@ -33,6 +33,7 @@ export function ProjectLine({
   on: () => void;
   hover: (key: string) => void;
 }) {
+  const ink = useInk();
   const { node } = project;
   const sizes = useSizes();
   const [focused, focus] = useState(false);
@@ -83,7 +84,7 @@ export function ProjectLine({
         borderWidth: 1,
         borderColor: focused || active ? ink.trace : "transparent",
         backgroundColor:
-          hot || pressed ? "#273855" : active ? "#1C3949" : ink.panel,
+          hot || pressed ? ink.hover : active ? ink.chosen : ink.panel,
         opacity: pressed ? 0.75 : 1,
         cursor: "pointer",
       })}
@@ -107,7 +108,7 @@ export function ProjectLine({
             />
           </View>
           {!tile && !!node.need && (
-            <T color={tones["待确认"]} tabular size={sizes.secondary}>
+            <T color={ink.tones["待确认"]} tabular size={sizes.secondary}>
               {node.need} 等你
             </T>
           )}
@@ -138,7 +139,7 @@ export function ProjectLine({
             counts[kind] ? (
               <View
                 key={kind}
-                style={{ flex: counts[kind], backgroundColor: tones[kind] }}
+                style={{ flex: counts[kind], backgroundColor: ink.tones[kind] }}
               />
             ) : null,
           )}

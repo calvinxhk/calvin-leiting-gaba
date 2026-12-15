@@ -11,12 +11,12 @@ import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import { cityHit, cityScene, initialAngle, maxZoom, minZoom } from "./city-art";
 import { Icon } from "./icons";
 import type { NodeRow } from "./model";
-import { ink, turn } from "./radar-art";
+import { turn } from "./radar-art";
 import { RadarKey, SignalSymbol, signalLabels } from "./radar-controls";
 import { projectSignals, signals, type RadarProject } from "./radar-data";
 import { ordinal } from "./radar-dial";
 import { ProjectLine } from "./radar-plot";
-import { row, T, type Palette, useSizes, wrap } from "./ui";
+import { row, T, type Palette, useSizes, wrap, useInk } from "./ui";
 
 export function series(n: NodeRow, c: Palette) {
   return [
@@ -55,6 +55,7 @@ function Viewport({
   hover,
   peek,
 }: Props & { height: number; scopeLabel: string }) {
+  const ink = useInk();
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
   const [angle, rotate] = useState(initialAngle);
@@ -85,8 +86,8 @@ function Viewport({
     [],
   );
   const scene = useMemo(
-    () => cityScene(projects, width, height, angle, zoom, hover || focus),
-    [projects, width, height, angle, zoom, hover, focus],
+    () => cityScene(projects, width, height, angle, zoom, hover || focus, ink),
+    [projects, width, height, angle, zoom, hover, focus, ink],
   );
   if (!scene) return null;
   const hit = (x: number, y: number) =>
@@ -243,6 +244,7 @@ function Viewport({
 }
 
 export function City(props: Props) {
+  const ink = useInk();
   const { projects, width, focus, select, hover, peek, paged } = props;
   const sizes = useSizes();
   const { height, fontScale } = useWindowDimensions();

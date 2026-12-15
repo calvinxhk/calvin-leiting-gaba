@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tooltip } from "./icons";
-import { ink } from "./radar-art";
 import { ages, intervals, type RadarProject } from "./radar-data";
-import { keyboardFocus, row, T } from "./ui";
+import { keyboardFocus, row, T, useInk } from "./ui";
 
 // Use one scale across the visible projects. The age breakdown stays
 // available while a period is selected so adjacent periods can be compared.
@@ -18,6 +17,7 @@ export function heatScale(projects: RadarProject[], ledger: number) {
 type Scale = NonNullable<ReturnType<typeof heatScale>>;
 
 export function HeatHeader({ scale, age }: { scale: Scale; age: string }) {
+  const ink = useInk();
   return (
     <View style={{ ...row, gap: 4 }}>
       <T flex size={12} color={ink.soft}>
@@ -38,14 +38,6 @@ export function HeatHeader({ scale, age }: { scale: Scale; age: string }) {
   );
 }
 
-const shades = [
-  "#18213A",
-  "#233B57",
-  "#2D526C",
-  "#316479",
-  "#6DBBC5",
-  "#92E1D6",
-];
 function Cell({
   name,
   count,
@@ -63,6 +55,7 @@ function Cell({
   choose: (age: string) => void;
   hover: (on: boolean) => void;
 }) {
+  const ink = useInk();
   const [hot, heat] = useState(false);
   const [focused, focus] = useState(false);
   const shade = Math.ceil((5 * count) / scale.peak);
@@ -97,7 +90,7 @@ function Cell({
         alignItems: "center",
         justifyContent: "center",
         cursor: count ? "pointer" : "auto",
-        backgroundColor: shades[shade],
+        backgroundColor: ink.heat[shade],
         borderRadius: 7,
         borderWidth: 2,
         borderColor:

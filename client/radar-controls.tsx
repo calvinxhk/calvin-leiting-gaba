@@ -9,8 +9,7 @@ import {
   type RadarData,
   type Signal,
 } from "./radar-data";
-import { ink, tones } from "./radar-art";
-import { keyboardFocus, row, T, useSizes, wrap } from "./ui";
+import { keyboardFocus, row, T, useSizes, wrap, useInk } from "./ui";
 
 const labels: Record<Signal, string> = {
   待回答: "待回答",
@@ -38,6 +37,7 @@ function Key({
   fraction?: number;
   disabled?: boolean;
 }) {
+  const ink = useInk();
   const sizes = useSizes();
   const [hot, heat] = useState(false);
   const [focused, focus] = useState(false);
@@ -67,7 +67,7 @@ function Key({
         overflow: "hidden",
         cursor: disabled ? "auto" : "pointer",
         backgroundColor: active
-          ? "#203F50"
+          ? ink.keyOn
           : pressed || hot
             ? ink.edge
             : fraction !== undefined
@@ -86,7 +86,7 @@ function Key({
             bottom: 0,
             width: `${fraction * 100}%`,
             height: 3,
-            backgroundColor: active ? ink.trace : "#8393E0",
+            backgroundColor: active ? ink.trace : ink.keyDot,
           }}
         />
       )}
@@ -96,15 +96,18 @@ function Key({
 }
 
 function Symbol({ kind }: { kind: Signal }) {
+  const ink = useInk();
   return (
     <View
       style={{
         width: 9,
         height: 9,
         borderRadius: needsAction(kind) ? 1.5 : 5,
-        borderColor: tones[kind],
+        borderColor: ink.tones[kind],
         backgroundColor:
-          kind === "空闲 / 休眠" || kind === "待回答" ? undefined : tones[kind],
+          kind === "空闲 / 休眠" || kind === "待回答"
+            ? undefined
+            : ink.tones[kind],
         borderWidth: 1.5,
         transform: [
           { rotate: kind === "待确认" || kind === "待回答" ? "45deg" : "0deg" },
@@ -136,6 +139,7 @@ export function RadarControls({
   status: string;
   pickStatus: (kind: string) => void;
 }) {
+  const ink = useInk();
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
   const compact = width < 560 * fontScale;
@@ -229,6 +233,7 @@ export function RadarControls({
 }
 
 export function AgeKeys({ data, age, pickAge, width, rail }: AgeProps) {
+  const ink = useInk();
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
   const compact = rail || width < 503 * fontScale;

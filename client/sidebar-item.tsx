@@ -15,7 +15,7 @@ import {
   type Config,
   type Host,
 } from "./model";
-import { ProjectGrip, type useProjectDrag } from "./project-drag";
+import { ProjectGrip, SessionGrip, type RowDrag } from "./row-drag";
 import { RenameWorkspace } from "./rename-workspace";
 import { SessionActions, actionSlot } from "./session";
 import type { SidebarLine } from "./sidebar";
@@ -49,7 +49,7 @@ export function SidebarItem({
   drag,
   collapse,
   toggle,
-  moveProject,
+  moveRow,
 }: {
   line: SidebarLine;
   config: Config;
@@ -64,14 +64,17 @@ export function SidebarItem({
   target: string;
   choose: (value: string) => void;
   create: (intent: CreationTarget) => void;
-  drag: ReturnType<typeof useProjectDrag>;
+  drag: RowDrag;
   collapse: (key: string) => void;
   // Set while a status tab narrows the list. Folding is then kept
   // for the moment only and never written to the saved layout.
   toggle?: (key: string) => void;
-  moveProject: (key: string, slot: number) => void;
+  // Moves a project or session to before the sibling at `slot`.
+  moveRow: (key: string, slot: number) => void;
 }) {
   const { n, parent, index, folded, current, showHost, nested } = line;
+  const group = line.group ?? parent.key;
+  const siblings = parent.children.length;
   const colors = useColors();
   const sheet = useSheetColors();
   const sizes = useSizes();
@@ -83,7 +86,7 @@ export function SidebarItem({
   const agent = n.a;
   const project = n.level === "product";
   const plain = !manual && !edit;
-  const grip = project && parent.children.length > 1 && plain && !toggle;
+  const grip = (project || !!agent) && siblings > 1 && plain && !toggle;
   const workspace = n.level === "folder" ? n.w : undefined;
   const expandable =
     !agent &&
@@ -164,22 +167,27 @@ export function SidebarItem({
           }}
         />
       )}
-      {project && drag.hint?.slot === index && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 2,
-            right: 2,
-            top: 1,
-            height: 2,
-            borderRadius: 1,
-            backgroundColor: colors.accent,
-          }}
-        />
-      )}
+      {drag.hint?.group.id === group &&
+        (drag.hint.slot === index ||
+          (!project &&
+            drag.hint.slot === siblings &&
+            index === siblings - 1)) && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              zIndex: 1,
+              left: project ? 2 : sizes.finger ? 10 : 4,
+              right: 2,
+              ...(drag.hint.slot === index ? { top: 1 } : { bottom: -1 }),
+              height: 2,
+              borderRadius: 1,
+              backgroundColor: colors.accent,
+            }}
+          />
+        )}
       <View
-        ref={project ? (node) => drag.register(n.key, node) : undefined}
+        ref={grip ? (node) => drag.register(n.key, node) : undefined}
         collapsable={false}
         onPointerEnter={(event) =>
           over(event.nativeEvent.pointerType === "mouse")
@@ -218,7 +226,12 @@ export function SidebarItem({
             host={hostLabel(hosts, agent.ref.hostId)}
             openWorkspace={() => nav.folder({ ref: agent.workspace })}
           >
-            {entry}
+            {(covered, details) => (
+              <>
+                {entry(covered, details)}
+                {grip && <SessionGrip session={n} drag={drag} press={action} />}
+              </>
+            )}
           </SessionActions>
         ) : (
           <View style={{ ...row, gap: 0 }}>
@@ -255,8 +268,8 @@ export function SidebarItem({
                     label={(i === 1 ? "下移" : "上移") + n.name}
                     disabled={!parent.children[index + i] || saving}
                     on={() =>
-                      project
-                        ? moveProject(n.key, index + (i > 0 ? 2 : -1))
+                      project || agent
+                        ? moveRow(n.key, index + (i > 0 ? 2 : -1))
                         : save(move(c, parent, n, i))
                     }
                   />

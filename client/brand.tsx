@@ -4,7 +4,7 @@ import { ActionRow } from "./action-row";
 import { overviewName } from "./design";
 import { Icon, tooltip } from "./icons";
 import type { stageCounts } from "./model";
-import { OrbitMark, Panorama, Wordmark } from "./orbit";
+import { bannerSky, OrbitMark, Panorama, Wordmark } from "./orbit";
 import { focuses, type Focus } from "./sidebar";
 import { StageReadout, labels } from "./stage-readout";
 import { keyboardFocus, row, T, useColors, useSizes } from "./ui";
@@ -81,7 +81,7 @@ export function Hero({
     >
       <View
         style={{
-          backgroundColor: "#010610",
+          backgroundColor: colors.dark ? bannerSky.dark : bannerSky.light,
           paddingLeft: slim ? 14 : 22,
           paddingVertical: slim ? 12 : 16,
           minHeight: slim ? 108 : 136,
