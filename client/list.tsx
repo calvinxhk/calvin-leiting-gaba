@@ -32,7 +32,8 @@ import { HostPicker } from "./host-picker";
 import { connectionNames } from "./hosts";
 import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
-import { Button, Segmented, T, row, useColors, useSizes, Panel } from "./ui";
+import { StatusTabs } from "./status-tabs";
+import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
 import { ViewMenu } from "./view-menu";
@@ -42,11 +43,14 @@ export type Nav = Selection & {
   folder: (w: Pick<W, "ref">) => void;
 };
 const emptyFocus: Record<Exclude<Focus, "all">, [string, string]> = {
-  need: ["风平浪静，没人等你", "要你授权或出了岔子的会话，会排在这里。"],
-  running: ["没有在干活的会话", "轰隆隆开工的会话会排在这里。"],
+  need: [
+    "风平浪静，没人等你",
+    "需要你回答、确认或处理异常的会话会出现在这里。",
+  ],
+  running: ["没有在干活的会话", "正在执行或仍有后台工作的会话会出现在这里。"],
   finished: [
     "还没有收工的会话",
-    "嘎巴一声干完一轮、等你回话的会话会排在这里。",
+    "本轮已结束的会话会留在这里。空白和已关闭的会话可在「全部」查看。",
   ],
 };
 
@@ -512,37 +516,14 @@ export function Directory({
           </View>
         )}
         <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
-          <Segmented
-            label="按状态筛选会话"
+          <StatusTabs
+            root={root}
             stacked={stackStatus(width, root.total, fontScale, sizes)}
             value={focus}
             change={(next) => {
-              if (touch)
-                drag.list.current?.scrollToOffset({
-                  offset: 0,
-                  animated: false,
-                });
-              setFocus(next === focus ? "all" : next);
+              drag.list.current?.scrollToOffset({ offset: 0, animated: false });
+              setFocus(next);
             }}
-            options={[
-              { value: "all", label: "全部", count: root.total },
-              {
-                value: "need",
-                label: "等你",
-                count: root.need,
-                alert: colors.statusWarning,
-              },
-              {
-                value: "running",
-                label: "在干",
-                count: root.counts.running,
-              },
-              {
-                value: "finished",
-                label: "收工",
-                count: root.counts.finished,
-              },
-            ]}
           />
         </View>
       </View>

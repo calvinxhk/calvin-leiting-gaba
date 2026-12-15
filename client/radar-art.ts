@@ -1,4 +1,10 @@
-import { ages, signals, type RadarProject, type Signal } from "./radar-data";
+import {
+  ages,
+  needsAction,
+  signals,
+  type RadarProject,
+  type Signal,
+} from "./radar-data";
 
 // All paths are computed locally. No host, session or project text enters SVG.
 export const ink = {
@@ -11,7 +17,8 @@ export const ink = {
   accent: "#A69CFF",
 };
 export const tones: Record<Signal, string> = {
-  待授权: "#FFD072",
+  待回答: "#FFAB70",
+  待确认: "#FFD072",
   异常: "#FF8296",
   执行中: "#52E2C5",
   本轮结束: "#9FA7FF",
@@ -167,8 +174,7 @@ export function blips(project: RadarProject, index: number, groups: number) {
 function mark({ x, y, kind, count }: Blip, sparse: boolean) {
   const color = tones[kind];
   const size = count === 1 ? (sparse ? 6 : 4.5) : 6.4;
-  const halo =
-    sparse || kind === "执行中" || kind === "待授权" || kind === "异常";
+  const halo = sparse || kind === "执行中" || needsAction(kind);
   const circle = 'cx="' + x + '" cy="' + y + '"';
   const outer =
     halo || count > 1
@@ -180,32 +186,34 @@ function mark({ x, y, kind, count }: Blip, sparse: boolean) {
         color +
         '" fill-opacity=".16"/>'
       : "";
-  const core =
-    kind === "异常" || kind === "待授权"
-      ? '<rect x="' +
-        round(x - size) +
-        '" y="' +
-        round(y - size) +
-        '" width="' +
-        size * 2 +
-        '" height="' +
-        size * 2 +
-        '" rx="1.5" fill="' +
-        color +
-        '" ' +
-        (kind === "待授权"
-          ? 'transform="rotate(45 ' + x + " " + y + ')"'
-          : "") +
-        "/>"
-      : "<circle " +
-        circle +
-        ' r="' +
-        size +
-        '" ' +
-        (kind === "空闲 / 关闭"
-          ? 'fill="none" stroke="' + color + '" stroke-width="1.6"'
-          : 'fill="' + color + '"') +
-        "/>";
+  const core = needsAction(kind)
+    ? '<rect x="' +
+      round(x - size) +
+      '" y="' +
+      round(y - size) +
+      '" width="' +
+      size * 2 +
+      '" height="' +
+      size * 2 +
+      '" rx="1.5" ' +
+      (kind === "待回答"
+        ? 'fill="none" stroke-width="2.5" stroke="'
+        : 'fill="') +
+      color +
+      '" ' +
+      (kind === "待确认" || kind === "待回答"
+        ? 'transform="rotate(45 ' + x + " " + y + ')"'
+        : "") +
+      "/>"
+    : "<circle " +
+      circle +
+      ' r="' +
+      size +
+      '" ' +
+      (kind === "空闲 / 关闭"
+        ? 'fill="none" stroke="' + color + '" stroke-width="1.6"'
+        : 'fill="' + color + '"') +
+      "/>";
   return (
     outer +
     core +

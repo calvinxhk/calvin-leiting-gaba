@@ -3,6 +3,7 @@ import { Pressable, View, useWindowDimensions } from "react-native";
 import {
   ages,
   intervals,
+  needsAction,
   signals,
   type RadarData,
   type Signal,
@@ -11,7 +12,8 @@ import { ink, tones } from "./radar-art";
 import { keyboardFocus, row, T, useSizes, wrap } from "./ui";
 
 const labels: Record<Signal, string> = {
-  待授权: "待授权",
+  待回答: "待回答",
+  待确认: "待确认",
   异常: "异常",
   执行中: "在干",
   本轮结束: "收工",
@@ -25,6 +27,7 @@ function Key({
   children,
   basis,
   fraction,
+  disabled = false,
 }: {
   label: string;
   active: boolean;
@@ -32,6 +35,7 @@ function Key({
   children: ReactNode;
   basis?: number;
   fraction?: number;
+  disabled?: boolean;
 }) {
   const sizes = useSizes();
   const [hot, heat] = useState(false);
@@ -39,7 +43,8 @@ function Key({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected: active }}
+      accessibilityState={{ selected: active, disabled }}
+      disabled={disabled}
       accessibilityLabel={label}
       onHoverIn={() => heat(true)}
       onHoverOut={() => heat(false)}
@@ -59,7 +64,7 @@ function Key({
         borderRadius: 9,
         borderWidth: 1,
         overflow: "hidden",
-        cursor: "pointer",
+        cursor: disabled ? "auto" : "pointer",
         backgroundColor: active
           ? "#203F50"
           : pressed || hot
@@ -68,7 +73,7 @@ function Key({
               ? ink.panel
               : undefined,
         borderColor: active || focused ? ink.trace : "transparent",
-        opacity: pressed ? 0.7 : 1,
+        opacity: disabled ? 0.4 : pressed ? 0.7 : 1,
       })}
     >
       {fraction !== undefined && (
@@ -95,15 +100,20 @@ function Symbol({ kind }: { kind: Signal }) {
       style={{
         width: 9,
         height: 9,
-        borderRadius: kind === "待授权" || kind === "异常" ? 1.5 : 5,
+        borderRadius: needsAction(kind) ? 1.5 : 5,
         borderColor: tones[kind],
-        backgroundColor: kind === "空闲 / 关闭" ? undefined : tones[kind],
+        backgroundColor:
+          kind === "空闲 / 关闭" || kind === "待回答" ? undefined : tones[kind],
         borderWidth: 1.5,
-        transform: [{ rotate: kind === "待授权" ? "45deg" : "0deg" }],
+        transform: [
+          { rotate: kind === "待确认" || kind === "待回答" ? "45deg" : "0deg" },
+        ],
       }}
     />
   );
 }
+
+export { Key as RadarKey, Symbol as SignalSymbol, labels as signalLabels };
 
 type AgeProps = {
   data: RadarData;
@@ -127,7 +137,7 @@ export function RadarControls({
 }) {
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
-  const compact = width < 503 * fontScale;
+  const compact = width < 560 * fontScale;
   const scale = sizes.finger ? 13 : 12;
   const showUnknown = !!data.ageCounts.get(ages[4]) || age === ages[4];
   const population = Array.from(data.ageCounts.values()).reduce(
@@ -139,6 +149,12 @@ export function RadarControls({
   ).length;
   const minKey =
     Math.ceil(Math.max(3 * scale, 14 + digits * scale * 0.65) * fontScale) + 6;
+  // Split all six keys evenly rather than orphaning the last key on small phones.
+  const wrapKeys =
+    width < signals.length * (Math.max(minKey, sizes.hit) + 3) - 3;
+  const keyWidth = wrapKeys
+    ? Math.max(minKey, Math.floor((width - 8) / 3))
+    : minKey;
   return (
     <View style={{ gap: 8 }}>
       <View
@@ -152,8 +168,7 @@ export function RadarControls({
         {signals.map((kind) => {
           const count = data.signalCounts.get(kind) ?? 0;
           const active =
-            status === kind ||
-            (status === "待处理" && (kind === "待授权" || kind === "异常"));
+            status === kind || (status === "待处理" && needsAction(kind));
           const number = (
             <T color={ink.paper} bold tabular size={scale}>
               {count}
@@ -164,7 +179,7 @@ export function RadarControls({
               key={kind}
               label={"筛选状态 " + kind + " · " + count}
               active={active}
-              basis={compact ? minKey : undefined}
+              basis={compact ? keyWidth : undefined}
               on={() => pickStatus(kind)}
             >
               {compact ? (

@@ -2,7 +2,12 @@ import React, { useState, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { shortWorkspaceId, type A, type sessionLocation } from "./model";
+import {
+  classify,
+  shortWorkspaceId,
+  type A,
+  type sessionLocation,
+} from "./model";
 import { Icon, Tool, tooltip } from "./icons";
 import type { IconName, Sizes } from "./design";
 import { Button, T, row, useColors, wrap, useSizes, keyboardFocus } from "./ui";
@@ -114,10 +119,11 @@ export function SessionActions({
       );
     }
   }
+  const state = classify(agent);
   const active =
-    agent.status === "running" ||
-    agent.status === "initializing" ||
-    agent.attentionReason === "permission" ||
+    state === "running" ||
+    state === "input" ||
+    state === "permission" ||
     agent.backgroundWork.count > 0;
   return (
     <View
@@ -198,7 +204,7 @@ export function SessionActions({
                     lines={0}
                     size={sizes.secondary}
                   >
-                    仍有任务或授权待处理，归档可能中断工作。
+                    仍有任务或请求待处理，归档可能中断工作。
                   </T>
                 )}
                 {!!error && (

@@ -1,4 +1,4 @@
-import { folderTitle, workspaceLabel, type NodeRow, type W } from "./model";
+import { folderTitle, type NodeRow, type W } from "./model";
 
 export type WorkspaceItem = {
   workspace: W;
@@ -28,12 +28,10 @@ export function workspaceGroups(project: NodeRow) {
   for (const host of project.children) {
     for (const folder of host.children) {
       const totals = new Map<string, number>();
-      const repeatedTitles = new Set<string>();
       for (const session of folder.children) {
         if (!session.w) continue;
         const key = session.w.ref.key;
         totals.set(key, (totals.get(key) ?? 0) + 1);
-        if (session.name === folderTitle(session.w)) repeatedTitles.add(key);
       }
       for (const workspace of folder.folders ?? []) {
         const { ref, directory } = workspace;
@@ -49,7 +47,7 @@ export function workspaceGroups(project: NodeRow) {
         }
         group.items.push({
           workspace,
-          label: workspaceLabel(workspace, repeatedTitles.has(ref.key)),
+          label: folderTitle(workspace),
           sessions: totals.get(ref.key) ?? 0,
           collection: folder.collection,
         });

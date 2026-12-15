@@ -8,13 +8,13 @@ import {
 } from "react-native";
 import { ink, sectorAt, tones } from "./radar-art";
 import { Dial, ordinal } from "./radar-dial";
-import type { RadarProject } from "./radar-data";
+import { projectSignals, signals, type RadarProject } from "./radar-data";
 import { tooltip } from "./icons";
 import { RadarName } from "./radar-name";
 import { heatScale, HeatHeader, HeatRow } from "./radar-heat";
 import { keyboardFocus, row, T, useSizes } from "./ui";
 
-function ProjectLine({
+export function ProjectLine({
   project,
   index,
   active,
@@ -54,13 +54,7 @@ function ProjectLine({
     node.counts.running +
     " 执行中，" +
     details;
-  const parts = [
-    [node.counts.permission, tones["待授权"]],
-    [node.counts.error, tones["异常"]],
-    [node.counts.running, tones["执行中"]],
-    [node.counts.finished, tones["本轮结束"]],
-    [node.counts.idle + node.counts.closed, tones["空闲 / 关闭"]],
-  ] as const;
+  const counts = projectSignals(node);
   return (
     <Pressable
       ref={tooltip(label)}
@@ -113,7 +107,7 @@ function ProjectLine({
             />
           </View>
           {!tile && !!node.need && (
-            <T color={tones["待授权"]} tabular size={sizes.secondary}>
+            <T color={tones["待确认"]} tabular size={sizes.secondary}>
               {node.need} 等你
             </T>
           )}
@@ -140,11 +134,11 @@ function ProjectLine({
             overflow: "hidden",
           }}
         >
-          {parts.map(([count, color]) =>
-            count ? (
+          {signals.map((kind) =>
+            counts[kind] ? (
               <View
-                key={color}
-                style={{ flex: count, backgroundColor: color }}
+                key={kind}
+                style={{ flex: counts[kind], backgroundColor: tones[kind] }}
               />
             ) : null,
           )}

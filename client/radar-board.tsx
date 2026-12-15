@@ -23,7 +23,6 @@ import {
   T,
   useColors,
   useSizes,
-  wrap,
 } from "./ui";
 
 type Chart = "radar" | "links" | "city";
@@ -309,33 +308,16 @@ export function RadarBoard({
             </View>
           )}
           {chart === "city" && (
-            <View style={{ width: leftWidth, gap: 10 }}>
+            <View style={{ ...panel, width: leftWidth }}>
               <City
-                products={projects.map(({ node }) => node)}
-                height={Math.min(510, Math.max(327, leftWidth * 0.64))}
+                projects={projects}
+                width={inner}
                 focus={project}
+                paged={pages > 1}
                 select={pick}
+                hover={hover}
+                peek={peek}
               />
-              <T muted size={sizes.secondary} lines={3}>
-                左右拖动旋转 · 柱高按本页会话数等比显示。点平台筛选项目。
-              </T>
-              <View style={wrap}>
-                <Button
-                  small
-                  label="全部项目"
-                  selected={!project}
-                  on={() => pick("")}
-                />
-                {projects.map(({ node }) => (
-                  <Button
-                    key={node.key}
-                    small
-                    label={node.name + " · " + node.total}
-                    selected={node.key === project}
-                    on={() => pick(node.key)}
-                  />
-                ))}
-              </View>
             </View>
           )}
           {(chart === "links" || beside) && (

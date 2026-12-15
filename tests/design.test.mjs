@@ -14,6 +14,7 @@ const { outputFiles } = await build({
       export { panelPalette } from "./client/contrast";
       export { Icon, Tool } from "./client/icons";
       export { Colors, Metrics, Segmented } from "./client/ui";
+      export { StatusTabs } from "./client/status-tabs";
       export { TouchSheet } from "./client/touch-sheet";
       export { Modal } from "@getpaseo/plugin/client/ui";
       export { compactField } from "./client/entry";
@@ -55,6 +56,7 @@ const {
   Colors,
   Metrics,
   Segmented,
+  StatusTabs,
   TouchSheet,
   Modal,
   stackStatus,
@@ -535,13 +537,10 @@ test("手机状态分页和行内操作都有完整触控区域及辅助功能�
       createElement(
         Metrics.Provider,
         { value: touch },
-        createElement(Segmented, {
-          label: "按状态筛选会话",
+        createElement(StatusTabs, {
+          root: { total: 6, need: 0, counts: { running: 4, finished: 1 } },
           value: "all",
-          options: [
-            { value: "all", label: "全部", count: 6 },
-            { value: "need", label: "等你", count: 0 },
-          ],
+          stacked: false,
           change: () => {},
         }),
         createElement(Tool, {
@@ -553,8 +552,13 @@ test("手机状态分页和行内操作都有完整触控区域及辅助功能�
     ),
   );
   assert.match(markup, /aria-label="全部 6"/);
-  assert.match(markup, /aria-label="等你 0"/);
+  assert.deepEqual(
+    [...markup.matchAll(/aria-label="(全部|在干|等你|收工) (\d+)"/g)].map(
+      ([, name, count]) => name + count,
+    ),
+    ["全部6", "在干4", "等你0", "收工1"],
+  );
   assert.match(markup, /aria-label="工作区操作 应用"/);
-  assert.equal(markup.match(/min-height:44px/g)?.length, 3);
+  assert.equal(markup.match(/min-height:44px/g)?.length, 5);
   assert.match(markup, /min-width:44px/);
 });

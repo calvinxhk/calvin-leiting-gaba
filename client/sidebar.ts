@@ -5,7 +5,6 @@ import {
   shortWorkspaceId,
   sortChildren,
   tasks,
-  workspaceLabel,
   type Config,
   type NodeRow,
   type W,
@@ -97,10 +96,7 @@ function branches(project: NodeRow, sessions: NodeRow[], config: Config) {
   const labels = new Map<string, number>();
   const rows = projectWorkspaces(project).map((workspace) => {
     const list = members.get(workspace.ref.key) ?? [];
-    const prompt = list.some((item) => item.name === folderTitle(workspace));
-    const label = workspaceLabel(workspace, prompt);
-    const name =
-      label === project.name && workspace.branch ? workspace.branch : label;
+    const name = folderTitle(workspace);
     const row = branchRow("w:" + workspace.ref.key, name, "folder", list);
     row.w = workspace;
     row.collection = config.collections[workspace.ref.key];
@@ -127,7 +123,7 @@ function branches(project: NodeRow, sessions: NodeRow[], config: Config) {
   return parent;
 }
 
-export const focuses = ["all", "need", "running", "finished"] as const;
+export const focuses = ["all", "running", "need", "finished"] as const;
 export type Focus = (typeof focuses)[number];
 
 // Which sessions a status tab keeps.

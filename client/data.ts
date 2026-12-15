@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useCallback, useSyncExternalStore } from "react";
+import { createActivityStore } from "./activity";
 import {
   defineSettings,
   type PluginAgentSnapshot,
   type PluginWorkspaceSnapshot,
 } from "@getpaseo/plugin";
 import {
+  getPaseoClient,
   useAgents,
   useWorkspaces,
   useHosts,
@@ -99,18 +101,39 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     cwd,
   }),
 );
+const activity = createActivityStore(getPaseoClient);
+
 export function useData() {
   const hosts = useHosts(),
     w = useWorkspaces(work),
     a = useAgents(sessions),
     prefs = useSettings(settings);
+  const online = JSON.stringify(
+    hosts
+      .filter((host) => host.status === "online")
+      .map((host) => host.serverId)
+      .sort(),
+  );
+  const subscribe = useCallback(
+    (notify: () => void) => activity.subscribe(JSON.parse(online), notify),
+    [online],
+  );
+  const turns = useSyncExternalStore(subscribe, activity.read, activity.read);
   const ws = useMemo<W[]>(
     () => w.map((g) => ({ ...JSON.parse(g.title!), ref: g.items[0] })),
     [w],
   );
   const agents = useMemo<A[]>(
-    () => a.map((g) => ({ ...JSON.parse(g.title!), ref: g.items[0] })),
-    [a],
+    () =>
+      a.map((group) => {
+        const ref = group.items[0];
+        return {
+          ...JSON.parse(group.title!),
+          ref,
+          activity: turns.get(ref.hostId)?.get(ref.id),
+        };
+      }),
+    [a, turns],
   );
   const config = prefs.status === "ready" ? prefs.values : null;
   const directory = useMemo(

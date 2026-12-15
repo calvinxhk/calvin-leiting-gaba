@@ -31,7 +31,7 @@ const {
   classify,
   tasks,
   hostLabel,
-  workspaceLabel,
+  folderTitle,
   workspaceCount,
   workspaceGroups,
   sessionLocation,
@@ -133,12 +133,66 @@ test("保留尚未取得工作区的会话，拒绝错主机", () => {
   assert.equal(build(hosts, [], agents, defaults).total, 3);
   assert.equal(run({}, [{ ...agents[0], workspace: ws[1].ref }]).total, 0);
 });
-test("区分本轮结束与已处理的授权", () => {
+test("待回答优先于运行，已读不会代答，收工区分空白、关闭和实际结束", () => {
+  const idle = { ...agents[3], backgroundWork: { count: 0 } };
+  const settled = { hasPrompt: true, working: false, request: null };
+  const question = { ...settled, working: true, request: "question" };
+  const cases = [
+    [{}, "idle"],
+    [{ activity: { ...settled, hasPrompt: false } }, "idle"],
+    [{ attentionReason: "finished", requiresAttention: true }, "finished"],
+    [{ activity: settled }, "finished"],
+    [{ activity: question, status: "running" }, "input"],
+    [{ activity: question, attentionReason: "permission" }, "input"],
+    [
+      { activity: { ...settled, request: "tool" }, status: "running" },
+      "permission",
+    ],
+    [{ activity: { ...settled, request: "confirm" } }, "permission"],
+    [{ attentionReason: "permission", requiresAttention: false }, "permission"],
+    [{ status: "error", activity: settled }, "error"],
+    [
+      { attentionReason: "error", requiresAttention: true, activity: settled },
+      "error",
+    ],
+    [{ status: "initializing", activity: settled }, "running"],
+    [
+      { status: "running", activity: settled, attentionReason: "finished" },
+      "running",
+    ],
+    [
+      { activity: { ...settled, working: true }, attentionReason: "finished" },
+      "running",
+    ],
+    [{ backgroundWork: { count: 1 }, attentionReason: "finished" }, "running"],
+    [
+      { status: "closed", attentionReason: "finished", activity: question },
+      "closed",
+    ],
+  ];
+  for (const [change, target] of cases) {
+    assert.equal(
+      classify({ ...idle, ...change }),
+      target,
+      JSON.stringify(change),
+    );
+  }
+  const list = cases.map(([change], index) => ({
+    ...idle,
+    ...change,
+    ref: ref("a", "flow" + index),
+  }));
+  const tree = run({}, list);
+  const count = (focus) => narrowRoot(tree, sessionMatcher(focus)).total;
+  assert.equal(count("all"), cases.length);
+  assert.equal(count("need"), 7);
+  assert.equal(count("need"), tree.need);
+  assert.equal(count("running"), 4);
+  assert.equal(count("finished"), 2);
   assert.equal(
-    classify({ ...agents[1], attentionReason: "finished" }),
-    "finished",
+    count("all") - count("need") - count("running") - count("finished"),
+    3,
   );
-  assert.equal(classify({ ...agents[1], requiresAttention: false }), "idle");
 });
 test("自定义排序移动时保留离线条目的位置", () => {
   const root = run(),
@@ -184,32 +238,63 @@ test("会话操作区分同名主机，主机不可见时保留原 ID", () => {
   assert.equal(hostLabel(hosts, "unknown"), "unknown");
 });
 
-test("工作区与会话同名时只在会话显示提问，不改原始数据", () => {
-  const title = "把这份设计整理成开发计划";
-  const original = { ...ws[0], title };
-  const node = build(hosts, [original], [{ ...agents[0], title }], defaults)
-    .children[0].children[0].children[0];
-  assert.equal(workspaceLabel(node.w, true), "folder0");
-  assert.equal(node.children[0].name, title);
-  assert.equal(original.title, title);
+test("工作区标题优先于主机默认名，空标题回退到名称和目录", () => {
+  const workspace = {
+    ...ws[0],
+    title: "  交互设计  ",
+    branch: "feature/layout",
+  };
+  assert.equal(folderTitle(workspace), "交互设计");
+  assert.equal(folderTitle({ ...workspace, title: " " }), "folder0");
   assert.equal(
-    workspaceLabel(
-      { ...original, name: title, directory: "C:\\projects\\notes" },
-      true,
-    ),
-    "notes",
+    folderTitle({ ...workspace, title: null, name: "" }),
+    workspace.directory,
   );
-  assert.equal(
-    workspaceLabel(
-      { ...original, name: title, directory: "/tmp/my-notes/" },
-      true,
-    ),
-    "my-notes",
-  );
-  assert.equal(
-    workspaceLabel({ ...original, title: "自定义标题" }, false),
-    "自定义标题",
-  );
+  assert.equal(workspace.title, "  交互设计  ");
+});
+
+test("主机的首个工作区与会话或项目同名时保留标题，切分支不改名", () => {
+  const title = "整理课程";
+  const folders = [
+    {
+      ...ws[0],
+      name: title,
+      title,
+      directory: "/repos/alpha",
+      branch: "feature/layout",
+    },
+    {
+      ...ws[1],
+      name: "alpha",
+      title: null,
+      directory: "/repos/alpha",
+      branch: "release",
+    },
+  ];
+  const session = { ...agents[0], title, status: "closed" };
+  for (const branch of ["feature/layout", "main"]) {
+    const root = build(
+      hosts,
+      [{ ...folders[0], branch }, folders[1]],
+      [session],
+      defaults,
+    );
+    const project = root.children[0];
+    const lines = sidebarRows(root, defaults, {}, new Set([project.key]));
+    const rows = lines.filter(({ n }) => n.level === "folder");
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((line) => line.showHost));
+    assert.equal(rows.find(({ n }) => n.w.ref.hostId === "a").n.name, title);
+    assert.equal(rows.find(({ n }) => n.w.ref.hostId === "b").n.name, "alpha");
+    const location = sessionLocation(tasks(project)[0], defaults);
+    assert.equal(location.workspace, title);
+    assert.equal(location.branch, branch);
+    assert.equal(
+      workspaceGroups(project).find((group) => group.hostId === "a").items[0]
+        .label,
+      title,
+    );
+  }
 });
 
 test("定位当前会话时沿用两层原有顺序，手动折叠后标记移到项目", () => {
@@ -425,7 +510,7 @@ test("没有项目名时统一放在未分组，工作区名称和首条提问�
     assert.deepEqual(sessionLocation(rows[1].n, defaults), {
       group: "未分组",
       project: "",
-      workspace: "diary",
+      workspace: agent.title,
       directory: workspace.directory,
       branch: workspace.branch,
     });
@@ -630,20 +715,26 @@ test("同名工作区集合与相同路径下按主机隔离，每个工作区�
   );
 });
 
-test("工作区名称遇到同一工作区的会话标题才去重", () => {
-  const folders = [
-    { ...ws[0], title: agents[0].title },
-    { ...ws[3], title: agents[0].title, projectDisplayName: "alpha" },
-  ];
-  const project = build(hosts, folders, [agents[0]], defaults).children[0];
-  const entries = workspaceGroups(project).flatMap((group) => group.items);
-  assert.equal(
-    entries.find((item) => item.workspace.ref.key === "a:dir").label,
-    "folder0",
+test("同主机重名工作区仅在侧栏附短 ID，跨主机同名保留原名", () => {
+  const folders = [ws[0], ws[3], ws[1]].map((workspace) => ({
+    ...workspace,
+    projectDisplayName: "alpha",
+    title: "alpha",
+    branch: "feature/changes",
+  }));
+  const root = build(hosts, folders, [], defaults);
+  const project = root.children[0];
+  const rows = sidebarRows(root, defaults, {}, new Set([project.key])).filter(
+    ({ n }) => n.level === "folder",
   );
-  assert.equal(
-    entries.find((item) => item.workspace.ref.key === "a:dir2").label,
-    agents[0].title,
+  const byRef = new Map(rows.map(({ n }) => [n.w.ref.key, n.name]));
+  assert.equal(byRef.get("a:dir"), "alpha · #dir");
+  assert.equal(byRef.get("a:dir2"), "alpha · #dir2");
+  assert.equal(byRef.get("b:dir"), "alpha");
+  assert.ok(
+    workspaceGroups(project)
+      .flatMap((group) => group.items)
+      .every((item) => item.label === "alpha"),
   );
 });
 

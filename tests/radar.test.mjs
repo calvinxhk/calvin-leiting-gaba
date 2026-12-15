@@ -26,6 +26,7 @@ const {
   schema,
   visibleRoot,
   radarData,
+  projectSignals,
   ages,
   signals,
   lastActive,
@@ -66,7 +67,7 @@ test("按最后活跃时间分圈，时钟偏差、缺失值与四个区间互�
     assert.equal(lastActive(invalid, now), ages[4]);
 });
 
-function sample() {
+function sample(question = false) {
   const hosts = ["a", "b", "x"].map((serverId) => ({
     serverId,
     label: serverId,
@@ -98,6 +99,10 @@ function sample() {
     status,
     attentionReason,
     requiresAttention: !!attentionReason,
+    activity:
+      question && order === 2
+        ? { request: "question", working: true, hasPrompt: true }
+        : undefined,
     lastActivityAt:
       age === null ? null : new Date(now - hour * age).toISOString(),
   }));
@@ -110,6 +115,21 @@ function sample() {
   );
 }
 
+test("运行中的已读提问只计为待回答，雷达、立体图和等你总数一致", () => {
+  const root = sample(true);
+  const waiting = radarData(root, now, { ...all, status: "待处理" });
+  const question = radarData(root, now, { ...all, status: "待回答" });
+  assert.equal(waiting.sessions.length, 3);
+  assert.equal(waiting.sessions.length, root.need);
+  assert.equal(waiting.summary.counts.running, 0);
+  assert.equal(question.sessions.length, 1);
+  assert.equal(question.sessions[0].name, "任务2");
+  assert.equal(question.summary.counts.input, 1);
+  assert.equal(projectSignals(question.projects[0].node)["待回答"], 1);
+  assert.equal(question.signalCounts.get("执行中"), 0);
+  assert.equal(waiting.waiting.name, "任务2");
+});
+
 test("雷达、摘要、状态和时间都来自同一份可见会话，工作区提示不计为活跃", () => {
   const root = sample(),
     data = radarData(root, now, all);
@@ -121,7 +141,7 @@ test("雷达、摘要、状态和时间都来自同一份可见会话，工作�
   assert.equal(data.machineCount, 2);
   assert.equal(data.recent, 1);
   assert.equal(data.waiting.name, "任务1");
-  assert.deepEqual([...data.signalCounts.values()], [1, 1, 1, 1, 2]);
+  assert.deepEqual([...data.signalCounts.values()], [0, 1, 1, 1, 1, 2]);
   assert.deepEqual([...data.ageCounts.values()], [1, 2, 1, 1, 1]);
   const shared = data.projects.find(({ node }) => node.name === "共享");
   assert.equal(shared.hostCount, 2);
@@ -153,7 +173,7 @@ test("状态、时间、项目、提供方取交集，筛选按钮保留同维�
   const attention = radarData(root, now, { ...all, project, status: "待处理" });
   assert.equal(attention.sessions.length, 2);
   assert.deepEqual([...attention.ageCounts.values()], [1, 1, 0, 0, 0]);
-  assert.deepEqual([...attention.signalCounts.values()], [1, 1, 1, 1, 0]);
+  assert.deepEqual([...attention.signalCounts.values()], [0, 1, 1, 1, 1, 0]);
   const query = { project, status: "异常", age: ages[1], provider: "B" };
   const narrow = radarData(root, now, query);
   assert.deepEqual(
@@ -168,7 +188,7 @@ test("状态、时间、项目、提供方取交集，筛选按钮保留同维�
   assert.equal(noHits.projects[0].node.key, project);
   assert.equal(noHits.signalCounts.get("执行中"), 1);
   assert.equal(
-    radarData(root, now, { ...all, status: "待授权", age: ages[4] }).projects
+    radarData(root, now, { ...all, status: "待确认", age: ages[4] }).projects
       .length,
     0,
   );
@@ -253,7 +273,7 @@ function many(count) {
       hostId: "h" + (i % 12),
       provider: "p" + (i % 7),
       age: ages[i % 4],
-      signal: signals[i % 5],
+      signal: signals[Math.floor(i / 4) % signals.length],
       time: now - i * 1000,
     })),
   }));
@@ -288,7 +308,7 @@ test("一万余会话在盘上只合并同时间段同状态的点，图形通�
   }
   const dense = projectMarks(many(2200));
   assert.equal(timeLabels(dense, 390, now).length, 0);
-  assert.ok(dense.flat().length <= 120);
+  assert.equal(dense.flat().length, 6 * 4 * signals.length);
 });
 
 test("主机和提供方连线保留折叠来源的所有会话，两端总数与每条带宽一致", () => {

@@ -24,13 +24,18 @@ export const ages = [
 export const intervals = ["近 1h", "1–6h", "6–24h", "24h+", "未知"];
 export type Age = (typeof ages)[number];
 export const signals = [
-  "待授权",
+  "待回答",
+  "待确认",
   "异常",
   "执行中",
   "本轮结束",
   "空闲 / 关闭",
 ] as const;
 export type Signal = (typeof signals)[number];
+
+export function needsAction(kind: Signal) {
+  return kind === "待回答" || kind === "待确认" || kind === "异常";
+}
 
 export function lastActive(time: number, now: number): Age {
   // A small clock difference between a remote daemon and the phone is normal.
@@ -41,11 +46,24 @@ export function lastActive(time: number, now: number): Age {
 }
 
 export function signal(row: NodeRow): Signal {
-  if (row.counts.permission) return "待授权";
+  if (row.counts.input) return "待回答";
+  if (row.counts.permission) return "待确认";
   if (row.counts.error) return "异常";
   if (row.counts.running) return "执行中";
   if (row.counts.finished) return "本轮结束";
   return "空闲 / 关闭";
+}
+
+// The chart layers and the project row use the same order and counts.
+export function projectSignals({ counts }: NodeRow): Record<Signal, number> {
+  return {
+    待回答: counts.input,
+    待确认: counts.permission,
+    异常: counts.error,
+    执行中: counts.running,
+    本轮结束: counts.finished,
+    "空闲 / 关闭": counts.idle + counts.closed,
+  };
 }
 
 export type Echo = {

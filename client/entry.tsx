@@ -1,14 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
-import {
-  classify,
-  levels,
-  states,
-  workspaceLabel,
-  folderTitle,
-  type NodeRow,
-} from "./model";
+import { classify, levels, states, folderTitle, type NodeRow } from "./model";
 import { workspaceCount } from "./workspace-info";
 import { activity, elapsed, exactTime } from "./time";
 import { Icon, tooltip } from "./icons";
@@ -36,10 +29,7 @@ function ExtraFields({
   const { a, w } = session;
   if (!a) return null;
   const info: Record<string, [IconName, string | undefined | null]> = {
-    工作区: [
-      "workspace",
-      w && workspaceLabel(w, folderTitle(w) === session.name),
-    ],
+    工作区: ["workspace", w && folderTitle(w)],
     分支: ["branch", w?.branch],
     目录: ["folder", a.cwd],
     "会话 ID": ["id", a.ref.id],
@@ -305,6 +295,12 @@ export function Entry({
   const empty = project && !n.total;
   const extra = details(n, shown);
   const state = agent ? classify(agent) : undefined;
+  const stateLabel =
+    state === "permission" && agent?.activity?.request === "confirm"
+      ? "待确认"
+      : state
+        ? states[state]
+        : "";
   const status =
     state && shown.includes("状态") && state !== "idle" ? state : undefined;
   const provider = agent && shown.includes("提供方") && agent.provider;
@@ -319,7 +315,7 @@ export function Entry({
     (host && !overview ? " · " + host : "") +
     (creator ? " · 创建者 " + creator : "") +
     (sizes.finger && section && n.need ? " · " + n.need + " 待处理" : "") +
-    (sizes.finger && state ? " · " + states[state] : "");
+    (sizes.finger && state ? " · " + stateLabel : "");
   const titleSize = project
     ? sizes.project
     : workspace
@@ -328,11 +324,19 @@ export function Entry({
   const lineHeight = Math.ceil(titleSize * 1.45);
   // On a phone the time joins the second line; the slot only holds a button.
   const timeBeside = !!time && !sizes.finger;
+  // A long branch must still leave the workspace's host recognizable.
+  const reserveHost = workspace && !!extra && !sizes.finger;
   const caption = (icon: IconName | undefined, text: string, key: string) => (
     <View
       key={key}
       ref={tooltip(text)}
-      style={{ ...row, gap: 4, flexShrink: 1, minWidth: 0 }}
+      style={{
+        ...row,
+        gap: 4,
+        flexShrink: reserveHost ? 0 : 1,
+        maxWidth: reserveHost ? "60%" : undefined,
+        minWidth: 0,
+      }}
     >
       {icon && <Icon name={icon} color={colors.foregroundMuted} />}
       <T size={sizes.secondary} muted>
@@ -431,7 +435,7 @@ export function Entry({
             <Lamp state={state} />
           ) : (
             <Icon
-              name={n.w?.branch ? "branch" : "workspace"}
+              name="workspace"
               color={isActive ? colors.accentText : colors.foregroundMuted}
             />
           )}
@@ -451,6 +455,7 @@ export function Entry({
               project ||
               isActive ||
               !!agent?.requiresAttention ||
+              (!!agent && !!n.need) ||
               (sizes.finger && workspace)
             }
             size={titleSize}
@@ -497,7 +502,7 @@ export function Entry({
           >
             {status && (
               <T size={sizes.secondary} color={tone(colors, status)}>
-                {states[status]}
+                {stateLabel}
               </T>
             )}
             {!!provider && (
