@@ -145,8 +145,31 @@ export function SidebarRow({ icon, label, onPress, active, trailing }) {
 }
 export const SidebarSeparator = () => <hr />;
 
-// Preview only. Production sheets and their keyboard handling belong to Paseo.
-export function Modal({ title, open, onOpenChange, children }) {
+// Native Paseo hosts the sheet outside the plugin's providers. An inline
+// dialog or React DOM portal would incorrectly inherit the plugin contexts.
+const SheetHost = React.createContext(null);
+
+export function PreviewRoot({ style, children }) {
+  const [sheet, present] = React.useState(null);
+  return (
+    <div style={style}>
+      <SheetHost.Provider value={present}>{children}</SheetHost.Provider>
+      {sheet}
+    </div>
+  );
+}
+
+export function Modal(props) {
+  const present = React.useContext(SheetHost);
+  React.useLayoutEffect(() => {
+    if (!present) return;
+    present(<Dialog {...props} />);
+    return () => present(null);
+  }, [present, props]);
+  return present ? null : <Dialog {...props} />;
+}
+
+function Dialog({ title, open, onOpenChange, children }) {
   const ref = React.useRef(null);
   React.useLayoutEffect(() => {
     const dialog = ref.current;

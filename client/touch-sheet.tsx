@@ -1,6 +1,6 @@
 import React, { type ReactNode } from "react";
 import { Modal } from "@getpaseo/plugin/client/ui";
-import { useSizes } from "./ui";
+import { Colors, Metrics, useColors, useSizes } from "./ui";
 
 // Keep desktop panels inline. Paseo owns the sheet gestures, safe area and
 // keyboard clearance on a phone. Only mount an open sheet, never one per row.
@@ -15,6 +15,9 @@ export function TouchSheet({
   scrollable?: boolean;
   children: ReactNode;
 }) {
+  // Paseo mounts the native sheet body outside the plugin tree. Capture both
+  // contexts here and restore them inside Modal.Content, across the portal.
+  const colors = useColors();
   const sizes = useSizes();
   if (!sizes.finger) return <>{children}</>;
   return (
@@ -29,7 +32,9 @@ export function TouchSheet({
         scrollable={scrollable}
         contentContainerStyle={{ padding: 16, gap: 8 }}
       >
-        {children}
+        <Colors.Provider value={colors}>
+          <Metrics.Provider value={sizes}>{children}</Metrics.Provider>
+        </Colors.Provider>
       </Modal.Content>
     </Modal>
   );

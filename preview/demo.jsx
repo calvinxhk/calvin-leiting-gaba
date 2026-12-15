@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import contribute from "../index.client";
+import { PreviewRoot } from "./icons";
 import { useHosts, flip, change, ref } from "./fixture";
 const colors = {
   surface0: "#0c111b",
@@ -104,7 +105,7 @@ function Demo() {
     select({ [kind]: selected });
   };
   return (
-    <div
+    <PreviewRoot
       style={{
         "--surface": props.theme.colors.surface0,
         height: "100dvh",
@@ -195,7 +196,7 @@ function Demo() {
           </main>
         )}
       </div>
-    </div>
+    </PreviewRoot>
   );
 }
 createRoot(document.getElementById("root")).render(<Demo />);
