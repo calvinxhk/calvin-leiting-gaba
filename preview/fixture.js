@@ -40,6 +40,34 @@ const minutesAgo = [
   4, 13, 22, 36, 51, 75, 132, 190, 270, 339, 401, 480, 660, 820, 1190, 1520,
   2800, 5300,
 ];
+// A host reports the tokens of a session's latest turn and how full its
+// context is. Claude counts cache reads apart from input, Codex inside it.
+const loads = [
+  0.08, 0.12, 0.17, 0.2, 0.24, 0.27, 0.31, 0.33, 0.38, 0.41, 0.46, 0.52, 0.58,
+  0.66, 0.74, 0.86, 0.93,
+];
+function reading(seed, claude) {
+  // A session nobody has prompted since its host restarted has no reading.
+  if (seed % 9 === 0) return undefined;
+  const max = claude ? 200000 : 272000;
+  const used = Math.round(max * loads[seed % loads.length]);
+  return claude
+    ? {
+        inputTokens: 40 + seed * 13,
+        cachedInputTokens: Math.round(used * 0.93),
+        outputTokens: 800 + seed * 61,
+        totalCostUsd: Math.round(40 + seed * 21) / 100,
+        contextWindowUsedTokens: used,
+        contextWindowMaxTokens: max,
+      }
+    : {
+        inputTokens: used,
+        cachedInputTokens: Math.round(used * 0.88),
+        outputTokens: 600 + seed * 37,
+        contextWindowUsedTokens: used,
+        contextWindowMaxTokens: max,
+      };
+}
 let ws = [];
 let agents = [];
 for (let i = 0; i < 6; i++)
@@ -109,6 +137,9 @@ for (let i = 0; i < 6; i++)
             ? [{ kind: "tool" }]
             : [],
         backgroundWork: { count: 0 },
+        lastUsage: sleeping
+          ? undefined
+          : reading((i * 7 + h * 13 + j * 29) % 97, j % 2 === 1),
         parentAgentId: j === 3 ? "parent" : null,
         cwd: directory,
         createdAt: new Date(sampleTime - 10 * 86400000).toISOString(),
@@ -218,6 +249,7 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
         lastUserMessageAt: new Date(sampleTime - 3600000).toISOString(),
         pendingPermissions: state === "question" ? [{ kind: "question" }] : [],
         backgroundWork: { count: 0 },
+        lastUsage: reading(index * 23 + 5, provider === "Claude"),
         parentAgentId: null,
         cwd: directory,
         createdAt: new Date(sampleTime - (40 - index) * 60000).toISOString(),
@@ -254,9 +286,22 @@ export function change() {
           pendingPermissions: step === 1 ? [{ kind: "question" }] : [],
           requiresAttention: false,
           attentionReason: null,
+          lastUsage: agent.lastUsage && {
+            ...agent.lastUsage,
+            contextWindowUsedTokens: Math.min(
+              agent.lastUsage.contextWindowMaxTokens,
+              agent.lastUsage.contextWindowUsedTokens +
+                agent.lastUsage.contextWindowMaxTokens * 0.07,
+            ),
+          },
         },
   );
   emit();
+}
+// The page loads from a file, so it cannot route by path. Paseo's link
+// policy stands in, and the demo shows where the link leads.
+export async function openExternalUrl(url) {
+  window.dispatchEvent(new CustomEvent("demo-link", { detail: url }));
 }
 export function useHosts() {
   return useSyncExternalStore(subscribe, () => hosts);
@@ -267,6 +312,12 @@ function useQuery(source, q) {
 }
 export const useWorkspaces = (q) => useQuery(() => ws, q),
   useAgents = (q) => useQuery(() => agents, q);
+// A plugin reads one session of its own host by ID.
+export function useAgent(id, select = (agent) => agent) {
+  const all = useSyncExternalStore(subscribe, () => agents);
+  const agent = all.find((item) => item.ref.id === id);
+  return agent ? select(agent) : null;
+}
 let values,
   revision = 0;
 export function useSettings(def) {
@@ -289,6 +340,96 @@ export function useSettings(def) {
     },
   };
 }
+
+// What each sample host reports about its providers' quotas. Two hosts share
+// one Claude plan and one Codex plan, a third is close to its limit, and one
+// sign-in has expired.
+const hour = 3600000;
+const at = (offset) => new Date(sampleTime + offset).toISOString();
+const quotaWindow = (id, label, usedPct, resets, durationSeconds, more) => ({
+  id,
+  label,
+  shortLabel: label,
+  summary: !more?.detail,
+  usedPct,
+  remainingPct: 100 - usedPct,
+  resetsAt: at(resets),
+  durationSeconds,
+  runsOutAt: more?.runsOut ? at(more.runsOut) : null,
+  tone: usedPct >= 90 ? "danger" : usedPct >= 70 ? "warning" : "ok",
+});
+const plans = {
+  team: {
+    providerId: "claude",
+    displayName: "Claude",
+    status: "available",
+    planLabel: "Team 5x",
+    windows: [
+      quotaWindow("five_hour", "Session", 79, 1.2 * hour, 18000),
+      quotaWindow("weekly", "Weekly", 21, 76 * hour, 604800),
+      quotaWindow("weekly_model", "Weekly · Fable", 34, 76 * hour, 604800, {
+        detail: true,
+      }),
+    ],
+  },
+  max: {
+    providerId: "claude",
+    displayName: "Claude",
+    status: "available",
+    planLabel: "Max 20x",
+    windows: [
+      quotaWindow("five_hour", "Session", 96, 2.6 * hour, 18000, {
+        runsOut: 0.15 * hour,
+      }),
+      quotaWindow("weekly", "Weekly", 72, 31 * hour, 604800),
+    ],
+    balances: [
+      {
+        id: "extra",
+        label: "额外用量",
+        used: 18.4,
+        limit: 50,
+        unit: "usd",
+        tone: "ok",
+      },
+    ],
+  },
+  codex: {
+    providerId: "codex",
+    displayName: "Codex",
+    status: "available",
+    planLabel: "Pro",
+    windows: [
+      quotaWindow("five_hour", "Session", 34, 1.9 * hour, 18000),
+      quotaWindow("weekly", "Weekly", 58, 52 * hour, 604800),
+    ],
+  },
+  expired: {
+    providerId: "codex",
+    displayName: "Codex",
+    status: "error",
+    planLabel: null,
+    windows: [],
+    error: "登录已过期，请在这台主机上重新登录",
+  },
+  absent: {
+    providerId: "claude",
+    displayName: "Claude",
+    status: "unavailable",
+    planLabel: null,
+    windows: [],
+  },
+};
+const quotas = {
+  mini: [plans.team, plans.codex],
+  linux: [plans.absent, plans.codex],
+  studio: [plans.max],
+  srv_office: [plans.team, plans.expired],
+  laptop: [plans.team, plans.codex],
+};
+// `?quota=0` stands for hosts that predate the usage report.
+const metered =
+  new URLSearchParams(globalThis.location?.search).get("quota") !== "0";
 
 // Keep demo mutations in memory and match the host as well as the session ID.
 export function getPaseoClient(hostId) {
@@ -320,7 +461,20 @@ export function getPaseoClient(hostId) {
     ],
   });
   return {
-    providers: { snapshot, waitForReady: snapshot },
+    providers: {
+      snapshot,
+      waitForReady: snapshot,
+      async listUsage() {
+        if (!metered) throw Error("unsupported");
+        return {
+          fetchedAt: new Date().toISOString(),
+          providers: (quotas[hostId] ?? []).map((plan) => ({
+            ...plan,
+            fetchedAt: new Date().toISOString(),
+          })),
+        };
+      },
+    },
     workspaces: {
       ref(id) {
         const workspace = ws.find(

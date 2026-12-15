@@ -7,7 +7,8 @@ import {
   station,
   stationDay,
 } from "./orbit-media";
-import { row, useColors } from "./ui";
+import { Rotor } from "./rotor";
+import { row, useColors, useMotion } from "./ui";
 
 const decorative = {
   pointerEvents: "none",
@@ -134,6 +135,7 @@ export const StationBackdrop = memo(function StationBackdrop({
   content: number;
 }) {
   const colors = useColors();
+  const motion = useMotion();
   if (width <= 0 || viewport <= 0) return null;
   // A tall, narrow sidebar leaves a wide band of plain sky above the station.
   // The art grows with the panel's height, not the list, so it never jumps
@@ -156,11 +158,8 @@ export const StationBackdrop = memo(function StationBackdrop({
       }}
     >
       <View style={{ position: "absolute", left: 0, bottom: 0, width, height }}>
-        <Image
-          accessible={false}
-          source={colors.dark ? station : stationDay}
-          fadeDuration={0}
-          resizeMode="cover"
+        <View
+          testID="station-scene"
           style={{
             position: "absolute",
             bottom: 0,
@@ -168,7 +167,24 @@ export const StationBackdrop = memo(function StationBackdrop({
             width: artWidth,
             height,
           }}
-        />
+        >
+          <Image
+            accessible={false}
+            source={colors.dark ? station : stationDay}
+            fadeDuration={0}
+            resizeMode="stretch"
+            style={{
+              position: "absolute",
+              bottom: 0,
+              left: 0,
+              width: "100%",
+              height: "100%",
+            }}
+          />
+          {motion && space > 0 && (
+            <Rotor key={colors.dark ? "night" : "day"} dark={colors.dark} />
+          )}
+        </View>
         <View
           style={{
             position: "absolute",

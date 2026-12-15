@@ -3,13 +3,17 @@ import type { SidebarLine } from "./sidebar";
 
 export type Header = { index: number; center: number };
 
-export function insertionSlot(headers: Header[], y: number) {
-  if (!headers.length) return;
-  const order = [...headers].sort((left, right) => left.index - right.index);
-  return (
-    order.find((header) => y < header.center)?.index ??
-    order[order.length - 1].index + 1
-  );
+// Measurements arrive out of order and may skip unmounted rows. Find the
+// first matching sibling without copying and sorting on each pointer move.
+export function insertionSlot(headers: Iterable<Header>, y: number) {
+  let before = Infinity;
+  let last = -1;
+  for (const { index, center } of headers) {
+    if (y < center) before = Math.min(before, index);
+    last = Math.max(last, index);
+  }
+  if (last < 0) return;
+  return before === Infinity ? last + 1 : before;
 }
 
 // Keep the positions of projects hidden by scope, visibility or offline hosts.

@@ -23,6 +23,7 @@ import {
   Monitor,
   Plus,
   Pencil,
+  Settings,
   Pin,
   Check,
   GripVertical,
@@ -63,6 +64,7 @@ const glyphs = {
   Monitor,
   Plus,
   Pencil,
+  Settings,
   Pin,
   Check,
   GripVertical,
@@ -144,6 +146,31 @@ export function SidebarRow({ icon, label, onPress, active, trailing }) {
   );
 }
 export const SidebarSeparator = () => <hr />;
+
+// Stand-in for the pill Paseo draws above a session's composer.
+export function ComposerPill({ icon, label, title, onPress }) {
+  const Glyph = typeof icon === "function" ? icon : glyphs[icon];
+  return (
+    <button
+      className="pill"
+      aria-label={title || label}
+      title={title || label}
+      onClick={onPress}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        borderRadius: 999,
+        padding: "4px 10px",
+        fontSize: "var(--native-label, 12px)",
+        minHeight: "var(--native-hit, 26px)",
+      }}
+    >
+      {Glyph && <Glyph size={13} color="currentColor" />}
+      {label}
+    </button>
+  );
+}
 
 // Native Paseo hosts the sheet outside the plugin's providers. An inline
 // dialog or React DOM portal would incorrectly inherit the plugin contexts.

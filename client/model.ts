@@ -222,6 +222,7 @@ export type NodeRow = {
   counts: Record<State, number>;
   total: number;
   time: number;
+  created?: number;
   need: number;
   folders?: W[];
   collection?: string;
@@ -287,9 +288,9 @@ function row(key: string, name: string, level: Level): NodeRow {
     need: 0,
   };
 }
+const stateKeys = Object.keys(states) as State[];
 function addCounts(parent: NodeRow, child: NodeRow) {
-  for (const state of Object.keys(states) as State[])
-    parent.counts[state] += child.counts[state];
+  for (const state of stateKeys) parent.counts[state] += child.counts[state];
   parent.total += child.total;
   parent.time = Math.max(parent.time, child.time);
   parent.need += child.need;
@@ -333,36 +334,52 @@ export function visibleRoot(root: NodeRow, config: Config) {
   return result;
 }
 
-const created = (row: NodeRow) => Date.parse(row.a?.createdAt ?? "") || 0;
+// Keep natural numeric ordering without setting up a collator per comparison.
+export const compareNames =
+  typeof Intl.Collator === "function"
+    ? new Intl.Collator("zh-CN", { numeric: true }).compare
+    : (a: string, b: string) => a.localeCompare(b, "zh-CN", { numeric: true });
 
 export function sortChildren(r: NodeRow, c: Config) {
   const arr = r.children;
   if (arr.length < 2) return;
   const level = arr[0].level;
   const sort: string = c.sort[level];
-  const rank = new Map(c.manual[r.key]?.map((key, i) => [key, i]));
+  const rank =
+    sort === "自定义" && c.manual[r.key]
+      ? new Map(c.manual[r.key].map((key, i) => [key, i]))
+      : undefined;
   // A session created after the last drag has no place yet. It starts at the
   // top, where new sessions appear in the creation-time order.
   const unplaced = level === "agent" ? -1 : Infinity;
+  function compare(a: NodeRow, b: NodeRow) {
+    switch (sort) {
+      case "自定义": {
+        const order =
+          (rank?.get(a.key) ?? unplaced) - (rank?.get(b.key) ?? unplaced);
+        return order || (b.created ?? 0) - (a.created ?? 0);
+      }
+      case "创建时间":
+        return (b.created ?? 0) - (a.created ?? 0);
+      case "待处理优先":
+        return (
+          b.need - a.need ||
+          b.counts.running - a.counts.running ||
+          b.time - a.time
+        );
+      case "最近活动":
+        return b.time - a.time;
+      case "会话数":
+        return b.total - a.total;
+      default:
+        return 0;
+    }
+  }
+  const direction = sort === "名称倒序" ? -1 : 1;
   arr.sort(
     (a, b) =>
-      (sort === "名称倒序"
-        ? b.name.localeCompare(a.name, "zh-CN", { numeric: true })
-        : sort === "创建时间"
-          ? created(b) - created(a)
-          : sort === "待处理优先"
-            ? b.need - a.need ||
-              b.counts.running - a.counts.running ||
-              b.time - a.time
-            : sort === "最近活动"
-              ? b.time - a.time
-              : sort === "会话数"
-                ? b.total - a.total
-                : sort === "自定义"
-                  ? (rank.get(a.key) ?? unplaced) -
-                      (rank.get(b.key) ?? unplaced) || created(b) - created(a)
-                  : 0) ||
-      a.name.localeCompare(b.name, "zh-CN", { numeric: true }) ||
+      compare(a, b) ||
+      direction * compareNames(a.name, b.name) ||
       a.key.localeCompare(b.key),
   );
 }
@@ -456,6 +473,7 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
       item.counts[st] = 1;
       item.total = 1;
       item.time = Date.parse(a.lastActivityAt) || 0;
+      item.created = Date.parse(a.createdAt ?? "") || 0;
       item.need = +(st === "input" || st === "permission" || st === "error");
     }
   }
@@ -485,5 +503,11 @@ export function move(c: Config, parent: NodeRow, n: NodeRow, delta: number) {
   };
 }
 export function tasks(n: NodeRow): NodeRow[] {
-  return n.a ? [n] : n.children.flatMap(tasks);
+  const sessions: NodeRow[] = [];
+  function collect(node: NodeRow) {
+    if (node.a) sessions.push(node);
+    else for (const child of node.children) collect(child);
+  }
+  collect(n);
+  return sessions;
 }

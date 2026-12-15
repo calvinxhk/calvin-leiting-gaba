@@ -776,3 +776,175 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   assert.equal(await phone.getByRole("dialog").count(), 0);
   assert.equal(await phone.locator("#target").count(), 0);
 });
+
+for (const engine of [chromium, webkit]) {
+  test(
+    engine.name() + " 项目拖动跨过已展开的会话，键盘仍按项目移动",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: 1400, height: 1200 },
+      });
+      page.setDefaultTimeout(4000);
+      await page.goto(preview);
+      await button(page, "侧边栏").click();
+      const aside = page.locator("aside");
+      const grip = (name) =>
+        aside.getByLabel("拖拽排序 " + name, { exact: true });
+      const first = aside.locator('[aria-label^="拖拽排序 "]').first();
+      await first.and(grip("设计系统")).waitFor();
+      await grip("发布前检查").waitFor();
+      const from = await grip("星桥").boundingBox();
+      const to = await grip("设计系统").boundingBox();
+      const x = from.x + from.width / 2;
+      await page.mouse.move(x, from.y + 12);
+      await page.mouse.down();
+      await page.mouse.move(x, to.y + 4, { steps: 15 });
+      await page.mouse.up();
+      await first.and(grip("星桥")).waitFor();
+      await grip("星桥").focus();
+      await page.keyboard.press("ArrowDown");
+      await first.and(grip("设计系统")).waitFor();
+    },
+  );
+}
+
+// Paseo edits a project's name and icon on its own settings page. The demo
+// page loads from a file, so the link falls back to Settings → Hosts.
+test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表中提供同一入口", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  const target = page.locator("#target");
+  const project = button(aside, /^项目 Aurora/);
+  await project.hover();
+  await button(aside, "项目设置 · Aurora").click();
+  // Same-named projects on several hosts are edited one host at a time.
+  const places = aside.getByRole("button", {
+    name: /^项目设置 .+ · \/Projects\/Aurora\//,
+  });
+  assert.deepEqual(
+    await places.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label")),
+    ),
+    [
+      "项目设置 构建机 · /Projects/Aurora/1",
+      "项目设置 设计工作站 · /Projects/Aurora/2",
+      "项目设置 Mac mini · mini · /Projects/Aurora/0",
+    ],
+  );
+  assert.equal(await target.count(), 0);
+  await places.nth(1).click();
+  await target.getByText("模拟跳转 paseo://settings/hosts").waitFor();
+  assert.equal(await places.count(), 0);
+  await target.click();
+  // With one host in view the button opens the page at once.
+  await button(aside, /^切换和管理主机/).click();
+  await button(page, /^只看 Mac mini/).click();
+  await project.hover();
+  await button(aside, "项目设置 · Aurora").click();
+  await target.getByText("模拟跳转 paseo://settings/hosts").waitFor();
+  assert.equal(await places.count(), 0);
+
+  const phone = await browser.newPage({
+    isMobile: true,
+    hasTouch: true,
+    viewport: { width: 375, height: 812 },
+  });
+  phone.setDefaultTimeout(4000);
+  const input = await phone.context().newCDPSession(phone);
+  await phone.goto(preview);
+  await tap(phone, "侧边栏");
+  const row = button(phone.locator("aside"), /^项目 Nebula /);
+  assert.equal(
+    await phone
+      .locator("aside")
+      .getByRole("button", { name: "项目设置 · Nebula" })
+      .count(),
+    0,
+  );
+  await row.scrollIntoViewIfNeeded();
+  const box = await row.boundingBox();
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + 30, y: box.y + 20 }],
+  });
+  await phone.waitForTimeout(600);
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  const dialog = phone.getByRole("dialog", {
+    name: "工作区 · Nebula",
+    exact: true,
+  });
+  await dialog.waitFor();
+  const owners = dialog.getByRole("button", { name: /^项目设置 · / });
+  assert.deepEqual(
+    await owners.evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label")),
+    ),
+    [
+      "项目设置 · 构建机 · Nebula",
+      "项目设置 · 设计工作站 · Nebula",
+      "项目设置 · Mac mini · mini · Nebula",
+    ],
+  );
+  await checkTarget(owners.first());
+  await owners.first().tap();
+  await dialog.waitFor({ state: "detached" });
+  await phone
+    .locator("#target")
+    .getByText("模拟跳转 paseo://settings/hosts")
+    .waitFor();
+});
+
+test("状态分页下项目行仍能新建会话，并列出项目的全部工作区", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  const project = button(aside, /^项目 设计系统/);
+  const add = button(aside, "新建 · 设计系统");
+  const places = aside.getByRole("button", { name: /^新建会话 .+ · / });
+  await project.hover();
+  await add.click();
+  await places.first().waitFor();
+  const all = await places.count();
+  assert.ok(all >= 3);
+  await button(aside, "关闭新建菜单").click();
+
+  // Only one of this project's workspaces has a session at work.
+  await aside.getByRole("tab", { name: "在干 22" }).click();
+  await project.hover();
+  await add.waitFor();
+  // Triage keeps the button that starts work and drops the ones that
+  // rearrange the list.
+  for (const name of ["项目设置 · 设计系统", "查看工作区 设计系统"])
+    assert.equal(await button(aside, name).count(), 0);
+  await add.click();
+  await places.first().waitFor();
+  assert.equal(await places.count(), all);
+  await places.first().click();
+  await aside.getByText("新建会话", { exact: true }).waitFor();
+  await button(aside, "关闭新建会话").click();
+  // Back in the same tab, still narrowed.
+  assert.equal(
+    await aside
+      .getByRole("tab", { name: "在干 22" })
+      .getAttribute("aria-selected"),
+    "true",
+  );
+});

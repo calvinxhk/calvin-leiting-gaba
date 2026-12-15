@@ -46,6 +46,8 @@ import { TouchSheet } from "./touch-sheet";
 import { ViewMenu } from "./view-menu";
 export type Nav = Selection & {
   newWorkspace?: (project: NonNullable<W["project"]>) => void;
+  // Paseo's own page for a project's name and icon.
+  projectSettings?: (project: NonNullable<W["project"]>) => void;
   agent: (a: A) => void;
   folder: (w: Pick<W, "ref">) => void;
 };
@@ -172,9 +174,13 @@ export function Directory({
   const hiddenCurrent =
     current && c && !projectVisible(current, c) ? current : undefined;
   const currentKey = hiddenCurrent ? undefined : current?.key;
-  const currentWorkspace = currentKey
-    ? selectedWorkspaceKey(current, nav)
-    : undefined;
+  const currentWorkspace = useMemo(
+    () =>
+      currentKey
+        ? selectedWorkspaceKey(current, { agentKey, workspaceKey })
+        : undefined,
+    [currentKey, current, agentKey, workspaceKey],
+  );
   useLayoutEffect(() => {
     pick("");
     setOpened((previous) =>
@@ -186,6 +192,18 @@ export function Directory({
       root && focus !== "all" ? narrowRoot(root, sessionMatcher(focus)) : root,
     [root, focus],
   );
+  // A status tab shows a project with only the workspaces that hold a match.
+  // Starting a session from it still offers every workspace the project has.
+  const begin = (intent: CreationTarget) =>
+    create(
+      "project" in intent
+        ? {
+            project:
+              root?.children.find(({ key }) => key === intent.project.key) ??
+              intent.project,
+          }
+        : intent,
+    );
   const lines = useMemo(
     () =>
       c && listed
@@ -704,7 +722,7 @@ export function Directory({
                 pick={pick}
                 target={target}
                 choose={choose}
-                create={create}
+                create={begin}
                 drag={drag}
                 toggle={
                   narrowed

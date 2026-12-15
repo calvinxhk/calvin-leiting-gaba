@@ -49,6 +49,11 @@ const night = {
   // Heat map, from no sessions to the busiest cell.
   heat: ["#18213A", "#233B57", "#2D526C", "#316479", "#6DBBC5", "#92E1D6"],
   threads: ["#56E2CC", "#A498FF", "#FFB468", "#6FB8FF", "#FF86A8", "#CFD9F5"],
+  // Fuel gauges: a reserve that is fine, running low, and nearly spent.
+  fuel: { ok: "#5FD9CF", warning: "#FFB95E", danger: "#FF7B90" },
+  // An unlit gauge cell, and the three parts of a turn's tokens.
+  cell: "#1C2B43",
+  tokens: { cached: "#3E8F9A", fresh: "#8FD4FF", output: "#B7A6FF" },
 };
 
 export type Ink = typeof night;
@@ -94,6 +99,9 @@ const day: Ink = {
   },
   heat: ["#EEF3FA", "#D7E6F4", "#B5D4EC", "#86BADF", "#2F7DC0", "#1B5E9E"],
   threads: ["#0E9C86", "#6E5CE6", "#D9761A", "#2B7FD8", "#D94A77", "#7D8BA6"],
+  fuel: { ok: "#0B8C96", warning: "#B5620A", danger: "#C62A4A" },
+  cell: "#DFE6F1",
+  tokens: { cached: "#7FBFC9", fresh: "#1764BE", output: "#6E5CE6" },
 };
 
 export function chartInk(dark: boolean): Ink {

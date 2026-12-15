@@ -14,6 +14,7 @@ import {
 } from "./workspace-info";
 import { Icon, Tool, tooltip } from "./icons";
 import { activity } from "./time";
+import { projectLocations } from "./creation";
 import { ArchiveWorkspace } from "./archive-workspace";
 import { RenameWorkspace } from "./rename-workspace";
 import { T, row, useColors, useSizes, keyboardFocus } from "./ui";
@@ -165,6 +166,7 @@ export function Workspaces({
   currentKey,
   close,
   open,
+  settings,
 }: {
   project: NodeRow;
   hosts: readonly Host[];
@@ -172,9 +174,20 @@ export function Workspaces({
   currentKey?: string;
   close: () => void;
   open: (workspace: W) => void;
+  settings?: (project: NonNullable<W["project"]>) => void;
 }) {
   const colors = useColors();
   const sizes = useSizes();
+  const groups = workspaceGroups(project);
+  // One settings button per Paseo project, on the first place it appears.
+  const listed = new Set<string>();
+  const owners = groups.map(({ items }) =>
+    projectLocations(items.map((item) => item.workspace)).filter(({ ref }) => {
+      if (listed.has(ref.key)) return false;
+      listed.add(ref.key);
+      return true;
+    }),
+  );
   return (
     <View
       style={{
@@ -197,7 +210,7 @@ export function Workspaces({
           <Tool icon="close" label="关闭工作区列表" on={close} />
         )}
       </View>
-      {workspaceGroups(project).map(({ key, hostId, directory, items }) => {
+      {groups.map(({ key, hostId, directory, items }, place) => {
         const machine = hostLabel(hosts, hostId);
         const names = new Map<string, number>();
         for (const item of items)
@@ -214,9 +227,20 @@ export function Workspaces({
             >
               <View style={row}>
                 <Icon name="host" color={colors.foregroundMuted} />
-                <T bold size={sizes.secondary}>
+                <T flex bold size={sizes.secondary}>
                   {machine}
                 </T>
+                {settings &&
+                  owners[place].map((owner) => (
+                    <Tool
+                      key={owner.ref.key}
+                      icon="settings"
+                      label={["项目设置", machine, owner.name || owner.root]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      on={() => settings(owner.ref)}
+                    />
+                  ))}
               </View>
               <View
                 style={{ ...row, alignItems: "flex-start" }}

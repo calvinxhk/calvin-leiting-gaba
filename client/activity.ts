@@ -1,4 +1,5 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
+import { usageOf, type Usage } from "./usage";
 
 type ClientForHost = typeof getPaseoClient;
 type Directory = ReturnType<ClientForHost>["agents"];
@@ -42,14 +43,32 @@ export function activityOf(agent: Snapshot): Activity {
 }
 
 type HostActivity = ReadonlyMap<string, Activity>;
+export type HostUsage = ReadonlyMap<string, Usage>;
 
-function observe(directory: Directory, publish: (rows: HostActivity) => void) {
+// Token and context readings ride the same directory as the request flags.
+// They are published apart, because a streaming reply moves its reading far
+// more often than any session changes state.
+function observe(
+  directory: Directory,
+  publish: (rows: HostActivity) => void,
+  report: (readings: HostUsage) => void,
+) {
   let closed = false;
   let release: (() => Promise<void>) | undefined;
   let unsubscribe: (() => void) | undefined;
   let rows = new Map<string, Activity>();
+  let readings = new Map<string, Usage>();
   let generation = 0;
   let changedDuringPage: Set<string> | undefined;
+
+  function meter(agent: Snapshot, into: Map<string, Usage>) {
+    const previous = into.get(agent.id);
+    const next = usageOf(agent.lastUsage, previous);
+    if (next === previous) return false;
+    if (next) into.set(agent.id, next);
+    else into.delete(agent.id);
+    return true;
+  }
 
   // Each snapshot starts a new generation on reconnect. A late page must
   // never reinstate a question the user already answered, or a removed row.
@@ -58,16 +77,32 @@ function observe(directory: Directory, publish: (rows: HostActivity) => void) {
     const changes = new Set<string>();
     changedDuringPage = changes;
     rows = new Map();
+    // Readings survive a reconnect: a session mid-reply reports only its
+    // context, and the tokens of its last turn would otherwise be lost.
+    const listed = new Set<string>();
     let page = first;
     const cursors = new Set<string>();
     try {
       while (!closed && generation === epoch) {
         const next = new Map(rows);
-        for (const { agent } of page.entries)
-          if (!changes.has(agent.id)) next.set(agent.id, activityOf(agent));
+        const metered = new Map(readings);
+        let moved = false;
+        for (const { agent } of page.entries) {
+          listed.add(agent.id);
+          if (changes.has(agent.id)) continue;
+          next.set(agent.id, activityOf(agent));
+          moved = meter(agent, metered) || moved;
+        }
         rows = next;
         publish(rows);
         const cursor = page.pageInfo.nextCursor;
+        const last = !cursor || cursors.has(cursor);
+        // Sessions gone from a complete listing take their readings along.
+        if (last)
+          for (const id of metered.keys())
+            if (!listed.has(id) && !changes.has(id))
+              moved = metered.delete(id) || moved;
+        if (moved) report((readings = metered));
         if (!cursor || cursors.has(cursor)) break;
         cursors.add(cursor);
         page = await directory.list({
@@ -86,7 +121,11 @@ function observe(directory: Directory, publish: (rows: HostActivity) => void) {
     generation++;
     changedDuringPage = undefined;
     rows = new Map();
-    if (!closed) publish(rows);
+    const metered = readings.size > 0;
+    readings = new Map();
+    if (closed) return;
+    publish(rows);
+    if (metered) report(readings);
   }
 
   async function connect() {
@@ -107,6 +146,13 @@ function observe(directory: Directory, publish: (rows: HostActivity) => void) {
         const update = message.payload;
         const id = update.kind === "remove" ? update.agentId : update.agent.id;
         changedDuringPage?.add(id);
+        const metered = new Map(readings);
+        if (
+          update.kind === "remove"
+            ? metered.delete(id)
+            : meter(update.agent, metered)
+        )
+          report((readings = metered));
         const next =
           update.kind === "remove" ? undefined : activityOf(update.agent);
         const previous = rows.get(id);
@@ -136,12 +182,14 @@ function observe(directory: Directory, publish: (rows: HostActivity) => void) {
 // per online host and release it with its last consumer.
 export function createActivityStore(clientForHost: ClientForHost) {
   let state = new Map<string, HostActivity>();
+  let usage: ReadonlyMap<string, HostUsage> = new Map();
   const live = new Map<
     string,
     { listeners: Set<() => void>; stop: () => void }
   >();
   return {
     read: () => state,
+    readUsage: () => usage,
     subscribe(hosts: string[], listener: () => void) {
       for (const hostId of hosts) {
         const watch = live.get(hostId);
@@ -152,10 +200,17 @@ export function createActivityStore(clientForHost: ClientForHost) {
         const listeners = new Set([listener]);
         let stop: () => void;
         try {
-          stop = observe(clientForHost(hostId).agents, (rows) => {
-            state = new Map(state).set(hostId, rows);
-            listeners.forEach((notify) => notify());
-          });
+          stop = observe(
+            clientForHost(hostId).agents,
+            (rows) => {
+              state = new Map(state).set(hostId, rows);
+              listeners.forEach((notify) => notify());
+            },
+            (readings) => {
+              usage = new Map(usage).set(hostId, readings);
+              listeners.forEach((notify) => notify());
+            },
+          );
         } catch {
           // A host can disconnect between the plugin hook and the API lookup.
           continue;
@@ -175,6 +230,11 @@ export function createActivityStore(clientForHost: ClientForHost) {
           watch.stop();
           state = new Map(state);
           state.delete(hostId);
+          if (usage.has(hostId)) {
+            const next = new Map(usage);
+            next.delete(hostId);
+            usage = next;
+          }
         }
       };
     },

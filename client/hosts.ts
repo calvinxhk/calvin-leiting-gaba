@@ -1,7 +1,10 @@
 import {
+  branchRow,
   build,
+  compareNames,
   hostLabel,
   projectVisible,
+  sortChildren,
   visibleRoot,
   type A,
   type Config,
@@ -61,9 +64,23 @@ export function hostDirectory(
     .sort(
       (left, right) =>
         Number(right.pinned) - Number(left.pinned) ||
-        left.label.localeCompare(right.label, "zh-CN", { numeric: true }) ||
+        compareNames(left.label, right.label) ||
         left.serverId.localeCompare(right.serverId),
     );
+}
+
+// A host already owns its folders and sessions in the full tree. Only the
+// project totals and their order depend on which host is in scope.
+export function hostRoot(all: NodeRow, hostId: string, config: Config) {
+  const projects: NodeRow[] = [];
+  for (const project of all.children) {
+    const host = project.children.find((node) => node.h?.serverId === hostId);
+    if (host)
+      projects.push(branchRow(project.key, project.name, "product", [host]));
+  }
+  const root = branchRow(all.key, all.name, all.level, projects);
+  sortChildren(root, config);
+  return root;
 }
 
 export function fleetView(
@@ -75,7 +92,7 @@ export function fleetView(
   const all = build(hosts, ws, agents, config);
   const selected = hosts.find((host) => host.serverId === config.hostScope);
   const scoped = config.hostScope
-    ? build(selected ? [selected] : [], ws, agents, config)
+    ? hostRoot(all, config.hostScope, config)
     : all;
   const root = visibleRoot(scoped, config);
   return {

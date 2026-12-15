@@ -1,27 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, ScrollView, FlatList } from "react-native";
-import { RadarBoard } from "./radar-board";
+import { RadarBoard, type Chart } from "./radar-board";
 import { radarData, allFilters, type RadarFilter } from "./radar-data";
 import { Hero } from "./brand";
 import { Entry } from "./entry";
 import { Tool } from "./icons";
 import { SessionActions, actionSlot } from "./session";
-import { useData } from "./data";
+import { useData, useQuota, useUsage } from "./data";
+import { FuelDeck, FuelStrip, type Deck } from "./fuel";
+import { TouchSheet } from "./touch-sheet";
+import { fleetUsage, quotaAccounts } from "./usage";
 import { HostRail } from "./radar-hosts";
-import { hostCounts } from "./hosts";
+import { hostCounts, hostRoot } from "./hosts";
 import { labels } from "./stage-readout";
 import { laneRows, type Lane, type LaneHead } from "./lanes";
 import {
-  build,
   classify,
-  hostLabel,
   sessionLocation,
   stageCounts,
   settledDetail,
   type NodeRow,
   visibleRoot,
 } from "./model";
-import { Button, T, row, wrap, useColors, Panel, useSizes } from "./ui";
+import { Button, T, row, wrap, useColors, useInk, Panel, useSizes } from "./ui";
 import type { Nav } from "./list";
 import { series } from "./city";
 
@@ -102,10 +103,51 @@ function WaitingTint({ danger }: { danger: boolean }) {
   );
 }
 
-export function Space({ nav }: { nav: Nav }) {
+// Tokens and context follow the list on the right: the same hosts, project
+// and filters. A streaming reply moves these readings several times a
+// second, so only the strip and the deck listen for them and the rest of the
+// tower stays as it is.
+function useFleet(sessions: NodeRow[]) {
+  const usage = useUsage();
+  return useMemo(
+    () =>
+      fleetUsage(
+        sessions.map((item) => {
+          const agent = item.a!;
+          return {
+            key: item.key,
+            name: item.name,
+            provider: agent.provider ?? "",
+            usage: usage.get(agent.ref.hostId)?.get(agent.ref.id),
+          };
+        }),
+      ),
+    [sessions, usage],
+  );
+}
+
+function LiveStrip({
+  sessions,
+  ...strip
+}: Omit<Parameters<typeof FuelStrip>[0], "fleet"> & { sessions: NodeRow[] }) {
+  return <FuelStrip {...strip} fleet={useFleet(sessions)} />;
+}
+
+function LiveDeck({
+  sessions,
+  ...deck
+}: Omit<Deck, "fleet"> & { sessions: NodeRow[] }) {
+  return <FuelDeck {...deck} fleet={useFleet(sessions)} />;
+}
+
+export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
   const sizes = useSizes();
   const c = useColors(),
-    { hosts, ws, agents, view, prefs } = useData();
+    ink = useInk(),
+    { hosts, view, prefs } = useData();
+  const quota = useQuota();
+  const [chart, show] = useState<Chart>("radar");
+  const [fuelSheet, openFuel] = useState(false);
   const [filter, change] = useState<RadarFilter>(allFilters);
   const { status: state, age, provider } = filter;
   const [width, resize] = useState(0);
@@ -127,6 +169,18 @@ export function Space({ nav }: { nav: Nav }) {
   // The radar always sweeps every host. Watching one of them is a choice made
   // on this page, apart from the host the sidebar is narrowed to.
   const [watched, watch] = useState("");
+  const lastEntry = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // Wait for the actual column width before choosing a sheet or a tab.
+    if (!width || lastEntry.current === fuelEntry) return;
+    lastEntry.current = fuelEntry;
+    if (!fuelEntry) return;
+    watch("");
+    change(allFilters);
+    openFuel(phone);
+    show(phone ? "radar" : "fuel");
+    results.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [width, phone, fuelEntry]);
   const names = useMemo(
     () => new Map(hosts.map((item) => [item.serverId, item.label])),
     [hosts],
@@ -139,10 +193,12 @@ export function Space({ nav }: { nav: Nav }) {
   const host = hosts.find((item) => item.serverId === watched);
   const root = useMemo(() => {
     if (!view || !cfg) return undefined;
-    return host
-      ? visibleRoot(build([host], ws, agents, cfg), cfg)
-      : visibleRoot(view.all, cfg);
-  }, [view, cfg, host, ws, agents]);
+    if ((host?.serverId ?? "") === cfg.hostScope) return view.root;
+    return visibleRoot(
+      host ? hostRoot(view.all, host.serverId, cfg) : view.all,
+      cfg,
+    );
+  }, [view, cfg, host]);
   const perHost = useMemo(
     () => (view && cfg ? hostCounts(view.all, cfg) : undefined),
     [view, cfg],
@@ -150,6 +206,14 @@ export function Space({ nav }: { nav: Nav }) {
   const data = useMemo(
     () => root && radarData(root, Date.now(), filter),
     [root, minute, filter],
+  );
+  const rows = useMemo(
+    () => data && (state ? data.sessions : laneRows(data.sessions)),
+    [data, state],
+  );
+  const accounts = useMemo(
+    () => quotaAccounts(quota.hosts, host?.serverId ?? ""),
+    [quota.hosts, host?.serverId],
   );
   if (!view || !cfg || !root || !perHost || !data)
     return (
@@ -166,6 +230,28 @@ export function Space({ nav }: { nav: Nav }) {
     change({ ...allFilters, status: state });
   }
   const counts = stageCounts(root);
+  const reports = [...quota.hosts]
+    .filter(([id]) => !host || id === host.serverId)
+    .map(([, report]) => report);
+  const deck = (
+    <LiveDeck
+      accounts={accounts}
+      sessions={list}
+      names={names}
+      now={Date.now()}
+      titled={!phone}
+      loading={!reports.length && !!online}
+      failed={reports.some((report) => report.failed)}
+      refresh={quota.refresh}
+      open={(key) => {
+        const session = list.find((item) => item.key === key)?.a;
+        if (!session) return;
+        openFuel(false);
+        nav.agent(session);
+      }}
+    />
+  );
+  const board = !phone && chart === "fuel";
   const hero = (
     <Hero
       narrow={
@@ -195,6 +281,33 @@ export function Space({ nav }: { nav: Nav }) {
           pick={switchHost}
         />
       )}
+      <LiveStrip
+        accounts={accounts}
+        sessions={list}
+        now={Date.now()}
+        selected={board}
+        open={() =>
+          phone ? openFuel(true) : show(chart === "fuel" ? "radar" : "fuel")
+        }
+      />
+      {phone && fuelSheet && (
+        <TouchSheet title="燃料舱" close={() => openFuel(false)}>
+          {deck}
+        </TouchSheet>
+      )}
+      {!root.children.length && board && (
+        <View
+          style={{
+            padding: 16,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: ink.edge,
+            backgroundColor: ink.background,
+          }}
+        >
+          {deck}
+        </View>
+      )}
       {root.children.length ? (
         <View
           onLayout={(event) => {
@@ -210,6 +323,9 @@ export function Space({ nav }: { nav: Nav }) {
             filter={filter}
             change={change}
             watch={watch}
+            mode={chart}
+            show={show}
+            fuel={deck}
           />
         </View>
       ) : (
@@ -253,7 +369,7 @@ export function Space({ nav }: { nav: Nav }) {
                 flexGrow: 0,
               }
         }
-        data={state ? list : laneRows(list)}
+        data={rows}
         keyExtractor={(n) => n.key}
         ListHeaderComponent={
           <View style={{ gap: 12, paddingBottom: 12 }}>
@@ -349,7 +465,7 @@ export function Space({ nav }: { nav: Nav }) {
             return <LaneHeader lane={entry.lane} count={entry.count} />;
           const item = entry;
           const a = item.a!;
-          const host = hostLabel(hosts, a.ref.hostId);
+          const host = names.get(a.ref.hostId) ?? a.ref.hostId;
           const location = sessionLocation(item, cfg);
           return (
             <View
