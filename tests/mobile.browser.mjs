@@ -43,7 +43,13 @@ async function checkRadar(page, width) {
     if (sheet) await button(chart, "查看 " + count + " 个会话").waitFor();
     else await heading(project + " · " + count);
   };
-  await chart.getByRole("tab", { name: "会话雷达" }).waitFor();
+  const radarTab = chart.getByRole("tab", { name: "会话雷达" });
+  await radarTab.waitFor();
+  if (sheet) {
+    // The phone sheet must exercise the host outside the screen providers.
+    assert.equal(await main.getByRole("dialog").count(), 0);
+    await checkTarget(radarTab);
+  }
   for (const label of [
     /^筛选项目 Aurora /,
     /^最后活跃 1 小时内 /,
@@ -114,6 +120,9 @@ async function checkSettings(page, sidebar, dialog) {
   });
   const offset = await list.evaluate((element) => (element.scrollTop = 130));
   await tap(sidebar, "视图设置");
+  const density = dialog.getByRole("tab", { name: "标准" });
+  await checkTarget(density);
+  assert.equal(await sidebar.getByRole("dialog").count(), 0);
   await tap(dialog, /^项目显隐/);
   await dialog.getByRole("switch", { name: "显示项目 设计系统" }).waitFor();
   await tap(dialog, "完成");

@@ -15,6 +15,7 @@ const { outputFiles } = await build({
       export { Icon, Tool } from "./client/icons";
       export { Colors, Metrics, Segmented } from "./client/ui";
       export { TouchSheet } from "./client/touch-sheet";
+      export { Modal } from "@getpaseo/plugin/client/ui";
       export { compactField } from "./client/entry";
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
@@ -55,6 +56,7 @@ const {
   Metrics,
   Segmented,
   TouchSheet,
+  Modal,
   stackStatus,
   mountBrandRow,
   brandRowShown,
@@ -469,6 +471,54 @@ test("触屏操作使用宿主弹层，桌面仍在行内显示", () => {
     );
   assert.equal(sheet(regular), "重命名");
   assert.match(sheet(touch), /<dialog[^>]+aria-label="工作区"/);
+});
+
+test("会话统计在宿主单独挂载后保留主题和各平台的触控尺寸", (context) => {
+  // A native bottom sheet hands its children to a host outside the plugin.
+  // Render them in a second pass, with no access to the original providers.
+  let body;
+  context.mock.method(Modal, "Content", ({ children }) => {
+    body = children;
+    return null;
+  });
+  const tabs = createElement(Segmented, {
+    label: "统计图表",
+    value: "radar",
+    options: [
+      { value: "radar", label: "会话雷达" },
+      { value: "links", label: "项目连线" },
+    ],
+    change: () => {},
+  });
+  for (const platform of ["android", "ios"]) {
+    const sizes = sizesFor({ platform });
+    const colors = {
+      surface0: "#ffffff",
+      surface2: "#e5ebf6",
+      accentText: "#23784b",
+      foregroundMuted: "#515155",
+    };
+    const themed = (child) =>
+      createElement(
+        Colors.Provider,
+        { value: colors },
+        createElement(Metrics.Provider, { value: sizes }, child),
+      );
+    body = undefined;
+    renderToStaticMarkup(
+      themed(
+        createElement(
+          TouchSheet,
+          { title: "会话统计", scrollable: false, close: () => {} },
+          tabs,
+        ),
+      ),
+    );
+    assert.ok(body);
+    const markup = renderToStaticMarkup(body);
+    assert.equal(markup, renderToStaticMarkup(themed(tabs)));
+    assert.ok(markup.includes("min-height:" + sizes.hit + "px"));
+  }
 });
 
 test("手机状态分页和行内操作都有完整触控区域及辅助功能标签", () => {
