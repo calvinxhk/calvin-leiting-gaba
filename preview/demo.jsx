@@ -119,7 +119,7 @@ function Demo() {
         <strong>星港 ORBIT</strong>
         <span>样例数据</span>
         <button onClick={() => go("side")}>侧边栏</button>
-        <button onClick={() => go("space")}>会话总览</button>
+        <button onClick={() => go("space")}>塔台</button>
         <button onClick={() => theme(!dark)}>切换主题</button>
         <button onClick={flip}>
           构建机{hosts[1].status === "online" ? "离线" : "上线"}

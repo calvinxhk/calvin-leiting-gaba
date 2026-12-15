@@ -31,9 +31,13 @@ export function OrbitMark({ size }: { size: number }) {
 export function Wordmark({
   small = false,
   abbreviated = false,
+  name = "星港",
+  tag = "ORBIT",
 }: {
   small?: boolean;
   abbreviated?: boolean;
+  name?: string;
+  tag?: string;
 }) {
   const colors = useColors();
   return (
@@ -48,7 +52,7 @@ export function Wordmark({
           color: colors.foreground,
         }}
       >
-        星港
+        {name}
       </Text>
       {!abbreviated && (
         <Text
@@ -61,7 +65,7 @@ export function Wordmark({
             fontWeight: "600",
           }}
         >
-          ORBIT
+          {tag}
         </Text>
       )}
     </View>
@@ -131,7 +135,12 @@ export const StationBackdrop = memo(function StationBackdrop({
 }) {
   const colors = useColors();
   if (width <= 0 || viewport <= 0) return null;
-  const height = width * 1.5;
+  // A tall, narrow sidebar leaves a wide band of plain sky above the station.
+  // The art grows with the panel's height, not the list, so it never jumps
+  // when a project folds. It crops from the left, where the ring already
+  // leaves the frame, and keeps the docking nose on the right.
+  const height = Math.max(width * 1.5, Math.min(viewport * 0.66, width * 1.95));
+  const artWidth = height / 1.5;
   const space = content ? Math.max(0, viewport - content) : 0;
   const covered = Math.max(0, height - space);
   return (
@@ -152,7 +161,13 @@ export const StationBackdrop = memo(function StationBackdrop({
           source={colors.dark ? station : stationDay}
           fadeDuration={0}
           resizeMode="cover"
-          style={{ width, height }}
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: width - artWidth,
+            width: artWidth,
+            height,
+          }}
         />
         <View
           style={{

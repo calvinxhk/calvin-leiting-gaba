@@ -1,7 +1,14 @@
-import React, { useRef, useState } from "react";
+import React, { createContext, useContext, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
-import { classify, levels, states, folderTitle, type NodeRow } from "./model";
+import {
+  classify,
+  levels,
+  states,
+  folderTitle,
+  type NodeRow,
+  type State,
+} from "./model";
 import { workspaceCount } from "./workspace-info";
 import { activity, elapsed, exactTime } from "./time";
 import { Icon, tooltip } from "./icons";
@@ -14,6 +21,7 @@ import {
   useColors,
   useSizes,
   keyboardFocus,
+  type Palette,
 } from "./ui";
 import { initial, projectTone, type IconName } from "./design";
 
@@ -106,13 +114,16 @@ function details(n: NodeRow, shown: string[]) {
       .join(" · ");
   }
   const value: Record<string, string | undefined | null> = {
-    主机数: n.children.length + " 台主机",
+    // A single host is named on the row itself; a count says nothing new.
+    主机数: n.children.length > 1 ? n.children.length + " 台主机" : null,
     工作区数:
       n.level === "product" && shown.includes("工作区数")
         ? workspaceCount(n) + " 个工作区"
         : null,
     执行中: n.counts.running ? n.counts.running + " 执行中" : null,
-    模型: a?.model,
+    模型:
+      a?.model &&
+      shortModel(a.model, shown.includes("提供方") ? a.provider : ""),
     模式: a?.currentModeId,
     子会话: a?.parentAgentId ? "子会话" : null,
     后台作业: a?.backgroundWork.count
@@ -125,8 +136,72 @@ function details(n: NodeRow, shown: string[]) {
     .join(" · ");
 }
 
-// The project's coloured initial. A small lamp on its corner says that
-// something inside is working right now.
+// The provider is already named beside the model: claude · opus-5-5.
+export function shortModel(model: string, provider?: string | null) {
+  const prefix = provider ? provider.toLowerCase() + "-" : "";
+  return prefix &&
+    model.toLowerCase().startsWith(prefix) &&
+    model.length > prefix.length
+    ? model.slice(prefix.length)
+    : model;
+}
+
+// Monograms come from every project's name, so the sidebar and its sheets
+// agree. Without a provider the first character stands in.
+export const Monograms = createContext<Map<string, string> | null>(null);
+
+const orbitOrder: State[] = [
+  "error",
+  "input",
+  "permission",
+  "running",
+  "finished",
+  "idle",
+  "closed",
+];
+
+function satelliteColor(colors: Palette, state: State) {
+  if (state === "error") return colors.lampDanger;
+  if (state === "input" || state === "permission") return colors.lampWarning;
+  if (state === "running") return colors.statusSuccess;
+  if (state === "finished") return colors.lampSuccess;
+  return colors.foregroundMuted;
+}
+
+// One satellite per session, waiting ones first from twelve o'clock. Large
+// projects share out a fixed number of places, and every state present
+// keeps at least one so a single waiting session is never rounded away.
+export function satellites(counts: Record<State, number>, places = 12) {
+  const present = orbitOrder.filter((state) => counts[state] > 0);
+  const total = present.reduce((sum, state) => sum + counts[state], 0);
+  if (total <= places)
+    return present.flatMap((state) => Array<State>(counts[state]).fill(state));
+  const share = new Map(present.map((state) => [state, 1]));
+  let left = places - present.length;
+  const exact = present.map((state) => ({
+    state,
+    want: (counts[state] / total) * places - 1,
+  }));
+  for (const item of exact) {
+    const whole = Math.max(0, Math.floor(item.want));
+    share.set(item.state, share.get(item.state)! + whole);
+    left -= whole;
+    item.want -= whole;
+  }
+  exact.sort((one, other) => other.want - one.want);
+  for (const item of exact) {
+    if (left <= 0) break;
+    share.set(item.state, share.get(item.state)! + 1);
+    left--;
+  }
+  return present.flatMap((state) =>
+    Array<State>(share.get(state)!).fill(state),
+  );
+}
+
+// A porthole for each project. Its monogram sits in the window and its
+// sessions orbit the frame in their status colours, so amber stands out down
+// the column before any number is read.
 export function ProjectMark({
   project,
   grip = false,
@@ -136,43 +211,78 @@ export function ProjectMark({
 }) {
   const colors = useColors();
   const sizes = useSizes();
+  const marks = useContext(Monograms);
   const mark = projectTone(project.name, colors.dark);
-  const live = project.counts.running > 0;
+  const letters = marks?.get(project.name) ?? initial(project.name);
+  const frame = sizes.avatar + 6;
+  const window = sizes.avatar - 2;
+  const dot = sizes.finger ? 5 : 4;
+  const orbit = satellites(project.counts);
+  const radius = frame / 2 - 0.5;
   return (
     <View
       accessible={false}
       style={{
-        width: sizes.avatar,
-        height: sizes.avatar,
-        borderRadius: Math.round(sizes.avatar * 0.3),
+        width: frame,
+        height: frame,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: mark.background,
         opacity: project.total ? 1 : 0.55,
       }}
     >
-      {grip ? (
-        <Icon name="grip" color={mark.foreground} />
-      ) : (
-        <T bold size={sizes.secondary} color={mark.foreground}>
-          {initial(project.name)}
-        </T>
-      )}
-      {live && !grip && (
-        <View
-          style={{
-            position: "absolute",
-            right: -3,
-            bottom: -3,
-            width: sizes.finger ? 11 : 9,
-            height: sizes.finger ? 11 : 9,
-            borderRadius: 5,
-            borderWidth: 2,
-            borderColor: colors.surface0,
-            backgroundColor: colors.statusSuccess,
-          }}
-        />
-      )}
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: frame,
+          height: frame,
+          borderRadius: frame / 2,
+          borderWidth: 1,
+          borderStyle: project.total ? "solid" : "dashed",
+          borderColor: mark.ring,
+        }}
+      />
+      <View
+        style={{
+          width: window,
+          height: window,
+          borderRadius: window / 2,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: mark.background,
+        }}
+      >
+        {grip ? (
+          <Icon name="grip" color={mark.foreground} />
+        ) : (
+          <T
+            bold
+            size={letters.length > 1 ? sizes.secondary - 2 : sizes.secondary}
+            color={mark.foreground}
+          >
+            {letters}
+          </T>
+        )}
+      </View>
+      {orbit.map((state, index) => {
+        const angle = -Math.PI / 2 + (index * 2 * Math.PI) / orbit.length;
+        return (
+          <View
+            key={index}
+            style={{
+              position: "absolute",
+              left: frame / 2 + radius * Math.cos(angle) - dot / 2,
+              top: frame / 2 + radius * Math.sin(angle) - dot / 2,
+              width: dot,
+              height: dot,
+              borderRadius: dot / 2,
+              backgroundColor: satelliteColor(colors, state),
+              opacity: state === "idle" || state === "closed" ? 0.6 : 1,
+            }}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -347,12 +457,15 @@ export function Entry({
     !!creator && caption("person", creator, "creator"),
     !!host && caption("host", host, "host"),
   ].filter(Boolean);
+  // A session's model and mode join its status line, so a row reads in two
+  // lines: what it is, then where it stands and what runs it.
+  const extraBeside = (section || !!agent) && !!extra;
   const hasSecondLine =
     !!status ||
     !!provider ||
     (!!time && !timeBeside) ||
     captions.length > 0 ||
-    (section && !!extra);
+    extraBeside;
   return (
     <Pressable
       ref={tooltip(label)}
@@ -523,7 +636,7 @@ export function Entry({
               </T>
             )}
             {captions}
-            {section && !!extra && (
+            {extraBeside && (
               <View ref={tooltip(extra)} style={{ flexShrink: 1, minWidth: 0 }}>
                 <T size={sizes.secondary} muted>
                   {extra}
@@ -532,7 +645,7 @@ export function Entry({
             )}
           </View>
         )}
-        {!section && !!extra && (
+        {!section && !agent && !!extra && (
           <View ref={tooltip(extra)}>
             <T size={sizes.secondary} muted>
               {extra}

@@ -9,8 +9,11 @@ import { SessionActions, actionSlot } from "./session";
 import { useData } from "./data";
 import { HostRail } from "./radar-hosts";
 import { hostCounts } from "./hosts";
+import { labels } from "./stage-readout";
+import { laneRows, type Lane, type LaneHead } from "./lanes";
 import {
   build,
+  classify,
   hostLabel,
   sessionLocation,
   stageCounts,
@@ -21,6 +24,83 @@ import {
 import { Button, T, row, wrap, useColors, Panel, useSizes } from "./ui";
 import type { Nav } from "./list";
 import { series } from "./city";
+
+function LaneHeader({ lane, count }: { lane: Lane; count: number }) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const color =
+    lane === "need"
+      ? colors.statusWarning
+      : lane === "running"
+        ? colors.statusSuccess
+        : colors.foregroundMuted;
+  return (
+    <View
+      accessibilityRole="header"
+      accessibilityLabel={labels[lane] + " " + count}
+      style={{
+        ...row,
+        gap: 6,
+        paddingTop: 8,
+        paddingBottom: 6,
+        paddingLeft: 4,
+      }}
+    >
+      <View
+        style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }}
+      />
+      <T bold size={sizes.control} color={color}>
+        {labels[lane]}
+      </T>
+      <T tabular muted size={sizes.control}>
+        {count}
+      </T>
+      <View
+        style={{
+          flex: 1,
+          height: 1,
+          marginLeft: 4,
+          backgroundColor: colors.border,
+        }}
+      />
+    </View>
+  );
+}
+
+// A waiting session wears the warning colour across its card, with a bar on
+// the edge that leads the eye down the lane.
+function WaitingTint({ danger }: { danger: boolean }) {
+  const colors = useColors();
+  const color = danger ? colors.lampDanger : colors.lampWarning;
+  return (
+    <>
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          backgroundColor: color,
+          opacity: colors.dark ? 0.1 : 0.07,
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 6,
+          bottom: 6,
+          width: 3,
+          borderRadius: 2,
+          backgroundColor: color,
+        }}
+      />
+    </>
+  );
+}
 
 export function Space({ nav }: { nav: Nav }) {
   const sizes = useSizes();
@@ -34,7 +114,7 @@ export function Space({ nav }: { nav: Nav }) {
     const timer = setInterval(() => tick((value) => value + 1), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const results = useRef<FlatList<NodeRow>>(null);
+  const results = useRef<FlatList<NodeRow | LaneHead>>(null);
   const listBounds = useRef({ height: 0, content: 0, chart: 0 });
   const narrow = width < 750;
   const phone = narrow && sizes.finger;
@@ -169,11 +249,11 @@ export function Space({ nav }: { nav: Nav }) {
           narrow
             ? { flex: 1 }
             : {
-                width: Math.min(460, Math.max(300, Math.floor(width * 0.24))),
+                width: Math.min(500, Math.max(300, Math.floor(width * 0.24))),
                 flexGrow: 0,
               }
         }
-        data={list}
+        data={state ? list : laneRows(list)}
         keyExtractor={(n) => n.key}
         ListHeaderComponent={
           <View style={{ gap: 12, paddingBottom: 12 }}>
@@ -264,7 +344,10 @@ export function Space({ nav }: { nav: Nav }) {
             <T>当前范围内没有会话</T>
           </Panel>
         }
-        renderItem={({ item }) => {
+        renderItem={({ item: entry }) => {
+          if ("lane" in entry)
+            return <LaneHeader lane={entry.lane} count={entry.count} />;
+          const item = entry;
           const a = item.a!;
           const host = hostLabel(hosts, a.ref.hostId);
           const location = sessionLocation(item, cfg);
@@ -275,8 +358,10 @@ export function Space({ nav }: { nav: Nav }) {
                 borderRadius: sizes.radius,
                 backgroundColor: c.surface1,
                 marginBottom: 4,
+                overflow: "hidden",
               }}
             >
+              {!!item.need && <WaitingTint danger={classify(a) === "error"} />}
               <SessionActions
                 agent={a}
                 name={item.name}

@@ -50,7 +50,7 @@ export default function contribute(client: PluginClientContext) {
   const clean = [
     client.addScreen({
       id: "space",
-      title: pluginName,
+      title: overviewName,
       Component: (p) => (
         <OrbitColors host={p.theme.colors}>
           <Metrics.Provider value={metrics(p.layout)}>

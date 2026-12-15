@@ -5,7 +5,7 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { mountBrandRow } from "./bridge";
 import { panelPalette } from "./contrast";
 import { useData } from "./data";
-import { sizesFor } from "./design";
+import { sizesFor, towerName } from "./design";
 import { visibleRoot } from "./model";
 import { OrbitMark } from "./orbit";
 import { Colors, Metrics, T, useColors, useSizes } from "./ui";
@@ -56,7 +56,7 @@ export function BrandRow(props: PluginSidebarItemProps) {
       <Metrics.Provider value={sizes}>
         <SidebarRow
           icon={HeaderIcon}
-          label="会话总览"
+          label={towerName}
           active={props.currentScreen?.screenId === "space"}
           onPress={() => props.openScreen({ screenId: "space" })}
           trailing={count ? <Waiting count={count} /> : undefined}

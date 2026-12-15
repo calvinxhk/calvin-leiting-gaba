@@ -113,8 +113,9 @@ export function SidebarItem({
     if (agent && (showHost || shown.includes("始终显示主机")))
       return hostLabel(hosts, agent.ref.hostId);
     if (workspace && showHost) return hostLabel(hosts, workspace.ref.hostId);
-    if (!project || toggle || c.hostScope || hosts.length < 2) return;
+    if (!project || c.hostScope || hosts.length < 2) return;
     if (n.children.length === 1) return n.children[0].h?.label;
+    if (toggle) return;
     if (touch && folded && !shown.includes("主机数"))
       return n.children.length + " 台主机";
   }

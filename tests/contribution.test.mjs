@@ -7,7 +7,7 @@ const manifest = JSON.parse(
 );
 
 // Exercise the actual registration without a Paseo desktop or a React Native runtime.
-test("侧栏沿用相同标识和插件名称，主区域只注册会话总览，顶部只注册品牌行，底部不占位", async () => {
+test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶部只注册品牌行，底部不占位", async () => {
   const { outputFiles } = await build({
     entryPoints: ["index.client.tsx"],
     write: false,
@@ -57,14 +57,16 @@ test("侧栏沿用相同标识和插件名称，主区域只注册会话总览�
       return () => views.delete(id);
     },
   });
-  assert.deepEqual([...screens], [["space", manifest.name]]);
+  // The screen names the page and still leads with the plugin's own name.
+  assert.deepEqual([...screens], [["space", "星港 · 塔台"]]);
+  assert.ok(manifest.name.startsWith("星港"));
   assert.deepEqual([...views], [["sessions", manifest.name]]);
   // One row in Paseo's own sidebar header, named so the toggle in Settings →
   // Sidebar says which plugin it belongs to. Hosts already have Paseo's own
   // entry at the bottom, so the footer is left alone.
   assert.deepEqual(
     [...rows].map(([place, item]) => [place, item.title]),
-    [["header:overview", "星港 · 会话总览"]],
+    [["header:overview", "星港 · 塔台"]],
   );
   for (const item of rows.values())
     assert.equal(typeof item.Component, "function");

@@ -139,8 +139,14 @@ export function radarData(root: NodeRow, now: number, filter: RadarFilter) {
       }
     }
     // Keep a selected project reachable if a second filter yields no sessions.
-    // Otherwise skip empty sectors when drilling into a large project list.
-    if (hasConstraint && !rows.length && selected !== project) continue;
+    // Otherwise skip empty sectors: a project without sessions has nothing
+    // on the radar, unless no project has any and the sectors are the map.
+    if (
+      !rows.length &&
+      selected !== project &&
+      (hasConstraint || root.total > 0)
+    )
+      continue;
     projects.push({
       node: hasConstraint
         ? branchRow(project.key, project.name, "product", rows)
