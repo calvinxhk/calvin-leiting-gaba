@@ -43,6 +43,38 @@ export function resolveWorkspace(
   );
 }
 
+// Paseo's app respells a Windows path for its lists ("D:/work"), while a host
+// asked directly answers in its own spelling ("d:\work\"). Read both the way
+// the app does before comparing them.
+export function workspacePath(path: string | null | undefined) {
+  if (typeof path !== "string" || !path.trim()) return "";
+  if (
+    /^[A-Za-z]:[\\/]/.test(path) ||
+    /^[\\/]{2}\?[\\/]/.test(path) ||
+    /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path)
+  ) {
+    let text = path.replace(/\\/g, "/");
+    const long = /^\/\/\?\/UNC\/([^/]+)\/([^/]+)(?:\/(.*))?$/i.exec(text);
+    if (long)
+      text =
+        "//" +
+        long[1] +
+        "/" +
+        long[2] +
+        (long[3] === undefined ? "" : "/" + long[3]);
+    else if (/^\/\/\?\/[A-Za-z]:\//.test(text)) text = text.slice(4);
+    const drive = /^([A-Za-z]):\/(.*)$/.exec(text);
+    if (drive)
+      return drive[1]!.toUpperCase() + ":/" + drive[2]!.replace(/\/+$/, "");
+    const share = /^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/.exec(text);
+    if (share) {
+      const rest = (share[3] ?? "").replace(/\/+$/, "");
+      return "//" + share[1] + "/" + share[2] + (rest ? "/" + rest : "");
+    }
+  }
+  return path === "/" ? path : path.replace(/\/+$/, "") || "/";
+}
+
 export function projectLocations(workspaces: W[]) {
   const locations = new Map<string, ProjectLocation>();
   for (const workspace of workspaces) {
@@ -120,7 +152,8 @@ export async function createSession(
   if (
     target.pending ||
     !current?.workspaceDirectory ||
-    current.workspaceDirectory !== target.directory
+    workspacePath(current.workspaceDirectory) !==
+      workspacePath(target.directory)
   )
     throw Error("工作区目录已变化，请重新打开。");
   const agent = await workspace.agents.create({

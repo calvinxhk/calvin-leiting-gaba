@@ -77,6 +77,7 @@ export const icons = {
   options: "SlidersHorizontal",
   add: "Plus",
   edit: "Pencil",
+  settings: "Settings",
   pin: "Pin",
   check: "Check",
   grip: "GripVertical",

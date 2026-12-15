@@ -28,6 +28,7 @@ const {
   projectLocations,
   selectableModels,
   createSession,
+  workspacePath,
   createdAgent,
   loadModels,
   insertionSlot,
@@ -249,6 +250,22 @@ test("跨多个项目上下拖放，首次排序保留不可见和离线项目�
   assert.equal(insertionSlot([], 100), undefined);
 });
 
+test("拖动只按已测量的同组行定位，乱序、跳行和中心线边界保持原有顺序", () => {
+  const rows = new Map([
+    [9999, { index: 9999, center: 200 }],
+    [5000, { index: 5000, center: 100 }],
+    [5001, { index: 5001, center: 150 }],
+  ]);
+  for (const [y, slot] of [
+    [0, 5000],
+    [100, 5001],
+    [149, 5001],
+    [150, 9999],
+    [200, 10000],
+  ])
+    assert.equal(insertionSlot(rows.values(), y), slot);
+});
+
 test("工作区、主机和项目 ID 联合定位，阻止同名目标、目录漂移和离线重定向", () => {
   const locations = projectLocations(ws.slice(0, 3));
   assert.deepEqual(
@@ -368,4 +385,101 @@ test("复用精确工作区创建会话，空消息不发起任务，显式带�
     /目录已变化/,
   );
   assert.equal(calls.length, 2);
+
+  // Paseo lists a Windows checkout as "D:/…" while the host answers "d:\\…".
+  // It is the same directory, and a session can be created in it.
+  const windows = { ...ws[1], directory: "D:/工作区/代码仓库/app" };
+  directory = "d:\\工作区\\代码仓库\\app\\";
+  assert.equal(
+    await createSession(windows, catalog, draft, "request-3", client),
+    "created",
+  );
+  directory = "D:\\工作区\\代码仓库\\other";
+  await assert.rejects(
+    createSession(windows, catalog, draft, "z", client),
+    /目录已变化/,
+  );
+  assert.equal(calls.length, 3);
+  assert.deepEqual(
+    [
+      "C:\\",
+      "c:/Users/dev/",
+      "\\\\?\\D:\\work\\repo",
+      "\\\\nas\\share\\repo\\",
+      "\\\\?\\UNC\\nas\\share\\repo",
+      "/home/dev/repo/",
+      "/",
+      "",
+      null,
+    ].map(workspacePath),
+    [
+      "C:/",
+      "C:/Users/dev",
+      "D:/work/repo",
+      "//nas/share/repo",
+      "//nas/share/repo",
+      "/home/dev/repo",
+      "/",
+      "",
+      "",
+    ],
+  );
+});
+
+test("单机范围复用主机分支，各种排序的项目顺序和计数与单独汇总一致", () => {
+  const extra = workspace(lab, "extra", "Beta");
+  const folders = [...ws, extra, workspace(lab, "empty", "空项目")];
+  const list = [
+    ...agents,
+    {
+      ...agents[0],
+      ref: ref(dev, "busy"),
+      status: "error",
+      lastActivityAt: "2026-01-03",
+    },
+    {
+      ...agents[1],
+      ref: ref(lab, "review"),
+      workspace: extra.ref,
+      status: "error",
+      lastActivityAt: "2026-01-02",
+    },
+    { ...agents[1], ref: ref(lab, "pending"), workspace: ref(lab, "missing") },
+  ];
+  for (const product of [
+    "名称",
+    "名称倒序",
+    "最近活动",
+    "待处理优先",
+    "会话数",
+    "自定义",
+  ]) {
+    const options = {
+      ...config,
+      hostScope: lab,
+      sort: { ...config.sort, product },
+      manual: { root: [JSON.stringify(["Beta"]), JSON.stringify(["Alpha"])] },
+      hideEmptyProjects: true,
+    };
+    const view = fleetView(hosts, folders, list, options);
+    const expected = tree(
+      hosts.filter((h) => h.serverId === lab),
+      folders,
+      list,
+      options,
+    );
+    assert.deepEqual(view.scoped, expected, product);
+    assert.deepEqual(view.all, tree(hosts, folders, list, options));
+    assert.equal(
+      view.root.children.some((p) => p.name === "空项目"),
+      false,
+    );
+    for (const project of view.scoped.children) {
+      const original = view.all.children.find((p) => p.key === project.key);
+      assert.equal(
+        project.children[0],
+        original.children.find((h) => h.h.serverId === lab),
+      );
+    }
+  }
 });

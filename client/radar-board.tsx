@@ -26,16 +26,19 @@ import {
   useInk,
 } from "./ui";
 
-type Chart = "radar" | "links" | "city";
-const charts = [
+export type Chart = "radar" | "links" | "city" | "fuel";
+const sessionCharts = [
   { value: "radar", label: "会话雷达" },
   { value: "links", label: "项目连线" },
   { value: "city", label: "立体图" },
 ] as const;
+const fuelChart = { value: "fuel", label: "燃料舱" } as const;
+const charts = [...sessionCharts, fuelChart] as const;
 
 const combinedCharts = [
   { value: "radar", label: "会话雷达" },
   { value: "city", label: "立体图" },
+  fuelChart,
 ] as const;
 
 type Props = {
@@ -47,6 +50,11 @@ type Props = {
   watch: (id: string) => void;
   phone: boolean;
   showResults: () => void;
+  // The chosen instrument lives with the page, whose fuel strip also opens
+  // the deck. A phone shows the deck in a sheet of its own.
+  mode: Chart;
+  show: (chart: Chart) => void;
+  fuel: React.ReactNode;
 };
 
 function Preview({ data, open }: { data: RadarData; open: () => void }) {
@@ -118,6 +126,9 @@ export function RadarBoard({
   watch,
   phone,
   showResults,
+  mode: asked,
+  show: setMode,
+  fuel,
 }: Props) {
   const ink = useInk();
   const sizes = useSizes();
@@ -125,15 +136,17 @@ export function RadarBoard({
   const sheetColors = useSheetColors();
   const { height, fontScale } = useWindowDimensions();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<Chart>("radar");
+  const mode = phone && asked === "fuel" ? "radar" : asked;
   const [source, by] = useState<Source>("主机");
   const [pageIndex, turnTo] = useState(0);
   const [width, measure] = useState(0);
   const [hover, peek] = useState("");
   // On wide monitors the project list, heat map and ribbons can share
   // one hover target. Both panes always refer to the same six projects.
-  const beside = !phone && width >= 1250 * Math.max(1, fontScale);
-  const chart = beside && mode === "links" ? "radar" : mode;
+  const roomy = !phone && width >= 1250 * Math.max(1, fontScale);
+  const chart = roomy && mode === "links" ? "radar" : mode;
+  // The deck spreads over the whole board.
+  const beside = roomy && chart !== "fuel";
   const rightWidth = beside ? Math.floor((width - 12) * 0.34) : width;
   const leftWidth = beside ? width - rightWidth - 12 : width;
   const limit = chart === "city" && !beside ? (leftWidth >= 540 ? 9 : 4) : 6;
@@ -179,7 +192,7 @@ export function RadarBoard({
     borderWidth: 1,
     borderColor: ink.edge,
   };
-  const condensed = width < 545 * fontScale;
+  const condensed = width < 600 * fontScale;
   const rail =
     sizes.finger &&
     inner >= 248 * fontScale &&
@@ -213,7 +226,7 @@ export function RadarBoard({
     <Segmented<Chart>
       label="统计图表"
       value={chart}
-      options={beside ? combinedCharts : charts}
+      options={phone ? sessionCharts : roomy ? combinedCharts : charts}
       change={(next) => {
         peek("");
         setMode(next);
@@ -249,7 +262,7 @@ export function RadarBoard({
             style={
               condensed
                 ? undefined
-                : { width: beside ? 212 : width < 645 ? 262 : 302 }
+                : { width: roomy ? 300 : width < 645 ? 330 : 384 }
             }
           >
             {tabs}
@@ -311,6 +324,9 @@ export function RadarBoard({
               />
             </View>
           )}
+          {chart === "fuel" && (
+            <View style={{ ...panel, width: leftWidth }}>{fuel}</View>
+          )}
           {chart === "city" && (
             <View style={{ ...panel, width: leftWidth }}>
               <City
@@ -353,7 +369,7 @@ export function RadarBoard({
           )}
         </View>
       )}
-      {pages > 1 && (
+      {pages > 1 && chart !== "fuel" && (
         <View style={{ ...row, justifyContent: "space-between" }}>
           <Button
             small

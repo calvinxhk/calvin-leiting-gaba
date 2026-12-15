@@ -11,17 +11,16 @@ import { useColors, useSizes, keyboardFocus } from "./ui";
 import { ProjectMark } from "./entry";
 import type { SidebarLine } from "./sidebar";
 import type { NodeRow } from "./model";
-import { insertionSlot, type DragGroup } from "./project-order";
+import { insertionSlot, type DragGroup, type Header } from "./project-order";
 
 type Drag = {
   source: string;
   group: DragGroup;
-  keys: string[];
   start: number;
   y: number;
   x: number;
   bounds?: { left: number; top: number; width: number; height: number };
-  centers: Map<string, number>;
+  centers: Map<number, Header>;
   slot?: number;
   frame?: number;
   edge?: { speed: number; since: number };
@@ -51,7 +50,7 @@ export function useRowDrag(
 ) {
   const list = useRef<FlatList<SidebarLine>>(null);
   const viewport = useRef<View>(null);
-  const headers = useRef(new Map<string, View>());
+  const headers = useRef(new Map<string, { view: View; index: number }>());
   const scroll = useRef(0);
   const height = useRef(0);
   const drag = useRef<Drag | undefined>(undefined);
@@ -63,10 +62,18 @@ export function useRowDrag(
   // A finger lifts the row by holding it, before any movement.
   const [lifted, lift] = useState<string>();
   // The rows a gesture would move among, if they are still the ones on screen.
-  function current(source: string, keys?: string[]) {
+  function current(source: string, previous?: DragGroup) {
     const group = groups.get(source);
     if (!group || group.keys.length < 2) return;
-    if (keys && JSON.stringify(keys) !== JSON.stringify(group.keys)) return;
+    if (
+      previous &&
+      previous !== group &&
+      (previous.id !== group.id ||
+        previous.store !== group.store ||
+        previous.keys.length !== group.keys.length ||
+        previous.keys.some((key, i) => key !== group.keys[i]))
+    )
+      return;
     return group;
   }
   function cancel() {
@@ -79,7 +86,7 @@ export function useRowDrag(
   // old drop index against a different set of rows.
   useEffect(() => {
     const state = drag.current;
-    if (disabled || (state && !current(state.source, state.keys))) cancel();
+    if (disabled || (state && !current(state.source, state.group))) cancel();
   }, [disabled, groups]);
   useEffect(
     () => () => {
@@ -91,10 +98,14 @@ export function useRowDrag(
 
   function measureHeaders(state: Drag) {
     const offset = scroll.current;
-    headers.current.forEach((node, key) => {
-      measure(node, (_, top, width, rowHeight) => {
+    headers.current.forEach(({ view, index }, key) => {
+      if (state.group.keys[index] !== key) return;
+      measure(view, (_, top, width, rowHeight) => {
         if (rowHeight && width)
-          state.centers.set(key, top + rowHeight / 2 + offset);
+          state.centers.set(index, {
+            index,
+            center: top + rowHeight / 2 + offset,
+          });
       });
     });
   }
@@ -109,7 +120,6 @@ export function useRowDrag(
       start: y,
       x,
       y,
-      keys: group.keys,
       centers: new Map(),
     };
     drag.current = state;
@@ -138,10 +148,7 @@ export function useRowDrag(
       return;
     }
     const slot = insertionSlot(
-      state.keys.flatMap((key, index) => {
-        const center = state.centers.get(key);
-        return center === undefined ? [] : [{ index, center }];
-      }),
+      state.centers.values(),
       state.y + scroll.current,
     );
     if (slot !== undefined && slot !== state.slot) {
@@ -186,7 +193,7 @@ export function useRowDrag(
     const state = drag.current;
     cancel();
     if (!disabled && state?.slot !== undefined) {
-      const group = current(state.source, state.keys);
+      const group = current(state.source, state.group);
       if (group) commit(group, state.source, state.slot);
     }
     return (
@@ -199,8 +206,8 @@ export function useRowDrag(
     hint,
     lifted,
     disabled,
-    register: (key: string, view: View | null) => {
-      if (view) headers.current.set(key, view);
+    register: (key: string, index: number, view: View | null) => {
+      if (view) headers.current.set(key, { view, index });
       else headers.current.delete(key);
     },
     contentHeight: (value: number) => {

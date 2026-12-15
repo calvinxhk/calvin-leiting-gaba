@@ -22,6 +22,7 @@ import {
 } from "./ui";
 
 import { subscribe, isPending, archiveSession } from "./archive";
+import { workspacePath } from "./creation";
 import { TouchSheet } from "./touch-sheet";
 import { exactTime } from "./time";
 
@@ -104,7 +105,8 @@ export function SessionActions({
   const [inside, enter] = useState(false);
   const { key, id } = agent.ref;
   const separateDirectory =
-    location.directory && location.directory !== agent.cwd;
+    location.directory &&
+    workspacePath(location.directory) !== workspacePath(agent.cwd);
   const workspaceId = agent.workspace.id;
   const busy = useSyncExternalStore(subscribe, () => isPending(key));
   // With a mouse the buttons wait for the pointer or keyboard focus. A finger

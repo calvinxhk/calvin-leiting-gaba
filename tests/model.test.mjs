@@ -930,3 +930,27 @@ test("状态分页只留下对应会话并重算数量，结果直接列在项�
     [["alpha", true]],
   );
 });
+
+test("创建时间相同、无效或缺失时按中文数字名称和稳定键排序", () => {
+  const list = ["任务10", "任务2", "任务2", "任务1", "任务11"].map(
+    (title, i) => ({
+      ...agents[0],
+      title,
+      ref: ref("a", String(5 - i)),
+      createdAt: i < 3 ? "2026-01-01" : i === 3 ? "invalid" : undefined,
+    }),
+  );
+  for (const [agent, expected] of [
+    ["创建时间", ["3", "4", "5", "2", "1"]],
+    ["自定义", ["3", "4", "5", "2", "1"]],
+    ["名称", ["2", "3", "4", "5", "1"]],
+    ["名称倒序", ["1", "5", "3", "4", "2"]],
+  ]) {
+    const root = run({ sort: { ...defaults.sort, agent } }, list);
+    assert.deepEqual(
+      tasks(root).map((row) => row.a.ref.id),
+      expected,
+      agent,
+    );
+  }
+});

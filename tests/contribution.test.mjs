@@ -7,7 +7,7 @@ const manifest = JSON.parse(
 );
 
 // Exercise the actual registration without a Paseo desktop or a React Native runtime.
-test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶部只注册品牌行，底部不占位", async () => {
+test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶部注册品牌行，底部和输入框各注册一项用量", async () => {
   const { outputFiles } = await build({
     entryPoints: ["index.client.tsx"],
     write: false,
@@ -19,12 +19,15 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
         name: "stub-views",
         setup(builder) {
           builder.onResolve(
-            { filter: /^\.\/client\/(list|space|ui|sidebar-items|theme)$/ },
+            {
+              filter:
+                /^\.\/client\/(list|space|ui|sidebar-items|theme|project-link|fuel-row)$/,
+            },
             (args) => ({ path: args.path, namespace: "views" }),
           );
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
-              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, OrbitColors = () => null;",
+              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, FuelRow = () => null, FuelPill = () => null, OrbitColors = () => null, openProjectSettings = (ref) => { globalThis.projectSettingsOpened = ref; };",
           }));
         },
       },
@@ -47,6 +50,7 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
   const cleanup = contribute({
     addSidebarHeaderItem: row("header"),
     addSidebarFooterItem: row("footer"),
+    addComposerPillItem: row("composer"),
     addScreen({ id, title }) {
       screens.set(id, title);
       return () => screens.delete(id);
@@ -61,12 +65,16 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
   assert.deepEqual([...screens], [["space", "星港 · 塔台"]]);
   assert.ok(manifest.name.startsWith("星港"));
   assert.deepEqual([...views], [["sessions", manifest.name]]);
-  // One row in Paseo's own sidebar header, named so the toggle in Settings →
-  // Sidebar says which plugin it belongs to. Hosts already have Paseo's own
-  // entry at the bottom, so the footer is left alone.
+  // One row in Paseo's own sidebar header, one at its foot for the quota, and
+  // one pill above a session's composer. Each is named so the toggle in
+  // Paseo's settings says which plugin it belongs to.
   assert.deepEqual(
     [...rows].map(([place, item]) => [place, item.title]),
-    [["header:overview", "星港 · 塔台"]],
+    [
+      ["header:overview", "星港 · 塔台"],
+      ["footer:fuel", "星港 · 额度"],
+      ["composer:fuel", "星港 · 用量"],
+    ],
   );
   for (const item of rows.values())
     assert.equal(typeof item.Component, "function");
@@ -100,6 +108,20 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
   };
   workspaceOnly.newWorkspace(target);
   assert.equal(opened, target);
+  // A project's name and icon live on Paseo's own settings page. On a phone
+  // the sidebar steps aside so the page is visible.
+  let dismissed = 0;
+  for (const compact of [false, true]) {
+    directory({
+      active,
+      theme: { colors: {} },
+      layout: { platform: "web", compact },
+      dismiss: () => dismissed++,
+    }).props.nav.projectSettings(target);
+    assert.equal(globalThis.projectSettingsOpened, target);
+    delete globalThis.projectSettingsOpened;
+  }
+  assert.equal(dismissed, 1);
   assert.doesNotThrow(() =>
     Sidebar({
       active: { agent: null, workspace: null },

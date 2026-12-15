@@ -32,6 +32,8 @@ const day = {
 const screens = {};
 // The plugin's rows in the host's own sidebar header and footer.
 const rows = { header: [], footer: [] };
+// The plugin's pills above a session's composer.
+const pills = [];
 // `?row=0` stands for the brand row being switched off in Paseo's settings.
 const brandRow = new URLSearchParams(location.search).get("row") !== "0";
 let sidebar, go;
@@ -44,6 +46,10 @@ const cleanup = contribute({
     rows.footer.push(item);
     return () => {};
   },
+  addComposerPillItem: (item) => {
+    pills.push(item);
+    return () => {};
+  },
   addSidebarView: (v) => {
     sidebar = v.Component;
     return () => {};
@@ -52,10 +58,11 @@ const cleanup = contribute({
     screens[s.id] = s.Component;
     return () => {};
   },
-  openScreen: (p) => go(p.screenId),
+  openScreen: (p) => go(p.screenId, p.params),
 });
 function Demo() {
   const [id, set] = useState("space"),
+    [params, setParams] = useState({}),
     [dark, theme] = useState(true),
     [active, select] = useState({
       agent: ref("agent", "mini", "session4-1"),
@@ -65,12 +72,18 @@ function Demo() {
     [Popover, popover] = useState(null),
     [width, resize] = useState(window.innerWidth);
   React.useEffect(() => {
+    const follow = (event) => open(event.detail);
+    window.addEventListener("demo-link", follow);
+    return () => window.removeEventListener("demo-link", follow);
+  }, []);
+  React.useEffect(() => {
     const handle = () => resize(window.innerWidth);
     window.addEventListener("resize", handle);
     return () => window.removeEventListener("resize", handle);
   }, []);
   const hosts = useHosts();
-  go = (key) => {
+  go = (key, next = {}) => {
+    setParams(next);
     open("");
     if (key === "space") select({});
     set(key);
@@ -89,9 +102,40 @@ function Demo() {
         <item.Component
           key={item.id}
           {...props}
-          currentScreen={Screen ? { screenId: id, params: {} } : null}
-          openScreen={(p) => go(p.screenId)}
+          currentScreen={Screen ? { screenId: id, params } : null}
+          openScreen={(p) => go(p.screenId, p.params)}
           openPopover={(Content) => popover(() => Content)}
+        />
+      ))}
+    </div>
+  );
+  // Paseo mounts a pill for the session whose tab is on screen, on that
+  // session's own host.
+  const session = active.agent;
+  const pill = session && {
+    ...props,
+    host: { id: session.hostId, label: session.hostId },
+    agentId: session.id,
+    workspaceId: active.workspace?.id ?? "",
+  };
+  const composer = pill && (
+    <div
+      className="composer"
+      style={{
+        display: "flex",
+        gap: 6,
+        padding: "6px 10px",
+        borderTop: "1px solid " + props.theme.colors.border,
+      }}
+    >
+      {pills.map((item) => (
+        <item.Component
+          key={item.id}
+          {...pill}
+          openScreen={(p) => go(p.screenId, p.params)}
+          openPopover={(Content) =>
+            popover(() => (more) => <Content {...more} {...pill} />)
+          }
         />
       ))}
     </div>
@@ -154,6 +198,7 @@ function Demo() {
               dismiss={() => {}}
             />
             {native(rows.footer)}
+            {composer}
             {Popover && (
               <div
                 id="popover"
@@ -161,6 +206,12 @@ function Demo() {
                   position: "absolute",
                   left: 8,
                   bottom: 48,
+                  // Match the client’s bounded, non-scrolling popover.
+                  maxHeight: "min(440px, calc(100% - 56px))",
+                  overflow: "hidden",
+                  display: "flex",
+                  flexDirection: "column",
+                  width: "max-content",
                   maxWidth: "calc(100% - 16px)",
                   borderRadius: 12,
                   border: "1px solid " + props.theme.colors.border,
@@ -172,7 +223,7 @@ function Demo() {
                 <Popover
                   {...props}
                   close={() => popover(null)}
-                  openScreen={(p) => go(p.screenId)}
+                  openScreen={(p) => go(p.screenId, p.params)}
                 />
               </div>
             )}
@@ -189,9 +240,9 @@ function Demo() {
           >
             <Screen
               {...props}
-              params={{}}
+              params={params}
               navigation={{ openAgent: nav, openWorkspace: nav }}
-              openScreen={(p) => go(p.screenId)}
+              openScreen={(p) => go(p.screenId, p.params)}
             />
           </main>
         )}

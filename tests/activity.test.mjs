@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export * from "./client/activity"; export { classify } from "./client/model";',
+      'export * from "./client/activity"; export * from "./client/snapshots"; export { classify } from "./client/model";',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -14,7 +14,13 @@ const { outputFiles } = await build({
   format: "esm",
   write: false,
 });
-const { createActivityStore, activityOf, classify } = await import(
+const {
+  createActivityStore,
+  activityOf,
+  classify,
+  sessionSnapshot,
+  workspaceSnapshot,
+} = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -221,4 +227,35 @@ test("刚连接就卸载会释放订阅，主机不可用或目录翻页失败�
   assert.equal(store.read().get("host").get("one").request, "question");
   detach();
   assert.equal(store.read().size, 0);
+});
+
+test("会话和工作区按快照复用，实时请求变化不会修改旧值，重连和改名会读取新值", () => {
+  const ref = { hostId: "a", id: "1", key: "a:1" };
+  let reads = 0;
+  const group = {
+    items: [ref],
+    get title() {
+      reads++;
+      return JSON.stringify({ title: "原会话", status: "idle" });
+    },
+  };
+  const first = sessionSnapshot(group);
+  assert.equal(sessionSnapshot(group), first);
+  const request = activityOf(agent("1", "question"));
+  const pending = sessionSnapshot(group, request);
+  assert.equal(sessionSnapshot(group, request), pending);
+  assert.equal(classify(pending), "input");
+  assert.equal(classify(first), "idle");
+  assert.equal(classify(sessionSnapshot(group)), "idle");
+  assert.equal(classify(pending), "input");
+  assert.equal(reads, 1);
+
+  const renamed = { items: [ref], title: JSON.stringify({ title: "新标题" }) };
+  assert.equal(sessionSnapshot(renamed).title, "新标题");
+  const folder = workspaceSnapshot(renamed);
+  assert.equal(workspaceSnapshot(renamed), folder);
+  const reconnected = { ...renamed, items: [{ ...ref }] };
+  assert.equal(workspaceSnapshot(reconnected).ref, reconnected.items[0]);
+  assert.equal(sessionSnapshot(reconnected).ref, reconnected.items[0]);
+  assert.equal(first.title, "原会话");
 });
