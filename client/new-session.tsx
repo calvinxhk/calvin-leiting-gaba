@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { getPaseoClient } from "@getpaseo/plugin/client";
+import { z } from "zod";
+import { defineSettings } from "@getpaseo/plugin";
+import { getPaseoClient, useSettings } from "@getpaseo/plugin/client";
 import { ActionRow } from "./action-row";
 import {
   createSession,
@@ -11,6 +13,24 @@ import {
 import { Icon, Tool } from "./icons";
 import { shortWorkspaceId, type A, type W } from "./model";
 import { Button, Input, Panel, row, T, useColors, wrap, useSizes } from "./ui";
+
+const permissions = defineSettings({
+  id: "session-permissions",
+  scope: "device",
+  version: 1,
+  schema: z.object({ defaults: z.record(z.string(), z.string()).default({}) }),
+});
+
+function modeLabel(provider: string, mode: Option) {
+  if (provider === "codex") {
+    if (mode.id === "full-access") return "完全访问";
+    if (mode.id === "auto-review") return "自动审查";
+    if (mode.id === "auto") return "默认权限";
+  }
+  if (provider === "claude" && mode.id === "bypassPermissions")
+    return "跳过权限确认";
+  return mode.label || mode.id;
+}
 
 type Option = { id: string; label: string };
 function Choice({
@@ -73,6 +93,163 @@ function Choice({
   );
 }
 
+function usePermission(hostId: string, provider?: Catalog[number]) {
+  const prefs = useSettings(permissions);
+  const [override, setOverride] = useState<{ scope: string; id: string }>();
+  const [saveError, setSaveError] = useState(false);
+  const scope = JSON.stringify([hostId, provider?.id]);
+  const saved =
+    prefs.status === "ready" ? (prefs.values.defaults[scope] ?? "") : "";
+  const modes = provider?.modes ?? [];
+  const requested = override?.scope === scope ? override.id : saved;
+  const mode = modes.find((item) => item.id === requested);
+  const modeId = mode?.id ?? "";
+  const hostMode = modes.find((item) => item.id === provider?.defaultModeId);
+  const effective = mode ?? hostMode;
+  const unrestricted =
+    effective &&
+    (effective.isUnattended ||
+      effective.colorTier === "dangerous" ||
+      effective.id === "full-access" ||
+      effective.id === "bypassPermissions");
+  const waiting =
+    !!modes.length && (prefs.status === "loading" || prefs.saving);
+
+  function selectMode(id?: string) {
+    setOverride(id === undefined ? undefined : { scope, id });
+    setSaveError(false);
+  }
+
+  async function saveDefault() {
+    if (prefs.status !== "ready" || prefs.saving) return;
+    const defaults = { ...prefs.values.defaults };
+    if (modeId) defaults[scope] = modeId;
+    else delete defaults[scope];
+    setSaveError(false);
+    try {
+      if (await prefs.save({ defaults }, prefs.revision)) return;
+    } catch {
+      // The current selection still applies to this draft.
+    }
+    setSaveError(true);
+  }
+
+  const warning = unrestricted
+    ? effective.id === "full-access"
+      ? "完全访问"
+      : "高权限"
+    : null;
+  return {
+    status: prefs.status,
+    modes,
+    modeId,
+    hostMode,
+    saved,
+    unavailable: !!requested && !mode,
+    waiting,
+    warning,
+    saveError,
+    reload: () => {
+      setSaveError(false);
+      void prefs.reload().catch(() => setSaveError(true));
+    },
+    selectMode,
+    saveDefault,
+  };
+}
+
+function PermissionChoice({
+  permission,
+  provider,
+  machine,
+  busy,
+}: {
+  permission: ReturnType<typeof usePermission>;
+  provider: Catalog[number];
+  machine: string;
+  busy: boolean;
+}) {
+  const sizes = useSizes();
+  const colors = useColors();
+  const {
+    status,
+    modes,
+    modeId,
+    hostMode,
+    saved,
+    unavailable,
+    waiting,
+    warning,
+    saveError,
+    reload,
+    selectMode,
+    saveDefault,
+  } = permission;
+  if (!modes.length) return null;
+  return (
+    <View style={{ gap: 5 }}>
+      <Choice
+        key={"permissions/" + provider.id}
+        label="权限"
+        options={[
+          {
+            id: "",
+            label: hostMode
+              ? "跟随主机 · " + modeLabel(provider.id, hostMode)
+              : "跟随主机",
+          },
+          ...modes.map((item) => ({
+            id: item.id,
+            label: modeLabel(provider.id, item),
+          })),
+        ]}
+        value={modeId}
+        disabled={busy || waiting}
+        onSelect={selectMode}
+      />
+      {warning && (
+        <T size={sizes.secondary} lines={4} color={colors.statusWarning}>
+          模型可直接修改文件、执行命令或联网。仅在可信工作区使用。
+        </T>
+      )}
+      {unavailable && (
+        <T size={sizes.secondary} lines={3} color={colors.statusWarning}>
+          原权限模式已不可用，当前跟随主机。
+        </T>
+      )}
+      {status === "ready" && (!!modeId || !!saved) && (
+        <View style={wrap}>
+          <T size={sizes.secondary} muted lines={2}>
+            {modeId === saved ? "本设备默认" : "仅本次"} · {machine} /{" "}
+            {provider.label}
+          </T>
+          {modeId !== saved && (
+            <Button
+              small
+              label={modeId ? "设为默认权限" : "恢复主机默认"}
+              disabled={busy || waiting}
+              on={() => void saveDefault()}
+            />
+          )}
+        </View>
+      )}
+      {(saveError || status === "invalid" || status === "error") && (
+        <View style={wrap}>
+          <T size={sizes.secondary} color={colors.statusDanger} lines={3}>
+            无法读取或保存默认权限，请核对本次选择。
+          </T>
+          <Button
+            small
+            label="重新读取权限"
+            disabled={busy || waiting}
+            on={reload}
+          />
+        </View>
+      )}
+    </View>
+  );
+}
+
 const templates = [
   ["开发", "请先阅读项目约定，梳理实现方案，再完成开发和验证。\n需求："],
   ["审查", "请只读审查当前改动，按影响程度列出问题、文件位置和验证建议。"],
@@ -120,6 +297,8 @@ export function NewSession({
     provider?.models.find((item) => item.isDefault) ??
     provider?.models[0];
   const options = model?.thinkingOptions;
+  const permission = usePermission(target.ref.hostId, provider);
+  const { modeId, waiting, warning } = permission;
   const suffix = " · #" + shortWorkspaceId(target.ref.id);
   useEffect(() => {
     if (!available || created) return;
@@ -155,6 +334,7 @@ export function NewSession({
       !catalog ||
       !provider ||
       !model ||
+      waiting ||
       sending.current ||
       created
     )
@@ -166,6 +346,7 @@ export function NewSession({
       provider: provider.id,
       model: model.id,
       thinking,
+      modeId,
       title,
       prompt,
     };
@@ -203,6 +384,11 @@ export function NewSession({
         <T flex bold>
           新建会话
         </T>
+        {warning && !created && available && (
+          <T bold color={colors.statusWarning} size={sizes.control}>
+            {warning}
+          </T>
+        )}
         <Tool icon="close" disabled={busy} label="关闭新建会话" on={close} />
       </View>
       <ScrollView
@@ -247,9 +433,10 @@ export function NewSession({
                   label="提供方"
                   options={catalog}
                   value={provider.id}
-                  disabled={busy}
+                  disabled={busy || waiting}
                   onSelect={(id) => {
                     chooseProvider(id);
+                    permission.selectMode();
                     chooseModel("");
                     setThinking("");
                   }}
@@ -275,6 +462,12 @@ export function NewSession({
                     onSelect={setThinking}
                   />
                 )}
+                <PermissionChoice
+                  permission={permission}
+                  provider={provider}
+                  machine={machine}
+                  busy={busy}
+                />
                 <Input
                   placeholder="会话名称（选填）"
                   value={title}
@@ -336,7 +529,7 @@ export function NewSession({
               busy ? "正在创建…" : prompt.trim() ? "创建并发送" : "创建会话"
             }
             on={() => void submit()}
-            disabled={!available || !model || busy}
+            disabled={!available || !model || busy || waiting}
           />
         </View>
       )}

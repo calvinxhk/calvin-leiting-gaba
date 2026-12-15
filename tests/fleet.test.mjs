@@ -291,6 +291,7 @@ test("工作区、主机和项目 ID 联合定位，阻止同名目标、目录�
 const provider = {
   provider: "test",
   status: "ready",
+  modes: [{ id: "full-access", label: "Full Access" }],
   models: [
     {
       id: "vendor/model",
@@ -368,13 +369,25 @@ test("复用精确工作区创建会话，空消息不发起任务，显式带�
   await createSession(
     ws[2],
     catalog,
-    { ...draft, thinking: "", prompt: "  检查文档  " },
+    { ...draft, modeId: "full-access", thinking: "", prompt: "  检查文档  " },
     "request-2",
     client,
   );
   assert.equal(calls[1].id, "b");
   assert.equal(calls[1].request.prompt, "检查文档");
   assert.equal(calls[1].request.config.thinkingOptionId, undefined);
+  assert.equal(calls[1].request.config.modeId, "full-access");
+  await assert.rejects(
+    createSession(
+      ws[1],
+      catalog,
+      { ...draft, modeId: "bypassPermissions" },
+      "bad-mode",
+      client,
+    ),
+    /权限模式已不可用/,
+  );
+  assert.equal(calls.length, 2);
   await assert.rejects(
     createSession(ws[1], catalog, { ...draft, thinking: "wrong" }, "x", client),
     /不可用/,
