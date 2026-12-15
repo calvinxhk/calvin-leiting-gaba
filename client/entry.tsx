@@ -169,7 +169,7 @@ export function ProjectMark({
             borderRadius: 5,
             borderWidth: 2,
             borderColor: colors.surface0,
-            backgroundColor: colors.lampSuccess,
+            backgroundColor: colors.statusSuccess,
           }}
         />
       )}
@@ -301,8 +301,7 @@ export function Entry({
       : state
         ? states[state]
         : "";
-  const status =
-    state && shown.includes("状态") && state !== "idle" ? state : undefined;
+  const status = shown.includes("状态") ? state : undefined;
   const provider = agent && shown.includes("提供方") && agent.provider;
   const time =
     agent && shown.includes("活动时间") && elapsed(agent.lastActivityAt);

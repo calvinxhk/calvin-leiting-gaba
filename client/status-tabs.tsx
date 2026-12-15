@@ -1,34 +1,37 @@
 import React, { useRef, useState } from "react";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
-import { WeatherActor } from "./weather-actor";
+import { labels, StageReadout } from "./stage-readout";
 import { tooltip } from "./icons";
-import type { NodeRow } from "./model";
+import { stageCounts, type NodeRow } from "./model";
 import { focuses, type Focus } from "./sidebar";
-import { keyboardFocus, T, useColors, useSizes } from "./ui";
+import { keyboardFocus, useColors, useSizes } from "./ui";
 
-const descriptions: Record<Focus, [string, string]> = {
-  all: ["全部", "当前范围的全部会话，含空白和已关闭的会话"],
-  running: ["在干", "正在启动、执行，或仍有后台工作和子任务"],
-  need: ["等你", "有待回答的问题、待确认的请求或需要处理的异常"],
-  finished: ["收工", "本轮已结束，且当前没有待处理请求。已读后仍保留"],
+const descriptions: Record<Focus, string> = {
+  all: "当前范围内未归档的会话",
+  running: "正在启动、执行，或仍有后台工作和子任务",
+  need: "有待回答的问题、待确认的请求或需要处理的异常",
+  finished: "当前没有执行中的工作或待处理请求，包括本轮结束、已休眠和空闲",
 };
 
 export function StatusTabs({
   root,
   value,
   change,
-  stacked,
+  tight,
+  width,
 }: {
   root: Pick<NodeRow, "total" | "need" | "counts">;
   value: Focus;
   change: (next: Focus) => void;
-  stacked: boolean;
+  tight: boolean;
+  width: number;
 }) {
   const colors = useColors();
   const sizes = useSizes();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
+  const paired =
+    width > 0 && width < 20 + 4 * (20 + 2 * sizes.secondary * fontScale);
   const short = height > 0 && height < 480;
-  const size = short ? 34 : stacked ? 42 : sizes.finger ? 56 : 48;
   const [hovered, hover] = useState<Focus>();
   const [focused, focus] = useState<Focus>();
   const controls = useRef<Partial<Record<Focus, View | null>>>({});
@@ -78,43 +81,23 @@ export function StatusTabs({
       },
     };
   }
-  const counts = {
-    all: root.total,
-    running: root.counts.running,
-    need: root.need,
-    finished: root.counts.finished,
-  };
+  const counts = stageCounts(root);
   return (
     <View
       accessibilityRole="tablist"
       accessibilityLabel="按状态筛选会话"
       style={{
         flexDirection: "row",
-        paddingBottom: 3,
+        flexWrap: paired ? "wrap" : "nowrap",
+        borderBottomWidth: 1,
+        borderBottomColor: colors.border,
       }}
     >
       {focuses.map((key) => {
-        const [label, hint] = descriptions[key];
+        const label = labels[key];
+        const hint = descriptions[key];
         const count = counts[key];
         const selected = key === value;
-        const hot = key === "need" && count > 0;
-        const busy = key === "running" && count > 0;
-        const paint = hot
-          ? colors.dark
-            ? "#FF97A9"
-            : "#B82242"
-          : busy
-            ? colors.dark
-              ? "#FFB16F"
-              : "#AC390D"
-            : colors.accentText;
-        const onPaint =
-          hot || busy ? (colors.dark ? "#152033" : "#FFFFFF") : colors.surface0;
-        const labelInk = selected
-          ? onPaint
-          : hot || busy
-            ? paint
-            : colors.foregroundMuted;
         return (
           <Pressable
             key={key}
@@ -134,80 +117,49 @@ export function StatusTabs({
             onBlur={() => focus(undefined)}
             onPress={() => activate(key)}
             style={({ pressed }) => ({
-              flex: 1,
+              flexBasis: paired ? "50%" : "25%",
               minWidth: 0,
-              minHeight: sizes.finger ? sizes.hit : 36,
-              paddingVertical: 2,
+              minHeight: sizes.hit,
               alignItems: "center",
               justifyContent: "center",
-              gap: 1,
-              borderRadius: sizes.radius + 4,
+              paddingTop: short ? 1 : 5,
+              paddingBottom: short ? 3 : 10,
               borderWidth: 1,
+              borderRadius: sizes.radius,
               borderColor: focused === key ? colors.accentText : "transparent",
               backgroundColor: pressed
                 ? colors.selection
                 : hovered === key
-                  ? colors.dark
-                    ? "rgba(181,217,255,.13)"
-                    : "rgba(255,255,255,.56)"
+                  ? colors.surface2
                   : undefined,
               cursor: "pointer",
               opacity: pressed ? 0.75 : 1,
             })}
           >
-            <WeatherActor kind={key} active={count > 0} size={size} />
-            <View
-              style={{
-                flexDirection: stacked ? "column-reverse" : "row",
-                gap: stacked ? 0 : selected ? 5 : 4,
-                alignItems: "center",
-                justifyContent: "center",
-                paddingHorizontal: stacked ? 8 : selected ? 7 : 2,
-                paddingVertical: 2,
-                borderRadius: stacked ? 12 : 24,
-                backgroundColor: selected ? paint : undefined,
-              }}
-            >
-              <T
-                bold={selected || hot || busy}
-                color={labelInk}
-                size={stacked ? sizes.secondary : sizes.control}
-              >
-                {label}
-              </T>
+            <StageReadout
+              stage={key}
+              count={count}
+              total={counts.all}
+              selected={selected}
+              compact={short || paired}
+              tight={tight}
+            />
+            {selected && (
               <View
+                pointerEvents="none"
                 style={{
-                  alignItems: "center",
-                  minWidth: selected ? undefined : sizes.secondary + 6,
-                  paddingHorizontal: selected ? 0 : 4,
-                  borderRadius: 16,
-                  backgroundColor: selected
-                    ? undefined
-                    : hot
-                      ? paint
-                      : busy
-                        ? colors.dark
-                          ? "#4D2C22"
-                          : "#FFE3CC"
-                        : colors.surface2,
+                  position: "absolute",
+                  bottom: -2,
+                  height: 2,
+                  width: "62%",
+                  borderRadius: 1,
+                  backgroundColor:
+                    key === "need" && count
+                      ? colors.statusWarning
+                      : colors.accentText,
                 }}
-              >
-                <T
-                  tabular
-                  bold={selected || hot || busy}
-                  size={
-                    stacked
-                      ? sizes.title
-                      : selected
-                        ? sizes.control
-                        : sizes.secondary
-                  }
-                  color={hot ? onPaint : labelInk}
-                >
-                  {count}
-                </T>
-              </View>
-            </View>
+              />
+            )}
           </Pressable>
         );
       })}

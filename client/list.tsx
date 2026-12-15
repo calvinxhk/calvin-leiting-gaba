@@ -2,8 +2,8 @@ import React, { useState, useMemo, useLayoutEffect, useEffect } from "react";
 import { View, FlatList, useWindowDimensions } from "react-native";
 import {
   projectVisible,
+  settledDetail,
   hostLabel,
-  visibleRoot,
   type Config,
   type A,
   type W,
@@ -23,7 +23,7 @@ import {
   type Focus,
   type Selection,
 } from "./sidebar";
-import { stackStatus, type IconName } from "./design";
+import { compactStatus, type IconName } from "./design";
 import { Icon, Tool } from "./icons";
 import { ActionRow } from "./action-row";
 import { RadarButton } from "./brand";
@@ -32,7 +32,7 @@ import { HostPicker } from "./host-picker";
 import { connectionNames } from "./hosts";
 import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
-import { SidebarSky, SidebarValley } from "./sidebar-sky";
+import { StationBackdrop, Wordmark } from "./orbit";
 import { StatusTabs } from "./status-tabs";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
@@ -44,15 +44,9 @@ export type Nav = Selection & {
   folder: (w: Pick<W, "ref">) => void;
 };
 const emptyFocus: Record<Exclude<Focus, "all">, [string, string]> = {
-  need: [
-    "风平浪静，没人等你",
-    "需要你回答、确认或处理异常的会话会出现在这里。",
-  ],
-  running: ["没有在干活的会话", "正在执行或仍有后台工作的会话会出现在这里。"],
-  finished: [
-    "还没有收工的会话",
-    "本轮已结束的会话会留在这里。空白和已关闭的会话可在「全部」查看。",
-  ],
+  need: ["没有待处理的会话", "需要你回答、确认或处理异常的会话会出现在这里。"],
+  running: ["没有执行中的会话", "正在执行或仍有后台工作的会话会出现在这里。"],
+  finished: ["还没有收工的会话", "本轮结束、已休眠和空闲的会话会在这里显示。"],
 };
 
 function Empty({
@@ -137,12 +131,11 @@ export function Directory({
   // changes and never reach the saved layout.
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [width, measure] = useState(0);
-  const [skyHeight, measureSky] = useState(0);
   const [viewportHeight, measureViewport] = useState(0);
   const [contentHeight, measureContent] = useState(0);
   const tight = width > 0 && width < 272;
   const touch = sizes.finger;
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height: windowHeight } = useWindowDimensions();
   const [, tick] = useState(0);
   // Elapsed times such as "3 分钟前" keep moving while nothing else changes.
   useEffect(() => {
@@ -270,8 +263,6 @@ export function Directory({
   const healthy = scoped_
     ? selected?.status === "online"
     : online === hosts.length && online > 0;
-  // The bolt speaks for every host, whichever one the list is narrowed to.
-  const everywhere = visibleRoot(all, c);
   const overviewMenu = (
     <View pointerEvents={prefs.saving ? "none" : "auto"}>
       <ViewMenu
@@ -286,34 +277,24 @@ export function Directory({
     setOptions(false);
     setTab(undefined);
   };
-  // When the brand row is hidden, its radar button takes another touch
-  // target to the left of the host selector. Leave room for the arrow.
-  const planeWidth =
-    (touch ? 328 : 276) * Math.max(1, fontScale) +
-    (brandRow ? 0 : sizes.hit * 2);
-  const toolbarInk = colors.stationPaper
-    ? colors.foreground
-    : colors.foregroundMuted;
+  const titleRoom =
+    (width - (brandRow ? 0 : sizes.hit)) / Math.max(1, fontScale);
+  const wordmark = titleRoom >= (touch ? 263 : 206);
+  const abbreviated = titleRoom < (touch ? 310 : 250);
+  const showOnline = !wordmark || titleRoom >= (touch ? 360 : 286);
   const toolbar = (
     <View style={{ gap: 6, paddingBottom: touch ? 2 : 6 }}>
-      <View style={{ ...row, gap: 2 }}>
-        {!brandRow && (
-          <RadarButton
-            fleet={{
-              online,
-              total: everywhere.total,
-              need: everywhere.need,
-              running: everywhere.counts.running,
-              finished: everywhere.counts.finished,
-            }}
-            on={overview}
-          />
-        )}
+      <View
+        style={{ ...row, gap: 2, paddingLeft: wordmark && brandRow ? 6 : 0 }}
+      >
+        {!brandRow && <RadarButton on={overview} />}
+        {wordmark && <Wordmark small abbreviated={abbreviated} />}
         <ActionRow
           label={"切换和管理主机 · " + scopeName}
           fill
           on={() => manageHosts(true)}
         >
+          {wordmark && <View style={{ flexGrow: 1 }} />}
           <View
             style={{
               width: 8,
@@ -328,23 +309,31 @@ export function Directory({
           <T bold size={sizes.project} lines={touch ? 2 : 1}>
             {scopeName}
           </T>
-          {(!healthy || (touch && !scoped_ && hosts.length > 1)) && (
-            <View style={{ flexShrink: 0 }}>
-              <T color={toolbarInk} tabular size={sizes.secondary}>
-                {scoped_
-                  ? selected
-                    ? connectionNames[selected.status]
-                    : "未连接"
-                  : healthy
-                    ? online + " 台在线"
-                    : online + "/" + hosts.length + (tight ? "" : " 在线")}
-              </T>
-            </View>
-          )}
-          <Icon name="down" color={toolbarInk} />
+          {showOnline &&
+            (!healthy || (touch && !scoped_ && hosts.length > 1)) && (
+              <View style={{ flexShrink: 0 }}>
+                <T
+                  color={colors.foregroundMuted}
+                  tabular
+                  size={sizes.secondary}
+                >
+                  {scoped_
+                    ? selected
+                      ? connectionNames[selected.status]
+                      : "未连接"
+                    : healthy
+                      ? online + " 台在线"
+                      : online +
+                        "/" +
+                        hosts.length +
+                        (tight || titleRoom < 380 ? "" : " 在线")}
+                </T>
+              </View>
+            )}
+          <Icon name="down" color={colors.foregroundMuted} />
         </ActionRow>
         <Tool
-          strong={!!colors.stationPaper}
+          strong
           icon="options"
           label="视图设置"
           selected={options}
@@ -465,6 +454,13 @@ export function Directory({
       }}
     >
       {!touch && controls}
+      {focus === "finished" && listed.total > 0 && (
+        <View style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
+          <T muted tabular size={sizes.secondary} lines={3}>
+            {settledDetail(listed)}
+          </T>
+        </View>
+      )}
       {edit && tab !== "字段" && (
         <Button label="完成单条设置" on={() => editing(false)} />
       )}
@@ -488,21 +484,13 @@ export function Directory({
   );
   return (
     <View
-      style={[
-        layout,
-        { backgroundColor: colors.stationPaper ?? colors.surface0 },
-      ]}
+      style={layout}
       onLayout={(event) => measure(event.nativeEvent.layout.width)}
     >
-      <SidebarValley
+      <StationBackdrop
         width={width}
         viewport={viewportHeight}
         content={contentHeight}
-      />
-      <SidebarSky
-        width={width}
-        height={skyHeight}
-        plane={!scoped_ && width >= planeWidth}
       />
       {toolbar}
       {touch && managingHosts && (
@@ -520,12 +508,7 @@ export function Directory({
           {projectSettings || (tab ? controls : overviewMenu)}
         </TouchSheet>
       )}
-      <View
-        style={{ paddingBottom: 6 }}
-        onLayout={({ nativeEvent: { layout } }) =>
-          measureSky(layout.y + layout.height)
-        }
-      >
+      <View style={{ paddingBottom: 6 }}>
         {(drag.hint || drag.lifted) && (
           <View
             style={{
@@ -549,7 +532,8 @@ export function Directory({
         <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
           <StatusTabs
             root={root}
-            stacked={stackStatus(width, root.total, fontScale, sizes)}
+            tight={compactStatus(width, root.total, fontScale, sizes)}
+            width={width}
             value={focus}
             change={(next) => {
               drag.list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -585,6 +569,7 @@ export function Directory({
       >
         <FlatList
           ref={drag.list}
+          initialNumToRender={Math.max(10, Math.ceil(windowHeight / sizes.row))}
           onContentSizeChange={(_, height) => {
             drag.contentHeight(height);
             measureContent(height);

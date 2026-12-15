@@ -17,6 +17,7 @@ const {
   build,
   narrowRoot,
   sessionMatcher,
+  stageCounts,
   sidebarRows,
   expandProject,
   selectedProject,
@@ -133,12 +134,24 @@ test("保留尚未取得工作区的会话，拒绝错主机", () => {
   assert.equal(build(hosts, [], agents, defaults).total, 3);
   assert.equal(run({}, [{ ...agents[0], workspace: ws[1].ref }]).total, 0);
 });
-test("待回答优先于运行，已读不会代答，收工区分空白、关闭和实际结束", () => {
+test("待回答优先于运行，已读不会代答，休眠清除旧请求但保留待处理异常", () => {
   const idle = { ...agents[3], backgroundWork: { count: 0 } };
   const settled = { hasPrompt: true, working: false, request: null };
   const question = { ...settled, working: true, request: "question" };
   const cases = [
     [{}, "idle"],
+    [
+      { status: "closed", attentionReason: "error", requiresAttention: true },
+      "error",
+    ],
+    [
+      { status: "closed", attentionReason: "error", requiresAttention: false },
+      "closed",
+    ],
+    [
+      { status: "closed", attentionReason: "permission", activity: question },
+      "closed",
+    ],
     [{ activity: { ...settled, hasPrompt: false } }, "idle"],
     [{ attentionReason: "finished", requiresAttention: true }, "finished"],
     [{ activity: settled }, "finished"],
@@ -185,14 +198,49 @@ test("待回答优先于运行，已读不会代答，收工区分空白、关�
   const tree = run({}, list);
   const count = (focus) => narrowRoot(tree, sessionMatcher(focus)).total;
   assert.equal(count("all"), cases.length);
-  assert.equal(count("need"), 7);
+  assert.equal(count("need"), 8);
   assert.equal(count("need"), tree.need);
   assert.equal(count("running"), 4);
-  assert.equal(count("finished"), 2);
+  assert.equal(tree.counts.finished, 2);
+  assert.equal(tree.counts.closed, 3);
+  assert.equal(tree.counts.idle, 2);
+  assert.equal(count("finished"), 7);
   assert.equal(
-    count("all") - count("need") - count("running") - count("finished"),
-    3,
+    count("all"),
+    count("need") + count("running") + count("finished"),
   );
+});
+
+test("全部八条按阶段分完，休眠后再开工、归档和恢复都不重计", () => {
+  const sessions = Array.from({ length: 8 }, (_, index) => ({
+    ...agents[0],
+    ref: ref("a", "session" + index),
+    status: index < 5 ? "running" : "closed",
+  }));
+  function check(items, expected) {
+    const root = run({}, items);
+    const counts = stageCounts(root);
+    assert.deepEqual(counts, expected);
+    const found = ["running", "need", "finished"].flatMap((focus) => {
+      const rows = tasks(narrowRoot(root, sessionMatcher(focus)));
+      assert.equal(rows.length, counts[focus]);
+      return rows.map((row) => row.a.ref.key);
+    });
+    assert.deepEqual(found.sort(), items.map((agent) => agent.ref.key).sort());
+  }
+  check(sessions, { all: 8, running: 5, need: 0, finished: 3 });
+  sessions[5].status = "running";
+  check(sessions, { all: 8, running: 6, need: 0, finished: 2 });
+  sessions[5].activity = {
+    working: true,
+    request: "question",
+    hasPrompt: true,
+  };
+  check(sessions, { all: 8, running: 5, need: 1, finished: 2 });
+  // An archive removes the entry from Paseo's active collection.
+  const archived = sessions.pop();
+  check(sessions, { all: 7, running: 5, need: 1, finished: 1 });
+  check([...sessions, archived], { all: 8, running: 5, need: 1, finished: 2 });
 });
 test("自定义排序移动时保留离线条目的位置", () => {
   const root = run(),
@@ -744,7 +792,7 @@ test("状态分页只留下对应会话并重算数量，结果直接列在项�
   const titles = (tree) => tasks(tree).map((node) => node.name);
   assert.deepEqual(titles(keep("need")), ["task1"]);
   assert.deepEqual(titles(keep("running")), ["task0"]);
-  assert.deepEqual(titles(keep("finished")), []);
+  assert.deepEqual(titles(keep("finished")), ["task3"]);
   assert.equal(keep("all").total, root.total);
   const waiting = keep("need");
   assert.equal(waiting.total, 1);

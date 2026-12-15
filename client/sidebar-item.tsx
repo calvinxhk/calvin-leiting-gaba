@@ -25,6 +25,7 @@ import {
   row,
   T,
   useColors,
+  useSheetColors,
   useSizes,
   keyboardFocus,
 } from "./ui";
@@ -72,6 +73,7 @@ export function SidebarItem({
 }) {
   const { n, parent, index, folded, current, showHost, nested } = line;
   const colors = useColors();
+  const sheet = useSheetColors();
   const sizes = useSizes();
   const [hover, over] = useState(false);
   const [inside, enter] = useState(false);
@@ -339,8 +341,8 @@ export function SidebarItem({
                   createHere();
                 }}
               >
-                <Icon name="add" color={colors.accentText} />
-                <T color={colors.accentText}>新建会话</T>
+                <Icon name="add" color={sheet.accentText} />
+                <T color={sheet.accentText}>新建会话</T>
               </ActionRow>
               <ActionRow
                 label={"打开工作区 " + n.name}
@@ -349,23 +351,23 @@ export function SidebarItem({
                   nav.folder(workspace);
                 }}
               >
-                <Icon name="open" color={colors.foreground} />
+                <Icon name="open" color={sheet.foreground} />
                 <T>打开工作区</T>
               </ActionRow>
               <ActionRow
                 label={"重命名工作区 " + n.name}
                 on={() => setPanel("rename")}
               >
-                <Icon name="edit" color={colors.foreground} />
+                <Icon name="edit" color={sheet.foreground} />
                 <T>重命名</T>
               </ActionRow>
-              <View style={{ height: 1, backgroundColor: colors.border }} />
+              <View style={{ height: 1, backgroundColor: sheet.border }} />
               <ActionRow
                 label={"归档工作区 " + n.name}
                 on={() => setPanel("archive")}
               >
-                <Icon name="archive" color={colors.statusDanger} />
-                <T color={colors.statusDanger}>归档工作区</T>
+                <Icon name="archive" color={sheet.statusDanger} />
+                <T color={sheet.statusDanger}>归档工作区</T>
               </ActionRow>
             </View>
           ) : panel === "rename" ? (

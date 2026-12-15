@@ -35,7 +35,7 @@ export function ArchiveWorkspace({
     fail("");
     try {
       if (!(await archiveWorkspace(workspace.ref, getPaseoClient))) return;
-      toast.show("嘎巴！已归档工作区「" + shown + "」", {
+      toast.show("已归档工作区「" + shown + "」", {
         variant: "success",
       });
       close();

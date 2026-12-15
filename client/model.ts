@@ -13,7 +13,7 @@ export const states = {
   running: "执行中",
   finished: "本轮结束",
   idle: "空闲",
-  closed: "已关闭",
+  closed: "已休眠",
 };
 export type State = keyof typeof states;
 export const fields = {
@@ -159,14 +159,19 @@ export function hostLabel(hosts: readonly Host[], id: string) {
 // Reading a notification clears attentionReason, but neither answers an
 // outstanding question nor undoes an already finished turn.
 export function classify(agent: A): State {
-  if (agent.status === "closed") return "closed";
-  const { activity, attentionReason } = agent;
+  const { activity, attentionReason, requiresAttention } = agent;
+  // Paseo clears live prompts and work when it releases a runtime. An
+  // outstanding error can survive the release in the persisted record.
+  if (agent.status === "closed")
+    return attentionReason === "error" && requiresAttention
+      ? "error"
+      : "closed";
   if (activity?.request === "question") return "input";
   if (activity?.request || attentionReason === "permission")
     return "permission";
   if (
     agent.status === "error" ||
-    (attentionReason === "error" && agent.requiresAttention)
+    (attentionReason === "error" && requiresAttention)
   )
     return "error";
   if (
@@ -206,6 +211,28 @@ export type NodeRow = {
   a?: A;
   h?: Host;
 };
+// Stages partition the active directory. Keep the fine-grained state on
+// each row so a sleeping or blank session never looks like a successful turn.
+export function stageCounts({
+  total,
+  need,
+  counts,
+}: Pick<NodeRow, "total" | "need" | "counts">) {
+  return {
+    all: total,
+    running: counts.running,
+    need,
+    finished: counts.finished + counts.closed + counts.idle,
+  };
+}
+
+export function settledDetail({ counts }: Pick<NodeRow, "counts">) {
+  return (["finished", "closed", "idle"] as const)
+    .filter((state) => counts[state] > 0)
+    .map((state) => states[state] + " " + counts[state])
+    .join("  ·  ");
+}
+
 export function shortWorkspaceId(id: string) {
   return id.length > 10 ? id.slice(-6) : id;
 }

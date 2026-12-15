@@ -28,6 +28,18 @@ async function checkRadar(page, width) {
   const main = page.locator("main");
   const heading = (name) => main.getByText(name, { exact: true }).waitFor();
   await heading("全部主机 · 49");
+  for (const label of [
+    "全部会话 · 49",
+    "只看在干 · 22",
+    "只看等你 · 9",
+    "只看收工 · 18",
+  ])
+    await checkTarget(button(main, label));
+  await tap(main, "只看收工 · 18");
+  await heading("全部主机 · 18");
+  await heading("本轮结束 14  ·  已休眠 2  ·  空闲 2");
+  await tap(main, "全部会话 · 49");
+  await heading("全部主机 · 49");
   const previewCard = button(main, /^展开会话统计/);
   const sheet = await previewCard.isVisible();
   if (width < 750) assert.ok(sheet);
@@ -139,7 +151,7 @@ async function checkRadar(page, width) {
   await tap(main, "清除项目筛选");
   await heading("全部主机 · 49");
   await tap(main, /^只看主机 构建机/);
-  await tap(main, /^只看等你拍板/);
+  await tap(main, /^只看等你 /);
   await main.getByText("构建机 · 4", { exact: true }).waitFor();
   await tap(main, "清除状态 待处理");
   await tap(page, "构建机离线");
@@ -197,7 +209,7 @@ async function checkSidebar(page) {
     await tabs.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute("aria-label")),
     ),
-    ["全部 49", "在干 22", "等你 9", "收工 14"],
+    ["全部 49", "在干 22", "等你 9", "收工 18"],
   );
   assert.ok(
     await tabs.evaluateAll((nodes) =>
@@ -216,6 +228,8 @@ async function checkSidebar(page) {
     await tabs.nth(index).tap();
     assert.equal(await tabs.nth(index).getAttribute("aria-selected"), "true");
     await sidebar.getByText(status, { exact: true }).first().waitFor();
+    if (index === 3)
+      await sidebar.getByText("本轮结束 14  ·  已休眠 2  ·  空闲 2").waitFor();
     if (index !== 2)
       assert.equal(
         await sidebar.getByText("待回答", { exact: true }).count(),
@@ -241,7 +255,7 @@ async function checkSidebar(page) {
   await tap(dialog, /^归档工作区 设计系统/);
   await tap(dialog, "确认归档");
   await sidebar.getByRole("tab", { name: "全部 46" }).waitFor();
-  await tap(sidebar, "雷霆嘎巴 · 雷达站");
+  await tap(sidebar, "会话总览");
   await page
     .locator("main")
     .getByText("全部主机 · 46", { exact: true })
@@ -249,7 +263,7 @@ async function checkSidebar(page) {
 }
 
 for (const engine of [webkit, chromium]) {
-  test(engine.name() + " 触屏侧栏与雷达站", async (suite) => {
+  test(engine.name() + " 触屏侧栏与星港总览", async (suite) => {
     const browser = await engine.launch();
     suite.after(() => browser.close());
     for (const width of [320, 375, 430, 768]) {
@@ -277,6 +291,59 @@ for (const engine of [webkit, chromium]) {
       });
     }
   });
+}
+
+for (const engine of [webkit, chromium]) {
+  test(
+    engine.name() + " 隐藏顶部入口后仍可从窄侧栏打开总览，离线加载星港图片",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: 320, height: 668 },
+        isMobile: true,
+        hasTouch: true,
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.setDefaultTimeout(4500);
+      await page.context().setOffline(true);
+      await page.goto(preview + "?row=0");
+      const sidebar = page.locator("aside");
+      const main = page.locator("main");
+      const checkImage = async (root, width, height) => {
+        // React Native Web exposes a decoding image behind its decorative view.
+        const images = root.locator('img[src^="data:image/"]');
+        await images.first().waitFor({ state: "attached" });
+        const dimensions = await images.evaluateAll(async (nodes) => {
+          await Promise.all(nodes.map((image) => image.decode()));
+          return nodes.map((image) => [
+            image.naturalWidth,
+            image.naturalHeight,
+          ]);
+        });
+        assert.ok(dimensions.some(([w, h]) => w === width && h === height));
+      };
+      await main.getByText("全部主机 · 49", { exact: true }).waitFor();
+      await checkImage(main, 1560, 520);
+      await tap(page, "侧边栏");
+      const open = button(sidebar, "打开星港 · 会话总览");
+      await open.waitFor();
+      await checkTarget(open);
+      assert.equal(
+        await sidebar
+          .getByRole("button", { name: "会话总览", exact: true })
+          .count(),
+        0,
+      );
+      await checkImage(sidebar, 192, 192);
+      await checkImage(sidebar, 936, 1404);
+      await open.tap();
+      await main.getByText("全部主机 · 49", { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+    },
+  );
 }
 
 test("立体图横拖不误选，转动后点柱仍对应正确项目，关闭再打开可恢复", async (step) => {
@@ -446,11 +513,11 @@ for (const engine of [chromium, webkit]) {
       ),
     );
     for (const [key, name] of [
-      ["ArrowLeft", "收工 14"],
+      ["ArrowLeft", "收工 18"],
       ["Home", "全部 49"],
       ["ArrowRight", "在干 22"],
       ["ArrowRight", "等你 9"],
-      ["End", "收工 14"],
+      ["End", "收工 18"],
       ["ArrowRight", "全部 49"],
     ]) {
       await page.keyboard.press(key);
@@ -472,7 +539,7 @@ for (const engine of [chromium, webkit]) {
       await button(main, "筛选状态 本轮结束 · " + finished).waitFor();
       await activeTab("在干 " + running).waitFor();
       await activeTab("等你 " + waiting).waitFor();
-      await activeTab("收工 " + finished).waitFor();
+      await activeTab("收工 " + (finished + 4)).waitFor();
     }
     assert.deepEqual(errors, []);
   });
@@ -542,8 +609,7 @@ test("超宽窗口的雷达和主机连线共用项目，高亮跨图联动", as
 });
 for (const engine of [chromium, webkit]) {
   test(
-    engine.name() +
-      " 只有在干和等你有任务时才动，减弱动态效果时可直接点静态角色筛选",
+    engine.name() + " 在干和等你有任务才动，减弱动态效果时仍能点数字筛选",
     async (step) => {
       const browser = await engine.launch();
       step.after(() => browser.close());
@@ -562,7 +628,7 @@ for (const engine of [chromium, webkit]) {
       const strip = sidebar.getByRole("tablist", { name: "按状态筛选会话" });
       const tabs = strip.getByRole("tab");
       await tabs.nth(3).waitFor();
-      const actor = (index) => tabs.nth(index).locator("svg").first();
+      const metric = (index) => tabs.nth(index).getByText(/^\d+$/);
       const waitForMotion = (active, previous) =>
         page.waitForFunction(
           ({ active, previous }) => {
@@ -605,14 +671,14 @@ for (const engine of [chromium, webkit]) {
         [1, "执行中"],
         [2, "待回答"],
       ]) {
-        await tapMark(page, actor(index));
+        await tapMark(page, metric(index));
         assert.equal(
           await tabs.nth(index).getAttribute("aria-selected"),
           "true",
         );
         await sidebar.getByText(status, { exact: true }).first().waitFor();
       }
-      await tapMark(page, actor(0));
+      await tapMark(page, metric(0));
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await waitForMotion(true);
       await tap(sidebar, /^切换和管理主机/);
@@ -620,8 +686,8 @@ for (const engine of [chromium, webkit]) {
       await strip.getByRole("tab", { name: "全部 0" }).waitFor();
       await waitForMotion(false);
       for (const index of [1, 2]) {
-        assert.equal(await tabs.nth(index).locator("svg").count(), 1);
-        assert.ok(await actor(index).isVisible());
+        assert.equal(await metric(index).textContent(), "0");
+        assert.ok(await metric(index).isVisible());
       }
       assert.deepEqual(errors, []);
     },

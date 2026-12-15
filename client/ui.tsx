@@ -18,12 +18,17 @@ import { TextInput } from "@getpaseo/plugin/client/ui";
 import type { panelPalette } from "./contrast";
 import { states, type State } from "./model";
 import { regular, type Sizes } from "./design";
-export type Palette = ReturnType<typeof panelPalette>;
+type PanelColors = ReturnType<typeof panelPalette>;
+export type Palette = PanelColors & { sheet?: PanelColors };
 export const Colors = createContext<Palette>(null!);
 export const useColors = () => useContext(Colors);
 // Desktop metrics unless the host reports a compact, finger-driven layout.
 export const Metrics = createContext<Sizes>(regular);
 export const useSizes = () => useContext(Metrics);
+export function useSheetColors() {
+  const colors = useColors();
+  return useSizes().finger && colors.sheet ? colors.sheet : colors;
+}
 // A focus frame is for keyboard travel. After a click or tap the control
 // already shows what happened, so the frame would only add noise.
 let keyboard = false;
@@ -242,7 +247,7 @@ export function tone(c: Palette, s: State) {
       : s === "running"
         ? c.statusSuccess
         : s === "finished"
-          ? c.accentText
+          ? c.lampSuccess
           : c.foregroundMuted;
 }
 export function StateTag({ state }: { state: State }) {
@@ -338,9 +343,9 @@ export function Lamp({ state, size }: { state: State; size?: number }) {
       : state === "error"
         ? c.lampDanger
         : state === "running"
-          ? c.lampSuccess
+          ? c.statusSuccess
           : state === "finished"
-            ? c.accent
+            ? c.lampSuccess
             : c.foregroundMuted;
   const motion = useMotion();
   useTurning(motion && state === "running");

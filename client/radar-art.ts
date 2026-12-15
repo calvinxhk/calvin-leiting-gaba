@@ -8,21 +8,21 @@ import {
 
 // All paths are computed locally. No host, session or project text enters SVG.
 export const ink = {
-  background: "#10162D",
-  panel: "#19223E",
-  edge: "#303B5C",
-  paper: "#F1F5FF",
-  soft: "#AAB9DA",
-  trace: "#73E8DA",
-  accent: "#A69CFF",
+  background: "#0A1421",
+  panel: "#122031",
+  edge: "#2A3B51",
+  paper: "#F3F7FE",
+  soft: "#ACBFD5",
+  trace: "#8FD4FF",
+  accent: "#A8BBF6",
 };
 export const tones: Record<Signal, string> = {
-  待回答: "#FFAB70",
+  待回答: "#FFAB66",
   待确认: "#FFD072",
   异常: "#FF8296",
-  执行中: "#52E2C5",
-  本轮结束: "#9FA7FF",
-  "空闲 / 关闭": "#A7B6D3",
+  执行中: "#6BC5FF",
+  本轮结束: "#7AD8C6",
+  "空闲 / 休眠": "#9FADC2",
 };
 export const turn = 2 * Math.PI;
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -210,7 +210,7 @@ function mark({ x, y, kind, count }: Blip, sparse: boolean) {
       ' r="' +
       size +
       '" ' +
-      (kind === "空闲 / 关闭"
+      (kind === "空闲 / 休眠"
         ? 'fill="none" stroke="' + color + '" stroke-width="1.6"'
         : 'fill="' + color + '"') +
       "/>";

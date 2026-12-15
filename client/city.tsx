@@ -28,7 +28,7 @@ export function series(n: NodeRow, c: Palette) {
       color: c.accent === c.statusSuccess ? c.foreground : c.accent,
     },
     {
-      name: "空闲 / 关闭",
+      name: "空闲 / 休眠",
       count: n.counts.idle + n.counts.closed,
       color: c.foregroundMuted,
     },

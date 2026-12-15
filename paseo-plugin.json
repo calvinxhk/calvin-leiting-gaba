@@ -1,6 +1,7 @@
 {
   "id": "calvin-leiting-gaba",
-  "name": "calvin-雷霆嘎巴",
-  "description": "按主机、项目和工作区管理会话，支持主机别名、拖拽排序、新建和归档",
+  "name": "星港 ORBIT",
+  "icon": "client/orbit.png",
+  "description": "按主机、项目和工作区管理会话，用会话雷达查看进度和待处理请求",
   "requirements": { "paseo": ">=0.20.2", "app": ">=0.20.2" }
 }

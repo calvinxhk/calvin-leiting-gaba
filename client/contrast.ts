@@ -51,21 +51,11 @@ export function panelPalette(colors: Palette) {
     paper && accent ? hex(mix(paper, accent, 0.095)) : colors.surface2;
   const dark = paper ? luminance(paper) < 0.3 : true;
   // Only a normalised opaque colour may be embedded in an illustration.
-  const stationPaper = paper
-    ? hex(
-        mix(
-          paper,
-          dark ? [72, 122, 200] : [83, 179, 204],
-          dark ? 0.055 : 0.032,
-        ),
-      )
-    : undefined;
   const backgrounds = [
     colors.surface0,
     colors.surface1,
     colors.surface2,
     selection,
-    stationPaper ?? colors.surface0,
   ]
     .map(rgb)
     .filter((color): color is RGB => !!color)
@@ -88,15 +78,9 @@ export function panelPalette(colors: Palette) {
     // Unresolvable host colours are treated as dark, the more forgiving case
     // for the translucent project tints.
     dark,
-    stationPaper,
     selection,
     // Lamps, dots and tinted fills keep the host's own signal colours. Only
     // text is darkened or lightened until it is readable.
-    // The logo tile is lit from its top-left corner.
-    accentLight: accent
-      ? hex(mix(accent, [255, 255, 255], 0.2))
-      : colors.accent,
-    accentDeep: accent ? hex(mix(accent, [18, 10, 64], 0.34)) : colors.accent,
     lampSuccess: colors.statusSuccess,
     lampWarning: colors.statusWarning,
     lampDanger: colors.statusDanger,
@@ -106,4 +90,24 @@ export function panelPalette(colors: Palette) {
     statusDanger: readable(colors.statusDanger),
     accentText: readable(colors.accent),
   };
+}
+
+// The panels share the same deep-space ink. Sheets are rendered by Paseo
+// on its own background and must use the host colours, even in light mode.
+const orbit = panelPalette({
+  surface0: "#080F18",
+  surface1: "#101B29",
+  surface2: "#18283A",
+  border: "#273445",
+  foreground: "#F3F7FE",
+  foregroundMuted: "#A6B6CB",
+  accent: "#A5DAFF",
+  accentForeground: "#081523",
+  statusSuccess: "#6BC5FF",
+  statusWarning: "#FFB46F",
+  statusDanger: "#FF909D",
+});
+
+export function orbitPalette(host: Palette) {
+  return { ...orbit, lampSuccess: "#79DCC9", sheet: panelPalette(host) };
 }
