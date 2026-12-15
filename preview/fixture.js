@@ -258,6 +258,11 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
     },
   );
 }
+// The references are local text only. Opening the demo never requests GitHub.
+if (new URLSearchParams(globalThis.location?.search).get("refs") === "1") {
+  agents[0].title =
+    "排查 orbit-demo/sample#17 与 https://github.com/orbit-demo/other/issues/6";
+}
 const listeners = new Set(),
   subscribe = (f) => {
     listeners.add(f);
@@ -318,23 +323,31 @@ export function useAgent(id, select = (agent) => agent) {
   const agent = all.find((item) => item.ref.id === id);
   return agent ? select(agent) : null;
 }
-let values,
-  revision = 0;
+// Device settings have independent revisions, just as in the plugin host.
+const documents = new Map();
 export function useSettings(def) {
-  if (!values)
-    values = def.schema.parse(
-      JSON.parse(localStorage.getItem("calvin-demo") || "{}"),
-    );
-  useSyncExternalStore(subscribe, () => revision);
+  const key =
+    def.id === "product-layout" ? "calvin-demo" : "calvin-demo-" + def.id;
+  const read = () =>
+    def.schema.parse(JSON.parse(localStorage.getItem(key) || "{}"));
+  if (!documents.has(key)) documents.set(key, { values: read(), revision: 0 });
+  const doc = documents.get(key);
+  useSyncExternalStore(subscribe, () => doc.revision);
   return {
     status: "ready",
-    values,
-    revision,
+    values: doc.values,
+    revision: doc.revision,
+    reload: async () => {
+      doc.values = read();
+      doc.revision++;
+      emit();
+    },
     save: async (next, r) => {
-      if (r !== revision) throw Error("conflict");
-      values = def.schema.parse(next);
-      revision++;
-      localStorage.setItem("calvin-demo", JSON.stringify(values));
+      if (r !== doc.revision) return false;
+      const values = def.schema.parse(next);
+      localStorage.setItem(key, JSON.stringify(values));
+      doc.values = values;
+      doc.revision++;
       emit();
       return true;
     },

@@ -59,12 +59,13 @@ export function Hero({
 }) {
   const colors = useColors();
   const sizes = useSizes();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height } = useWindowDimensions();
   const [hovered, hover] = useState<Focus>();
   const [focused, focus] = useState<Focus>();
   const [width, measure] = useState(0);
   const large = fontScale > 1.2;
   const slim = narrow || width < 450 * fontScale;
+  const short = slim && sizes.finger && height < 720;
   const pair = width > 0 && width < 253 * fontScale;
   const online = hostsOnline + "/" + hostsTotal + " 台主机在线";
 
@@ -83,39 +84,49 @@ export function Hero({
         style={{
           backgroundColor: colors.dark ? bannerSky.dark : bannerSky.light,
           paddingLeft: slim ? 14 : 22,
-          paddingVertical: slim ? 12 : 16,
-          minHeight: slim ? 108 : 136,
+          paddingVertical: short ? 6 : slim ? 12 : 16,
+          minHeight: short ? 84 : slim ? 108 : 136,
           justifyContent: "center",
           alignItems: "flex-start",
-          gap: slim ? 4 : 7,
+          gap: short ? 1 : slim ? 4 : 7,
         }}
       >
         {!pair && <Panorama />}
-        <View style={{ ...row, gap: 10 }}>
+        <View style={{ ...row, gap: 10, maxWidth: short ? "68%" : undefined }}>
           {!slim && <OrbitMark size={30} />}
           <Wordmark
             small={slim || width < 560 || large}
             name={towerName}
             tag="TOWER"
+            abbreviated={short}
           />
+          {short && (
+            <T muted size={sizes.secondary}>
+              {online}
+            </T>
+          )}
         </View>
-        <View style={{ gap: 2, maxWidth: pair ? "100%" : "62%" }}>
-          <T
-            bold
-            size={slim ? sizes.title + 2 : 18}
-            color={fleet.need ? colors.statusWarning : colors.foreground}
-            lines={2}
-          >
-            {fleetLine(fleet)}
-          </T>
-          <T muted size={sizes.control} lines={2}>
-            {online}
-          </T>
-        </View>
+        {!(short && next) && (
+          <View style={{ gap: 2, maxWidth: pair ? "100%" : "62%" }}>
+            <T
+              bold
+              size={slim ? sizes.title + 2 : 18}
+              color={fleet.need ? colors.statusWarning : colors.foreground}
+              lines={2}
+            >
+              {fleetLine(fleet)}
+            </T>
+            {!short && (
+              <T muted size={sizes.control} lines={2}>
+                {online}
+              </T>
+            )}
+          </View>
+        )}
         {next && (
           <ActionRow label={"处理下一个 · " + fleet.need} on={next}>
             <T bold size={sizes.control} color={colors.statusWarning}>
-              处理下一个
+              {short ? "处理下一个 · " + fleet.need : "处理下一个"}
             </T>
             <Icon name="right" color={colors.statusWarning} />
           </ActionRow>

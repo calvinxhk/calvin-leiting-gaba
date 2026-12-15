@@ -74,6 +74,10 @@ export function compactStatus(
 
 export const icons = {
   overview: "Radar",
+  cockpit: "Gauge",
+  issues: "CircleDot",
+  stars: "Orbit",
+  remove: "Trash2",
   options: "SlidersHorizontal",
   add: "Plus",
   edit: "Pencil",
