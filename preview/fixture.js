@@ -119,6 +119,113 @@ for (let i = 0; i < 6; i++)
       });
     }
   }
+// ?fleet=small mirrors a light day: four machines, a handful of sessions and
+// sibling repositories that share a leading word.
+if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
+  hosts = ["工作笔记本", "构建机", "Mac mini", "测试机"].map((label, i) => ({
+    serverId: ["laptop", "linux", "mini", "test"][i],
+    label,
+    status: "online",
+  }));
+  const plan = [
+    [
+      "nova-course-studio",
+      "laptop",
+      "课程素材整理",
+      "Codex",
+      "gpt-6.3-astra",
+      "finished",
+      24,
+    ],
+    [
+      "nova-companion",
+      "laptop",
+      "侧栏视觉优化",
+      "Claude",
+      "claude-opus-5-5",
+      "finished",
+      4,
+    ],
+    [
+      "nova-companion",
+      "laptop",
+      "看一下 PR 进度并评审",
+      "Codex",
+      "gpt-6.3-astra",
+      "running",
+      1,
+    ],
+    [
+      "nova-companion",
+      "mini",
+      "调研新版本能力，看看哪些能用上",
+      "Claude",
+      "claude-opus-5-5",
+      "running",
+      1,
+    ],
+    [
+      "nova-companion-windows",
+      "linux",
+      "对齐 Windows 端设置页",
+      "Codex",
+      "gpt-6.3-astra",
+      "running",
+      2,
+    ],
+    [
+      "个人笔记",
+      "laptop",
+      "帮我写一段一分钟的自我介绍视频脚本，先给结构",
+      "Codex",
+      "gpt-6.3-astra",
+      "question",
+      5,
+    ],
+    ["周报", "laptop", null],
+  ];
+  ws = [];
+  agents = [];
+  plan.forEach(
+    ([project, hostId, title, provider, model, state, minutes], index) => {
+      const directory = "/Projects/" + project;
+      const workspace = ref("workspace", hostId, "small-" + project);
+      if (!ws.some((item) => item.ref.key === workspace.key))
+        ws.push({
+          ref: workspace,
+          project: ref("project", hostId, "small-" + project),
+          title: null,
+          projectDisplayName: project,
+          name: project,
+          directory,
+          projectRootPath: directory,
+          labels: [],
+          branch: "main",
+          pinnedAt: null,
+          indicatorLabel: "样例",
+          kind: "local_checkout",
+        });
+      if (!title) return;
+      agents.push({
+        ref: ref("agent", hostId, "small-" + index),
+        workspace,
+        title,
+        provider,
+        model,
+        status: state === "finished" ? "idle" : "running",
+        attentionReason: state === "finished" ? "finished" : null,
+        requiresAttention: state === "finished" && index === 0,
+        lastUserMessageAt: new Date(sampleTime - 3600000).toISOString(),
+        pendingPermissions: state === "question" ? [{ kind: "question" }] : [],
+        backgroundWork: { count: 0 },
+        parentAgentId: null,
+        cwd: directory,
+        createdAt: new Date(sampleTime - (40 - index) * 60000).toISOString(),
+        lastActivityAt: new Date(sampleTime - minutes * 60000).toISOString(),
+      });
+    },
+  );
+}
 const listeners = new Set(),
   subscribe = (f) => {
     listeners.add(f);

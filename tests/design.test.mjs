@@ -17,7 +17,8 @@ const { outputFiles } = await build({
       export { StatusTabs } from "./client/status-tabs";
       export { TouchSheet } from "./client/touch-sheet";
       export { Modal } from "@getpaseo/plugin/client/ui";
-      export { compactField } from "./client/entry";
+      export { compactField, satellites, shortModel } from "./client/entry";
+      export { laneRows } from "./client/lanes";
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
       export { fleetLine } from "./client/brand";
@@ -69,6 +70,10 @@ const {
   overviewName,
   panelPalette,
   compactField,
+  satellites,
+  shortModel,
+  laneRows,
+  monograms,
   elapsed,
   projectTone,
   initial,
@@ -142,7 +147,7 @@ test("归档与更多采用小图标，保留点击面积和可访问名称", ()
     assert.match(markup, /min-width:30px/);
     assert.ok(markup.includes('aria-label="' + label + '"'));
   }
-  assert.equal(overviewName, "星港 · 会话总览");
+  assert.equal(overviewName, "星港 · 塔台");
   for (const icon of ["overview", "options"]) {
     assert.match(button(icon, icon, true), /<svg[^>]+width="14" height="14"/);
   }
@@ -619,4 +624,91 @@ test("手机状态分页和行内操作都有完整触控区域及辅助功能�
   assert.match(markup, /aria-label="工作区操作 应用"/);
   assert.equal(markup.match(/min-height:44px/g)?.length, 5);
   assert.match(markup, /min-width:44px/);
+});
+
+test("项目缩写跳过多个项目共用的开头单词，撞字时补一个小写字母", () => {
+  const marks = monograms([
+    "nova-course-studio",
+    "nova-companion",
+    "nova-companion-windows",
+    "个人笔记",
+    "orbitDeck",
+  ]);
+  assert.deepEqual([...marks.values()], ["CS", "C", "CW", "个", "OD"]);
+  // A lone project keeps its own leading word.
+  assert.equal(
+    monograms(["nova-course-studio"]).get("nova-course-studio"),
+    "NC",
+  );
+  assert.deepEqual(
+    [...monograms(["Atlas", "Aurora", "Nebula"]).values()],
+    ["At", "Au", "N"],
+  );
+  assert.equal(monograms(["🚀 发布"]).get("🚀 发布"), "🚀");
+  assert.equal(monograms([""]).get(""), "·");
+});
+
+test("舷窗卫星点按状态排序，超过上限时按比例分配且每种状态至少一点", () => {
+  const none = {
+    input: 0,
+    permission: 0,
+    error: 0,
+    running: 0,
+    finished: 0,
+    idle: 0,
+    closed: 0,
+  };
+  assert.deepEqual(satellites({ ...none, running: 2, input: 1, finished: 1 }), [
+    "input",
+    "running",
+    "running",
+    "finished",
+  ]);
+  const crowded = satellites({ ...none, running: 40, input: 1, closed: 3 });
+  assert.equal(crowded.length, 12);
+  assert.equal(crowded[0], "input");
+  assert.ok(crowded.includes("closed"));
+  assert.ok(crowded.filter((state) => state === "running").length >= 9);
+  assert.deepEqual(satellites(none), []);
+});
+
+test("提供方已显示时省掉模型名里重复的前缀", () => {
+  assert.equal(shortModel("claude-opus-5-5", "Claude"), "opus-5-5");
+  assert.equal(shortModel("gpt-6.3-astra", "Codex"), "gpt-6.3-astra");
+  assert.equal(shortModel("claude-opus-5-5", ""), "claude-opus-5-5");
+  assert.equal(shortModel("claude-", "claude"), "claude-");
+});
+
+test("塔台列表按等你、在干、收工分组，只有一组时不加标题", () => {
+  const session = (key, need, status, attentionReason = null) => ({
+    key,
+    need,
+    a: { status, attentionReason, requiresAttention: !!attentionReason },
+  });
+  const rows = [
+    session("wait", 1, "idle", "permission"),
+    session("done", 0, "idle", "finished"),
+    session("run", 0, "running"),
+    session("rest", 0, "closed"),
+  ];
+  assert.deepEqual(
+    laneRows(rows).map((item) => item.key),
+    [
+      "lane:need",
+      "wait",
+      "lane:running",
+      "run",
+      "lane:finished",
+      "done",
+      "rest",
+    ],
+  );
+  assert.deepEqual(
+    laneRows(rows)
+      .filter((item) => item.lane)
+      .map((item) => item.count),
+    [1, 1, 2],
+  );
+  const running = [session("one", 0, "running"), session("two", 0, "running")];
+  assert.equal(laneRows(running), running);
 });

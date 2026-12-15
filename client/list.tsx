@@ -10,6 +10,7 @@ import {
 } from "./model";
 import { ProjectSettings } from "./project-settings";
 import { SidebarItem } from "./sidebar-item";
+import { Monograms } from "./entry";
 import { useRowDrag } from "./row-drag";
 import {
   dragGroups,
@@ -28,7 +29,7 @@ import {
   type Focus,
   type Selection,
 } from "./sidebar";
-import { compactStatus, type IconName } from "./design";
+import { compactStatus, monograms, type IconName } from "./design";
 import { Icon, Tool } from "./icons";
 import { ActionRow } from "./action-row";
 import { RadarButton } from "./brand";
@@ -152,6 +153,10 @@ export function Directory({
   const { agentKey, workspaceKey } = nav;
   const c = prefs.status === "ready" ? prefs.values : null;
   const root = view?.root;
+  const marks = useMemo(
+    () => (view ? monograms(view.all.children.map(({ name }) => name)) : null),
+    [view?.all],
+  );
   const outside = !!(
     c?.hostScope &&
     nav.currentHostId &&
@@ -491,225 +496,239 @@ export function Directory({
     </View>
   );
   return (
-    <View
-      style={layout}
-      onLayout={(event) => measure(event.nativeEvent.layout.width)}
-    >
-      <StationBackdrop
-        width={width}
-        viewport={viewportHeight}
-        content={contentHeight}
-      />
-      {toolbar}
-      {touch && managingHosts && (
-        <TouchSheet title="切换主机" close={() => manageHosts(false)}>
-          {hostPicker}
-        </TouchSheet>
-      )}
-      {touch && options && (
-        <TouchSheet
-          title={projectSettings ? "项目显隐" : "视图设置"}
-          close={closeOptions}
-          scrollable={!projectSettings}
-        >
-          {failure}
-          {projectSettings || (tab ? controls : overviewMenu)}
-        </TouchSheet>
-      )}
-      <View style={{ paddingBottom: 6 }}>
-        {(drag.hint || drag.lifted) && (
-          <View
-            style={{
-              ...row,
-              position: "absolute",
-              left: 6,
-              right: 6,
-              top: 0,
-              bottom: 6,
-            }}
+    <Monograms.Provider value={marks}>
+      <View
+        style={layout}
+        onLayout={(event) => measure(event.nativeEvent.layout.width)}
+      >
+        <StationBackdrop
+          width={width}
+          viewport={viewportHeight}
+          content={contentHeight}
+        />
+        {toolbar}
+        {touch && managingHosts && (
+          <TouchSheet title="切换主机" close={() => manageHosts(false)}>
+            {hostPicker}
+          </TouchSheet>
+        )}
+        {touch && options && (
+          <TouchSheet
+            title={projectSettings ? "项目显隐" : "视图设置"}
+            close={closeOptions}
+            scrollable={!projectSettings}
           >
-            <T bold size={sizes.control} color={colors.accentText}>
-              {!drag.hint
-                ? "拖到目标位置后松手"
-                : drag.hint.slot === drag.hint.group.keys.length
-                  ? drag.hint.group.level === "product"
-                    ? "放到末尾"
-                    : "放到最后"
-                  : "放到「" + drag.hint.group.names[drag.hint.slot] + "」前"}
+            {failure}
+            {projectSettings || (tab ? controls : overviewMenu)}
+          </TouchSheet>
+        )}
+        <View style={{ paddingBottom: 6 }}>
+          {(drag.hint || drag.lifted) && (
+            <View
+              style={{
+                ...row,
+                position: "absolute",
+                left: 6,
+                right: 6,
+                top: 0,
+                bottom: 6,
+              }}
+            >
+              <T bold size={sizes.control} color={colors.accentText}>
+                {!drag.hint
+                  ? "拖到目标位置后松手"
+                  : drag.hint.slot === drag.hint.group.keys.length
+                    ? drag.hint.group.level === "product"
+                      ? "放到末尾"
+                      : "放到最后"
+                    : "放到「" + drag.hint.group.names[drag.hint.slot] + "」前"}
+              </T>
+            </View>
+          )}
+          <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
+            <StatusTabs
+              root={root}
+              tight={compactStatus(width, root.total, fontScale, sizes)}
+              width={width}
+              value={focus}
+              change={(next) => {
+                drag.list.current?.scrollToOffset({
+                  offset: 0,
+                  animated: false,
+                });
+                setFocus(next);
+              }}
+            />
+          </View>
+        </View>
+        {outside && nav.currentHostId && (
+          <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
+            <T flex muted lines={2} size={sizes.secondary}>
+              {agentKey ? "当前会话在 " : "当前工作区在 "}
+              {hostLabel(hosts, nav.currentHostId)}
             </T>
+            <Button
+              small
+              label="定位当前"
+              disabled={prefs.saving}
+              on={() => {
+                const hostScope = nav.currentHostId!;
+                const project = selectedProject(all.children, nav);
+                const next = project ? setProjectVisible(c, project, true) : c;
+                void save({ ...next, hostScope });
+              }}
+            />
           </View>
         )}
-        <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
-          <StatusTabs
-            root={root}
-            tight={compactStatus(width, root.total, fontScale, sizes)}
-            width={width}
-            value={focus}
-            change={(next) => {
-              drag.list.current?.scrollToOffset({ offset: 0, animated: false });
-              setFocus(next);
+        <View
+          style={{ flex: 1, minHeight: 0 }}
+          ref={drag.viewport}
+          onLayout={(event) => measureViewport(event.nativeEvent.layout.height)}
+          collapsable={false}
+        >
+          <FlatList
+            ref={drag.list}
+            initialNumToRender={Math.max(
+              10,
+              Math.ceil(windowHeight / sizes.row),
+            )}
+            onContentSizeChange={(_, height) => {
+              drag.contentHeight(height);
+              measureContent(height);
             }}
-          />
-        </View>
-      </View>
-      {outside && nav.currentHostId && (
-        <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
-          <T flex muted lines={2} size={sizes.secondary}>
-            {agentKey ? "当前会话在 " : "当前工作区在 "}
-            {hostLabel(hosts, nav.currentHostId)}
-          </T>
-          <Button
-            small
-            label="定位当前"
-            disabled={prefs.saving}
-            on={() => {
-              const hostScope = nav.currentHostId!;
-              const project = selectedProject(all.children, nav);
-              const next = project ? setProjectVisible(c, project, true) : c;
-              void save({ ...next, hostScope });
-            }}
-          />
-        </View>
-      )}
-      <View
-        style={{ flex: 1, minHeight: 0 }}
-        ref={drag.viewport}
-        onLayout={(event) => measureViewport(event.nativeEvent.layout.height)}
-        collapsable={false}
-      >
-        <FlatList
-          ref={drag.list}
-          initialNumToRender={Math.max(10, Math.ceil(windowHeight / sizes.row))}
-          onContentSizeChange={(_, height) => {
-            drag.contentHeight(height);
-            measureContent(height);
-          }}
-          onScroll={(event) => drag.onScroll(event.nativeEvent.contentOffset.y)}
-          scrollEventThrottle={16}
-          scrollEnabled={!drag.lifted}
-          ListFooterComponent={
-            <View style={{ paddingBottom: 12 }}>
-              {drag.hint?.group.id === root.key &&
-                drag.hint.slot === root.children.length && (
+            onScroll={(event) =>
+              drag.onScroll(event.nativeEvent.contentOffset.y)
+            }
+            scrollEventThrottle={16}
+            scrollEnabled={!drag.lifted}
+            ListFooterComponent={
+              <View style={{ paddingBottom: 12 }}>
+                {drag.hint?.group.id === root.key &&
+                  drag.hint.slot === root.children.length && (
+                    <View
+                      style={{
+                        height: 2,
+                        borderRadius: 1,
+                        backgroundColor: colors.accent,
+                      }}
+                    />
+                  )}
+                {hiddenCount > 0 && !narrowed && lines.length > 0 && (
                   <View
                     style={{
-                      height: 2,
-                      borderRadius: 1,
-                      backgroundColor: colors.accent,
+                      ...row,
+                      paddingTop: touch ? 3 : 10,
+                      paddingLeft: 2,
                     }}
-                  />
+                  >
+                    <Tool
+                      icon="hidden"
+                      label="管理已隐藏项目"
+                      caption={"已隐藏 " + hiddenCount + " 个项目"}
+                      on={manageProjects}
+                    />
+                  </View>
                 )}
-              {hiddenCount > 0 && !narrowed && lines.length > 0 && (
-                <View
-                  style={{ ...row, paddingTop: touch ? 3 : 10, paddingLeft: 2 }}
+              </View>
+            }
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="handled"
+            data={lines}
+            keyExtractor={(l) => l.n.key}
+            ListHeaderComponent={header}
+            ListEmptyComponent={
+              focus !== "all" ? (
+                <Empty
+                  icon={focus === "need" ? "done" : "agent"}
+                  title={emptyFocus[focus][0]}
+                  hint={emptyFocus[focus][1]}
                 >
-                  <Tool
-                    icon="hidden"
-                    label="管理已隐藏项目"
-                    caption={"已隐藏 " + hiddenCount + " 个项目"}
-                    on={manageProjects}
-                  />
-                </View>
-              )}
-            </View>
-          }
-          style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
-          data={lines}
-          keyExtractor={(l) => l.n.key}
-          ListHeaderComponent={header}
-          ListEmptyComponent={
-            focus !== "all" ? (
-              <Empty
-                icon={focus === "need" ? "done" : "agent"}
-                title={emptyFocus[focus][0]}
-                hint={emptyFocus[focus][1]}
-              >
-                <Button small label="查看全部" on={() => setFocus("all")} />
-              </Empty>
-            ) : (
-              <Empty
-                icon={unavailable || !online ? "host" : "product"}
-                title={
-                  unavailable
-                    ? "所选主机尚未连接"
-                    : !online
-                      ? "等待主机连接"
-                      : hiddenCount
-                        ? "已隐藏全部项目"
-                        : "当前没有可见工作区"
+                  <Button small label="查看全部" on={() => setFocus("all")} />
+                </Empty>
+              ) : (
+                <Empty
+                  icon={unavailable || !online ? "host" : "product"}
+                  title={
+                    unavailable
+                      ? "所选主机尚未连接"
+                      : !online
+                        ? "等待主机连接"
+                        : hiddenCount
+                          ? "已隐藏全部项目"
+                          : "当前没有可见工作区"
+                  }
+                  hint={
+                    unavailable
+                      ? "恢复连接后，这里的项目会自动显示。"
+                      : !online
+                        ? "连接恢复后会自动显示项目和会话。"
+                        : hiddenCount
+                          ? undefined
+                          : "在 Paseo 中打开一个工作区，它会出现在这里。"
+                  }
+                >
+                  {c.hostScope && (
+                    <Button
+                      small
+                      label="查看全部主机"
+                      disabled={prefs.saving}
+                      on={() => void save({ ...c, hostScope: "" })}
+                    />
+                  )}
+                  {!!hiddenCount && (
+                    <Button
+                      label="全部显示"
+                      small
+                      disabled={prefs.saving}
+                      on={() => void save(showAllProjects(c))}
+                    />
+                  )}
+                </Empty>
+              )
+            }
+            renderItem={({ item }) => (
+              <SidebarItem
+                moveRow={(key, slot) => {
+                  const group = groups.get(key);
+                  if (group) drop(group, key, slot);
+                }}
+                line={item}
+                config={c}
+                nav={nav}
+                hosts={hosts}
+                saving={prefs.saving}
+                save={save}
+                edit={edit}
+                manual={manual}
+                picker={picker}
+                pick={pick}
+                target={target}
+                choose={choose}
+                create={create}
+                drag={drag}
+                toggle={
+                  narrowed
+                    ? (key) =>
+                        setClosed((previous) => {
+                          const next = new Set(previous);
+                          if (!next.delete(key)) next.add(key);
+                          return next;
+                        })
+                    : undefined
                 }
-                hint={
-                  unavailable
-                    ? "恢复连接后，这里的项目会自动显示。"
-                    : !online
-                      ? "连接恢复后会自动显示项目和会话。"
-                      : hiddenCount
-                        ? undefined
-                        : "在 Paseo 中打开一个工作区，它会出现在这里。"
+                collapse={(key) =>
+                  setOpened((previous) => {
+                    if (!previous.has(key)) return previous;
+                    const next = new Set(previous);
+                    next.delete(key);
+                    return next;
+                  })
                 }
-              >
-                {c.hostScope && (
-                  <Button
-                    small
-                    label="查看全部主机"
-                    disabled={prefs.saving}
-                    on={() => void save({ ...c, hostScope: "" })}
-                  />
-                )}
-                {!!hiddenCount && (
-                  <Button
-                    label="全部显示"
-                    small
-                    disabled={prefs.saving}
-                    on={() => void save(showAllProjects(c))}
-                  />
-                )}
-              </Empty>
-            )
-          }
-          renderItem={({ item }) => (
-            <SidebarItem
-              moveRow={(key, slot) => {
-                const group = groups.get(key);
-                if (group) drop(group, key, slot);
-              }}
-              line={item}
-              config={c}
-              nav={nav}
-              hosts={hosts}
-              saving={prefs.saving}
-              save={save}
-              edit={edit}
-              manual={manual}
-              picker={picker}
-              pick={pick}
-              target={target}
-              choose={choose}
-              create={create}
-              drag={drag}
-              toggle={
-                narrowed
-                  ? (key) =>
-                      setClosed((previous) => {
-                        const next = new Set(previous);
-                        if (!next.delete(key)) next.add(key);
-                        return next;
-                      })
-                  : undefined
-              }
-              collapse={(key) =>
-                setOpened((previous) => {
-                  if (!previous.has(key)) return previous;
-                  const next = new Set(previous);
-                  next.delete(key);
-                  return next;
-                })
-              }
-            />
-          )}
-        />
+              />
+            )}
+          />
+        </View>
       </View>
-    </View>
+    </Monograms.Provider>
   );
 }

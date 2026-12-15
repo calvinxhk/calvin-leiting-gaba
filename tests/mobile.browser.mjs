@@ -255,7 +255,7 @@ async function checkSidebar(page) {
   await tap(dialog, /^归档工作区 设计系统/);
   await tap(dialog, "确认归档");
   await sidebar.getByRole("tab", { name: "全部 46" }).waitFor();
-  await tap(sidebar, "会话总览");
+  await tap(sidebar, "塔台");
   await page
     .locator("main")
     .getByText("全部主机 · 46", { exact: true })
@@ -328,12 +328,12 @@ for (const engine of [webkit, chromium]) {
       await main.getByText("全部主机 · 49", { exact: true }).waitFor();
       await checkImage(main, 1560, 520);
       await tap(page, "侧边栏");
-      const open = button(sidebar, "打开星港 · 会话总览");
+      const open = button(sidebar, "打开星港 · 塔台");
       await open.waitFor();
       await checkTarget(open);
       assert.equal(
         await sidebar
-          .getByRole("button", { name: "会话总览", exact: true })
+          .getByRole("button", { name: "塔台", exact: true })
           .count(),
         0,
       );

@@ -380,3 +380,40 @@ test("主机和提供方连线保留折叠来源的所有会话，两端总数�
     }
   }
 });
+
+test("没有会话的项目不占雷达扇区，全部为空时仍保留项目", () => {
+  const hosts = [{ serverId: "a", label: "a", status: "online" }];
+  const ref = (hostId, id) => ({ hostId, id, key: hostId + ":" + id });
+  const folder = (id, name) => ({
+    ref: ref("a", id),
+    projectDisplayName: name,
+    directory: "/repo/" + id,
+    labels: [],
+    name: "folder",
+    lastPromptAt: null,
+  });
+  const folders = [folder("busy", "忙"), folder("quiet", "空")];
+  const session = {
+    workspace: folders[0].ref,
+    ref: ref("a", "s"),
+    title: "任务",
+    provider: "A",
+    status: "running",
+    attentionReason: null,
+    requiresAttention: false,
+    lastActivityAt: new Date(now).toISOString(),
+  };
+  const config = schema.parse({});
+  const root = visibleRoot(build(hosts, folders, [session], config), config);
+  assert.equal(root.children.length, 2);
+  assert.deepEqual(
+    radarData(root, now, all).projects.map(({ node }) => node.name),
+    ["忙"],
+  );
+  const empty = visibleRoot(build(hosts, folders, [], config), config);
+  assert.ok(empty.children.length > 0);
+  assert.equal(
+    radarData(empty, now, all).projects.length,
+    empty.children.length,
+  );
+});

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { ActionRow } from "./action-row";
-import { overviewName } from "./design";
+import { overviewName, towerName } from "./design";
 import { Icon, tooltip } from "./icons";
 import type { stageCounts } from "./model";
 import { bannerSky, OrbitMark, Panorama, Wordmark } from "./orbit";
@@ -92,22 +92,25 @@ export function Hero({
       >
         {!pair && <Panorama />}
         <View style={{ ...row, gap: 10 }}>
-          {!slim && <OrbitMark size={36} />}
-          <Wordmark small={slim && (width < 340 || large)} />
+          {!slim && <OrbitMark size={30} />}
+          <Wordmark
+            small={slim || width < 560 || large}
+            name={towerName}
+            tag="TOWER"
+          />
         </View>
-        <View style={{ ...row, gap: 8, maxWidth: pair ? "100%" : "62%" }}>
+        <View style={{ gap: 2, maxWidth: pair ? "100%" : "62%" }}>
+          <T
+            bold
+            size={slim ? sizes.title + 2 : 18}
+            color={fleet.need ? colors.statusWarning : colors.foreground}
+            lines={2}
+          >
+            {fleetLine(fleet)}
+          </T>
           <T muted size={sizes.control} lines={2}>
             {online}
           </T>
-          {!slim && (
-            <T
-              size={sizes.control}
-              color={fleet.need ? colors.statusWarning : colors.foregroundMuted}
-              lines={2}
-            >
-              {"·  " + fleetLine(fleet)}
-            </T>
-          )}
         </View>
         {next && (
           <ActionRow label={"处理下一个 · " + fleet.need} on={next}>
