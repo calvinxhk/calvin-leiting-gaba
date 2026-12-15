@@ -1,203 +1,23 @@
 import React, { useMemo, useRef, useState } from "react";
-import { PanResponder, Platform, View, Pressable } from "react-native";
-import { Button, T, row, useColors, type Palette, useSizes } from "./ui";
-import { Tool } from "./icons";
+import {
+  PanResponder,
+  Platform,
+  View,
+  Pressable,
+  Text,
+  useWindowDimensions,
+} from "react-native";
+import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
+import { cityHit, cityScene, initialAngle, maxZoom, minZoom } from "./city-art";
+import { Icon } from "./icons";
 import type { NodeRow } from "./model";
+import { ink, turn } from "./radar-art";
+import { RadarKey, SignalSymbol, signalLabels } from "./radar-controls";
+import { projectSignals, signals, type RadarProject } from "./radar-data";
+import { ordinal } from "./radar-dial";
+import { ProjectLine } from "./radar-plot";
+import { row, T, type Palette, useSizes, wrap } from "./ui";
 
-type Point = [number, number];
-type XYZ = [number, number, number];
-type Camera = { project: (p: XYZ) => Point; depth: (p: XYZ) => number };
-function camera(
-  width: number,
-  height: number,
-  angle: number,
-  zoom: number,
-  n: number,
-): Camera {
-  const c = Math.cos(angle),
-    s = Math.sin(angle),
-    pitch = 0.56;
-  const depth = ([x, y]: XYZ) => x * s + y * c;
-  const scale =
-    Math.min(width / (n * 1.46 + 0.18), height / (n * 0.82 + 1.32)) * zoom;
-  return {
-    depth,
-    project: ([x, y, z]) => [
-      width / 2 + scale * (x * c - y * s),
-      height * 0.535 + scale * (depth([x, y, z]) * pitch - z * 0.83 + 0.16),
-    ],
-  };
-}
-// Project the two edge vectors of a plane as columns of an affine matrix.
-function Plane({
-  cam,
-  p,
-  u,
-  v,
-  color,
-  opacity = 1,
-  border,
-}: {
-  cam: Camera;
-  p: XYZ;
-  u: XYZ;
-  v: XYZ;
-  color: string;
-  opacity?: number;
-  border?: string;
-}) {
-  const [x, y] = cam.project(p);
-  const plus = ([a, b, c]: XYZ) => cam.project([p[0] + a, p[1] + b, p[2] + c]);
-  const [x1, y1] = plus(u),
-    [x2, y2] = plus(v);
-  const w = Math.hypot(x1 - x, y1 - y),
-    h = Math.hypot(x2 - x, y2 - y);
-  if (w < 0.01 || h < 0.01) return null;
-  const a = (x1 - x) / w,
-    b = (y1 - y) / w,
-    c = (x2 - x) / h,
-    d = (y2 - y) / h;
-  const matrix =
-    Platform.OS === "web"
-      ? [a, b, c, d, 0, 0]
-      : [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        position: "absolute",
-        width: w + 0.4,
-        height: h + 0.4,
-        left: (x1 + x2 - w) / 2,
-        top: (y1 + y2 - h) / 2,
-        backgroundColor: color,
-        opacity,
-        borderWidth: border ? 1 : 0,
-        borderColor: border,
-        transform: [{ matrix }],
-      }}
-    />
-  );
-}
-function Box({
-  cam,
-  p,
-  size,
-  height,
-  color,
-  light = false,
-}: {
-  cam: Camera;
-  p: XYZ;
-  size: number;
-  height: number;
-  color: string;
-  light?: boolean;
-}) {
-  const [x, y, z] = p,
-    r = size / 2;
-  const fx = cam.depth([1, 0, 0]) >= 0 ? 1 : -1,
-    fy = cam.depth([0, 1, 0]) >= 0 ? 1 : -1;
-  const f1: XYZ = [x + fx * r, y - r, z],
-    f2: XYZ = [x - r, y + fy * r, z];
-  const top: XYZ = [x - r, y - r, z + height],
-    dx: XYZ = [size, 0, 0],
-    dy: XYZ = [0, size, 0],
-    up: XYZ = [0, 0, height];
-  const colors = useColors();
-  const sizes = useSizes();
-  const roof: XYZ = [x - r * 0.68, y - r * 0.68, z + height];
-  return (
-    <>
-      <Plane cam={cam} p={f1} u={dy} v={up} color={color} />
-      <Plane
-        cam={cam}
-        p={f1}
-        u={dy}
-        v={up}
-        color={colors.surface0}
-        opacity={0.48}
-      />
-      <Plane cam={cam} p={f2} u={dx} v={up} color={color} />
-      <Plane
-        cam={cam}
-        p={f2}
-        u={dx}
-        v={up}
-        color={colors.surface0}
-        opacity={0.2}
-      />
-      <Plane
-        cam={cam}
-        p={top}
-        u={dx}
-        v={dy}
-        color={color}
-        border={light ? colors.foreground : undefined}
-      />
-      {light && height > 0.25 && (
-        <>
-          <Plane
-            cam={cam}
-            p={roof}
-            u={[size * 0.68, 0, 0]}
-            v={[0, size * 0.68, 0]}
-            color={colors.surface0}
-            opacity={0.16}
-          />
-          <Plane
-            cam={cam}
-            p={[x - r * 0.56, y - r * 0.56, z + height]}
-            u={[size * 0.56, 0, 0]}
-            v={[0, size * 0.56, 0]}
-            color={color}
-          />
-          <Plane
-            cam={cam}
-            p={[x - r * 0.38, y - r * 0.38, z + height]}
-            u={[size * 0.18, 0, 0]}
-            v={[0, size * 0.18, 0]}
-            color={colors.foreground}
-            opacity={0.52}
-          />
-        </>
-      )}
-      {light &&
-        height > 0.18 &&
-        Array.from(
-          { length: Math.max(1, Math.floor(height / 0.1)) },
-          (_, i) => (0.086 * (i + 1)) / height,
-        ).map((t) => (
-          <React.Fragment key={t}>
-            <Plane
-              cam={cam}
-              p={[f1[0], f1[1], z + height * t]}
-              u={dy}
-              v={[0, 0, 0.012]}
-              color={colors.surface0}
-              opacity={0.45}
-            />
-            <Plane
-              cam={cam}
-              p={[f2[0], f2[1], z + height * t]}
-              u={dx}
-              v={[0, 0, 0.012]}
-              color={colors.surface0}
-              opacity={0.36}
-            />
-            <Plane
-              cam={cam}
-              p={[x - r * 0.76, y + fy * r, z + height * t - 0.02]}
-              u={[size * 0.19, 0, 0]}
-              v={[0, 0, 0.012]}
-              color={colors.foreground}
-              opacity={0.67}
-            />
-          </React.Fragment>
-        ))}
-    </>
-  );
-}
 export function series(n: NodeRow, c: Palette) {
   return [
     { name: "执行中", count: n.counts.running, color: c.statusSuccess },
@@ -214,267 +34,320 @@ export function series(n: NodeRow, c: Palette) {
     },
   ];
 }
-const initial = 0.65;
-export function City({
-  products,
+
+type Props = {
+  projects: RadarProject[];
+  width: number;
+  focus: string;
+  paged: boolean;
+  select: (key: string) => void;
+  hover: string;
+  peek: (key: string) => void;
+};
+
+function Viewport({
+  projects,
+  width,
+  height,
+  scopeLabel,
   focus,
   select,
-  height,
-}: {
-  products: NodeRow[];
-  focus: string;
-  select: (key: string) => void;
-  height: number;
-}) {
+  hover,
+  peek,
+}: Props & { height: number; scopeLabel: string }) {
   const sizes = useSizes();
-  const c = useColors(),
-    [width, setWidth] = useState(0),
-    [angle, rotate] = useState(initial),
-    [zoom, scale] = useState(1);
-  const start = useRef(initial),
-    rotation = useRef(angle);
+  const { fontScale } = useWindowDimensions();
+  const [angle, rotate] = useState(initialAngle);
+  const [zoom, scale] = useState(100);
+  const start = useRef(initialAngle);
+  const rotation = useRef(angle);
+  const moved = useRef(false);
   rotation.current = angle;
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_, g) =>
-          Math.abs(g.dx) > 7 && Math.abs(g.dx) > Math.abs(g.dy),
+        onStartShouldSetPanResponderCapture: () => {
+          moved.current = false;
+          return false;
+        },
+        onMoveShouldSetPanResponderCapture: (_, gesture) =>
+          Math.abs(gesture.dx) > 7 &&
+          Math.abs(gesture.dx) > Math.abs(gesture.dy),
         onPanResponderGrant: () => {
+          moved.current = true;
           start.current = rotation.current;
         },
-        onPanResponderMove: (_, g) => rotate(start.current + g.dx * 0.009),
+        onPanResponderMove: (_, gesture) => {
+          if (Number.isFinite(gesture.dx))
+            rotate((start.current + gesture.dx * 0.009) % turn);
+        },
       }),
     [],
   );
-  const n = Math.ceil(Math.sqrt(products.length)) || 1;
-  const cam = camera(width, height, angle, zoom, n);
-  const peak = Math.max(
-    1,
-    ...products.flatMap((p) => series(p, c).map((t) => t.count)),
+  const scene = useMemo(
+    () => cityScene(projects, width, height, angle, zoom, hover || focus),
+    [projects, width, height, angle, zoom, hover, focus],
   );
-  const cells = products
-    .map((product, i) => {
-      const cols = Math.min(n, products.length - Math.floor(i / n) * n);
-      const x = (i % n) - (cols - 1) / 2,
-        y = Math.floor(i / n) - (Math.ceil(products.length / n) - 1) / 2;
-      return { product, x, y, i, depth: cam.depth([x, y, 0]) };
-    })
-    .sort((a, b) => a.depth - b.depth);
-  const span = Math.min(110, Math.max(50, width / (n * 1.75)));
+  if (!scene) return null;
+  const hit = (x: number, y: number) =>
+    projects[cityHit(scene.tiles, x, y)]?.node.key ?? "";
+  const degrees = ((Math.round((angle * 180) / Math.PI) % 360) + 360) % 360;
+  const font = Math.min(18, Math.max(11, Math.floor(scene.scale * 0.14)));
+  return (
+    <View style={{ width, gap: 4 }}>
+      <View style={{ ...wrap, rowGap: 2, justifyContent: "space-between" }}>
+        <T size={sizes.secondary} bold color={ink.trace} tabular>
+          {scopeLabel}
+        </T>
+        {width >= 245 * fontScale && (
+          <T size={sizes.secondary} color={ink.soft}>
+            {width < 310 * fontScale
+              ? "拖动旋转"
+              : focus
+                ? "拖动旋转 · 再点取消"
+                : "拖动旋转 · 点选项目"}
+          </T>
+        )}
+        <T size={sizes.secondary} color={ink.paper} tabular>
+          {degrees}° · {zoom}%
+        </T>
+      </View>
+      <View {...pan.panHandlers}>
+        <Pressable
+          accessible={false}
+          focusable={false}
+          onPress={({ nativeEvent }) => {
+            if (moved.current) return;
+            const event = nativeEvent as typeof nativeEvent & {
+              offsetX?: number;
+              offsetY?: number;
+            };
+            const key = hit(
+              event.locationX ?? event.offsetX ?? NaN,
+              event.locationY ?? event.offsetY ?? NaN,
+            );
+            peek("");
+            if (key || focus) select(key);
+          }}
+          onPointerMove={({ nativeEvent }) => {
+            if (
+              Platform.OS === "web" &&
+              nativeEvent.pointerType === "mouse" &&
+              !nativeEvent.buttons
+            )
+              peek(hit(nativeEvent.offsetX, nativeEvent.offsetY));
+          }}
+          onHoverOut={() => peek("")}
+          style={({ pressed }) => ({
+            width,
+            height,
+            overflow: "hidden",
+            borderRadius: 12,
+            cursor: "pointer",
+            opacity: pressed ? 0.85 : 1,
+            ...(Platform.OS === "web" ? { touchAction: "pan-y" } : {}),
+          })}
+        >
+          <View
+            pointerEvents="none"
+            accessible={false}
+            style={{ position: "absolute", left: 0, top: 0 }}
+          >
+            <Graphic
+              icon={{ svg: scene.svg }}
+              size={scene.size}
+              color={ink.trace}
+            />
+            {scene.tiles.map(({ index, roof }) => (
+              <Text
+                key={index}
+                accessible={false}
+                allowFontScaling={false}
+                style={{
+                  position: "absolute",
+                  left: roof.x - 18,
+                  top: roof.y - 12,
+                  width: 36,
+                  height: 24,
+                  textAlign: "center",
+                  lineHeight: 24,
+                  color: projects[index].node.total ? ink.background : ink.soft,
+                  fontWeight: "700",
+                  fontSize: font,
+                  fontVariant: ["tabular-nums"],
+                  includeFontPadding: false,
+                }}
+              >
+                {ordinal(index)}
+              </Text>
+            ))}
+          </View>
+        </Pressable>
+      </View>
+      <View
+        style={{
+          ...wrap,
+          gap: 0,
+          borderRadius: 10,
+          backgroundColor: ink.panel,
+          justifyContent: "space-evenly",
+        }}
+      >
+        <RadarKey
+          label="向左旋转"
+          active={false}
+          on={() => rotate((angle - 0.35) % turn)}
+        >
+          <Icon name="rotateLeft" color={ink.paper} />
+        </RadarKey>
+        <RadarKey
+          label="向右旋转"
+          active={false}
+          on={() => rotate((angle + 0.35) % turn)}
+        >
+          <Icon name="rotateRight" color={ink.paper} />
+        </RadarKey>
+        <View style={{ width: 1, height: 16, backgroundColor: ink.edge }} />
+        <RadarKey
+          label="缩小"
+          active={false}
+          disabled={zoom <= minZoom}
+          on={() => scale(Math.max(minZoom, zoom - 10))}
+        >
+          <Icon name="zoomOut" color={ink.paper} />
+        </RadarKey>
+        <RadarKey
+          label="放大"
+          active={false}
+          disabled={zoom >= maxZoom}
+          on={() => scale(Math.min(maxZoom, zoom + 10))}
+        >
+          <Icon name="zoomIn" color={ink.paper} />
+        </RadarKey>
+        <View style={{ width: 1, height: 16, backgroundColor: ink.edge }} />
+        <RadarKey
+          label="复位"
+          active={false}
+          on={() => {
+            rotate(initialAngle);
+            scale(100);
+          }}
+        >
+          <T size={sizes.control} color={ink.trace} bold>
+            复位
+          </T>
+        </RadarKey>
+      </View>
+    </View>
+  );
+}
+
+export function City(props: Props) {
+  const { projects, width, focus, select, hover, peek, paged } = props;
+  const sizes = useSizes();
+  const { height, fontScale } = useWindowDimensions();
+  const wide = width >= 560 * Math.max(1, fontScale);
+  const tile =
+    !wide && projects.length > 1 && width >= 245 * Math.max(1, fontScale);
+  const plotWidth = wide ? Math.floor(width * 0.57) : width;
+  const plotHeight = Math.floor(
+    wide
+      ? Math.min(490, Math.max(266, plotWidth * 0.81))
+      : Math.min(
+          330,
+          plotWidth * 0.74,
+          sizes.finger ? Math.max(158, height * 0.245 - (paged ? 24 : 0)) : 315,
+        ),
+  );
+  if (!projects.length)
+    return (
+      <View style={{ paddingVertical: 32, alignItems: "center" }}>
+        <T color={ink.soft} lines={2}>
+          当前条件下没有项目，试试其他筛选条件。
+        </T>
+      </View>
+    );
+  const scope = projects.find(({ node }) => node.key === focus);
+  const group = scope ? [scope] : projects;
+  const tight = width < 315 * fontScale;
+  const legendSize = tight ? Math.min(12, sizes.secondary) : sizes.secondary;
+  const counts = group.map(({ node }) => projectSignals(node));
+  const total = group.reduce((sum, { node }) => sum + node.total, 0);
+  const scopeLabel =
+    (scope ? "已选" : paged ? "本组" : "合计") + " " + total + " 个会话";
   return (
     <View
       style={{
-        height,
-        overflow: "hidden",
-        borderRadius: 16,
-        backgroundColor: c.surface1,
-        borderWidth: 1,
-        borderColor: c.border,
+        flexDirection: wide ? "row" : "column",
+        gap: wide ? 16 : 8,
+        alignItems: "center",
       }}
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      {...pan.panHandlers}
     >
-      {!!width && (
-        <>
-          <View
-            pointerEvents="none"
-            style={{ position: "absolute", top: 0, left: 0 }}
-          >
-            {[1, 0.82, 0.66, 0.5, 0.34].map((r) => (
-              <View
-                key={r}
-                style={{
-                  position: "absolute",
-                  left: (width * (1 - r)) / 2,
-                  top: height * (0.56 - r * 0.42),
-                  width: width * r,
-                  height: height * r * 0.84,
-                  borderRadius: 9999,
-                  backgroundColor: c.accent,
-                  opacity: 0.031,
-                }}
-              />
-            ))}
-            {Array.from({ length: 29 }, (_, i) => (
-              <React.Fragment key={i}>
-                <Plane
-                  cam={cam}
-                  p={[(i - 14) * 0.32, -5, -0.08]}
-                  u={[0, 10, 0]}
-                  v={[0.004, 0, 0]}
-                  color={c.foregroundMuted}
-                  opacity={0.15}
-                />
-                <Plane
-                  cam={cam}
-                  p={[-5, (i - 14) * 0.32, -0.08]}
-                  u={[10, 0, 0]}
-                  v={[0, 0.004, 0]}
-                  color={c.foregroundMuted}
-                  opacity={0.15}
-                />
-              </React.Fragment>
-            ))}
-            {cells.map(({ product: p, x, y }) => {
-              const on = p.key === focus;
-              return (
-                <React.Fragment key={p.key}>
-                  <Plane
-                    cam={cam}
-                    p={[x - 0.4, y - 0.4, -0.09]}
-                    u={[0.87, 0, 0]}
-                    v={[0, 0.87, 0]}
-                    color={c.surface0}
-                    opacity={0.64}
-                  />
-                  <Plane
-                    cam={cam}
-                    p={[x - 0.44, y - 0.44, -0.06]}
-                    u={[0.94, 0, 0]}
-                    v={[0, 0.94, 0]}
-                    color={on ? c.accent : c.foregroundMuted}
-                    opacity={on ? 0.19 : 0.1}
-                  />
-                  <Box
-                    cam={cam}
-                    p={[x, y, 0]}
-                    size={0.86}
-                    height={0.05}
-                    color={on ? c.accent : c.border}
-                  />
-                  <Box
-                    cam={cam}
-                    p={[x, y, 0.05]}
-                    size={0.82}
-                    height={0.045}
-                    color={c.surface2}
-                  />
-                  <Plane
-                    cam={cam}
-                    p={[x - 0.4, y - 0.003, 0.095]}
-                    u={[0.8, 0, 0]}
-                    v={[0, 0.006, 0]}
-                    color={c.foregroundMuted}
-                    opacity={0.6}
-                  />
-                  <Plane
-                    cam={cam}
-                    p={[x - 0.003, y - 0.4, 0.095]}
-                    u={[0.006, 0, 0]}
-                    v={[0, 0.8, 0]}
-                    color={c.foregroundMuted}
-                    opacity={0.6}
-                  />
-                  {series(p, c)
-                    .map((s, i) => ({
-                      ...s,
-                      pos: [
-                        x + ((i % 2) - 0.5) * 0.36,
-                        y + (Math.floor(i / 2) - 0.5) * 0.36,
-                        0.095,
-                      ] as XYZ,
-                    }))
-                    .sort((a, b) => cam.depth(a.pos) - cam.depth(b.pos))
-                    .map((s) => (
-                      <Box
-                        key={s.name}
-                        cam={cam}
-                        p={s.pos}
-                        size={0.29}
-                        height={
-                          s.count ? 0.08 + (0.57 * s.count) / peak : 0.009
-                        }
-                        color={s.count ? s.color : c.border}
-                        light={s.count > 0}
-                      />
-                    ))}
-                </React.Fragment>
-              );
-            })}
-          </View>
-          {cells.map(({ product: p, x, y }) => {
-            const [left, top] = cam.project([x, y, 0.06]),
-              on = p.key === focus;
+      <Viewport
+        {...props}
+        width={plotWidth}
+        height={plotHeight}
+        scopeLabel={scopeLabel}
+      />
+      <View
+        style={{
+          width: wide ? undefined : "100%",
+          flex: wide ? 1 : undefined,
+          minWidth: 0,
+          gap: 7,
+        }}
+      >
+        <View
+          style={{
+            ...wrap,
+            justifyContent: "center",
+            columnGap: tight ? 5 : 10,
+            rowGap: 3,
+          }}
+        >
+          {!total && (
+            <T color={ink.soft} size={sizes.secondary}>
+              暂无会话，空底座表示 0
+            </T>
+          )}
+          {signals.map((kind) => {
+            const amount = counts.reduce((sum, item) => sum + item[kind], 0);
+            if (!amount) return null;
             return (
-              <Pressable
-                key={p.key}
-                accessibilityLabel={"查看项目 " + p.name}
-                accessibilityRole="button"
-                onPress={() => select(p.key)}
-                style={{
-                  position: "absolute",
-                  width: span,
-                  height: span * 1.25,
-                  left: left - span / 2,
-                  top: top - span * 0.87,
-                  justifyContent: "flex-end",
-                  alignItems: "center",
-                }}
-              >
-                <View
-                  style={{
-                    paddingHorizontal: 7,
-                    paddingVertical: 3,
-                    maxWidth: span,
-                    borderRadius: 8,
-                    backgroundColor: on ? c.accent : c.surface0,
-                    borderWidth: 1,
-                    borderColor: on ? c.accent : c.border,
-                  }}
-                >
-                  <T
-                    size={sizes.secondary}
-                    bold
-                    color={on ? c.accentForeground : c.foreground}
-                  >
-                    {p.name}
-                  </T>
-                </View>
-              </Pressable>
+              <View key={kind} style={{ ...row, gap: tight ? 2 : 3 }}>
+                <SignalSymbol kind={kind} />
+                <T color={ink.soft} size={legendSize}>
+                  {signalLabels[kind]}
+                </T>
+                <T tabular bold color={ink.paper} size={legendSize}>
+                  {amount}
+                </T>
+              </View>
             );
           })}
-        </>
-      )}
-      <View style={{ position: "absolute", left: 14, top: 12 }}>
-        <T size={10} bold muted>
-          会话分布
-        </T>
-      </View>
-      <View style={{ ...row, position: "absolute", top: 10, right: 14 }}>
-        <T muted size={sizes.secondary}>
-          {Math.round(((((angle * 180) / Math.PI) % 360) + 360) % 360)}° ·{" "}
-          {Math.round(zoom * 100)}%
-        </T>
-      </View>
-      <View style={{ ...row, position: "absolute", bottom: 10, right: 10 }}>
-        <Tool
-          icon="rotateLeft"
-          label="向左旋转"
-          on={() => rotate(angle - 0.35)}
-        />
-        <Tool
-          icon="rotateRight"
-          label="向右旋转"
-          on={() => rotate(angle + 0.35)}
-        />
-        <Tool
-          icon="zoomOut"
-          label="缩小"
-          on={() => scale(Math.max(0.6, zoom - 0.15))}
-        />
-        <Tool
-          icon="zoomIn"
-          label="放大"
-          on={() => scale(Math.min(1.55, zoom + 0.15))}
-        />
-        <Button
-          small
-          label="复位"
-          on={() => {
-            rotate(initial);
-            scale(1);
+        </View>
+        <View
+          style={{
+            flexDirection: tile ? "row" : "column",
+            flexWrap: tile ? "wrap" : "nowrap",
+            justifyContent: "space-between",
+            rowGap: 5,
           }}
-        />
+        >
+          {projects.map((project, index) => (
+            <ProjectLine
+              key={project.node.key}
+              project={project}
+              index={index}
+              tile={tile}
+              detailed={wide && projects.length <= 6 && width >= 720}
+              active={focus === project.node.key}
+              highlighted={hover === project.node.key}
+              on={() => select(project.node.key)}
+              hover={peek}
+            />
+          ))}
+        </View>
       </View>
     </View>
   );

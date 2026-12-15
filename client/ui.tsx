@@ -235,7 +235,7 @@ export function Input({
   );
 }
 export function tone(c: Palette, s: State) {
-  return s === "permission"
+  return s === "input" || s === "permission"
     ? c.statusWarning
     : s === "error"
       ? c.statusDanger
@@ -333,7 +333,7 @@ export function Lamp({ state, size }: { state: State; size?: number }) {
   const sizes = useSizes();
   const box = size ?? sizes.lamp;
   const color =
-    state === "permission"
+    state === "input" || state === "permission"
       ? c.lampWarning
       : state === "error"
         ? c.lampDanger
@@ -371,7 +371,7 @@ export function Lamp({ state, size }: { state: State; size?: number }) {
         }}
       />
     );
-  if (state === "permission" || state === "error")
+  if (state === "input" || state === "permission" || state === "error")
     return (
       <View accessible={false} style={frame}>
         <View
@@ -428,9 +428,6 @@ export function Lamp({ state, size }: { state: State; size?: number }) {
 export type Segment<Value extends string> = {
   value: Value;
   label: string;
-  count?: number;
-  // Colour of the count while it is above zero, such as waiting sessions.
-  alert?: string;
 };
 export function Segmented<Value extends string>({
   label,
@@ -438,15 +435,12 @@ export function Segmented<Value extends string>({
   value,
   change,
   disabled = false,
-  stacked = false,
 }: {
   label: string;
   options: readonly Segment<Value>[];
   value: Value | undefined;
   change: (next: Value) => void;
   disabled?: boolean;
-  // In a narrow sidebar the count sits above its label so neither is cut.
-  stacked?: boolean;
 }) {
   const c = useColors();
   const sizes = useSizes();
@@ -469,15 +463,11 @@ export function Segmented<Value extends string>({
     >
       {options.map((option) => {
         const selected = option.value === value;
-        const lit = option.count !== undefined && option.count > 0;
         return (
           <Pressable
             key={option.value}
             accessibilityRole="tab"
-            accessibilityLabel={
-              option.label +
-              (option.count === undefined ? "" : " " + option.count)
-            }
+            accessibilityLabel={option.label}
             accessibilityState={{ selected, disabled }}
             // React Native Web reads the ARIA prop, native the state above.
             aria-selected={selected}
@@ -490,14 +480,12 @@ export function Segmented<Value extends string>({
             style={({ pressed }) => ({
               flexGrow: 1,
               flexShrink: 1,
-              flexBasis: stacked || touch ? 0 : "auto",
-              flexDirection: stacked ? "column-reverse" : "row",
+              flexBasis: touch ? 0 : "auto",
+              flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              gap: stacked ? 0 : 4,
               minHeight: touch ? sizes.hit : sizes.hit - 4,
-              paddingVertical: stacked ? 3 : 0,
-              paddingHorizontal: stacked || touch ? 2 : 6,
+              paddingHorizontal: touch ? 2 : 6,
               borderRadius: sizes.radius,
               borderWidth: 1,
               borderColor:
@@ -516,7 +504,7 @@ export function Segmented<Value extends string>({
             })}
           >
             <T
-              size={stacked ? sizes.secondary : sizes.control}
+              size={sizes.control}
               bold={selected}
               color={
                 selected
@@ -528,22 +516,6 @@ export function Segmented<Value extends string>({
             >
               {option.label}
             </T>
-            {option.count !== undefined && (
-              <T
-                tabular
-                size={stacked ? sizes.title : sizes.secondary}
-                bold={stacked || (lit && !!option.alert)}
-                color={
-                  lit && option.alert
-                    ? option.alert
-                    : selected
-                      ? c.foreground
-                      : c.foregroundMuted
-                }
-              >
-                {option.count}
-              </T>
-            )}
           </Pressable>
         );
       })}

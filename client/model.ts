@@ -4,8 +4,10 @@ import type {
 } from "@getpaseo/plugin";
 import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import { z } from "zod";
+import type { Activity } from "./activity";
 
 export const states = {
+  input: "待回答",
   permission: "待授权",
   error: "异常",
   running: "执行中",
@@ -137,7 +139,7 @@ export type A = Pick<
   | "currentModeId"
   | "backgroundWork"
   | "cwd"
->;
+> & { activity?: Activity };
 export type Host = PluginHostSummary;
 export function hostLabel(hosts: readonly Host[], id: string) {
   const host = hosts.find((item) => item.serverId === id);
@@ -154,17 +156,29 @@ export function hostLabel(hosts: readonly Host[], id: string) {
     length++;
   return host.label + " · " + id.slice(-length);
 }
-export function classify(a: A): State {
-  if (a.attentionReason === "permission" && a.requiresAttention)
+// Reading a notification clears attentionReason, but neither answers an
+// outstanding question nor undoes an already finished turn.
+export function classify(agent: A): State {
+  if (agent.status === "closed") return "closed";
+  const { activity, attentionReason } = agent;
+  if (activity?.request === "question") return "input";
+  if (activity?.request || attentionReason === "permission")
     return "permission";
   if (
-    a.status === "error" ||
-    (a.attentionReason === "error" && a.requiresAttention)
+    agent.status === "error" ||
+    (attentionReason === "error" && agent.requiresAttention)
   )
     return "error";
-  if (a.status === "running" || a.status === "initializing") return "running";
-  if (a.status === "closed") return "closed";
-  return a.attentionReason === "finished" ? "finished" : "idle";
+  if (
+    agent.status === "running" ||
+    agent.status === "initializing" ||
+    (activity?.working ?? agent.backgroundWork?.count > 0)
+  )
+    return "running";
+  return attentionReason === "finished" ||
+    (agent.status === "idle" && activity?.hasPrompt)
+    ? "finished"
+    : "idle";
 }
 export function product(w: W, c: Config) {
   // A workspace name can be a prompt. Never promote it to a project name.
@@ -173,7 +187,10 @@ export function product(w: W, c: Config) {
   );
 }
 export const title = (a: A) => a.title?.trim() || a.ref.id;
-export const folderTitle = (w: W) => w.title?.trim() || w.name || w.directory;
+// A workspace title can legitimately equal a session, project or branch.
+// Keep the host's title stable as sessions and branches change.
+export const folderTitle = (workspace: W) =>
+  workspace.title?.trim() || workspace.name?.trim() || workspace.directory;
 export type NodeRow = {
   key: string;
   name: string;
@@ -193,27 +210,13 @@ export function shortWorkspaceId(id: string) {
   return id.length > 10 ? id.slice(-6) : id;
 }
 
-// Paseo can use the first prompt as the workspace title. Prefer a distinct
-// folder label in the workspace picker when that prompt is already a session.
-export function workspaceLabel(workspace: W, matchesSession: boolean) {
-  const label = folderTitle(workspace);
-  if (!matchesSession) return label;
-  const basename = workspace.directory.split(/[\\/]/).filter(Boolean).pop();
-  return (
-    [workspace.name?.trim(), basename].find(
-      (value) => value && value !== label,
-    ) || "工作区"
-  );
-}
-
 // Keep the actual workspace even when several workspaces share a collection.
 export function sessionLocation(session: NodeRow, config: Config) {
   const workspace = session.w!;
-  const label = folderTitle(workspace);
   return {
     group: product(workspace, config),
     project: workspace.projectDisplayName?.trim() || "",
-    workspace: workspaceLabel(workspace, label === session.name),
+    workspace: folderTitle(workspace),
     directory: workspace.directory,
     branch: workspace.branch,
   };
@@ -226,6 +229,7 @@ function row(key: string, name: string, level: Level): NodeRow {
     level,
     children: [],
     counts: {
+      input: 0,
       running: 0,
       error: 0,
       idle: 0,
@@ -398,7 +402,7 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
       item.counts[st] = 1;
       item.total = 1;
       item.time = Date.parse(a.lastActivityAt) || 0;
-      item.need = +(st === "permission" || st === "error");
+      item.need = +(st === "input" || st === "permission" || st === "error");
     }
   }
   summarize(root, c);

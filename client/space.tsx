@@ -102,8 +102,8 @@ export function Space({ nav }: { nav: Nav }) {
       pick={(name) => change({ ...allFilters, status: name })}
       next={waiting?.a ? () => nav.agent(waiting.a!) : undefined}
       gauges={[
-        { name: "待处理", label: "等你拍板", count: root.need, loud: true },
         { name: "执行中", label: "在干活", count: root.counts.running },
+        { name: "待处理", label: "等你拍板", count: root.need, loud: true },
         { name: "本轮结束", label: "收工", count: root.counts.finished },
         {
           name: "空闲 / 关闭",
@@ -264,9 +264,9 @@ export function Space({ nav }: { nav: Nav }) {
               <T muted size={sizes.secondary} lines={3}>
                 {phone
                   ? state === "待处理"
-                    ? "等待授权或出现异常的会话"
-                    : "收工表示本轮结束，任务可能仍需跟进。"
-                  : "等你拍板含待授权和异常。收工只说明这一轮结束，不代表任务已交付。"}
+                    ? "等待回答、确认或处理异常的会话"
+                    : "本轮已结束，读过仍保留。任务可能还需跟进。"
+                  : "等你拍板包含待回答、待确认和异常。收工表示本轮已结束，读过仍保留。"}
               </T>
             )}
           </View>

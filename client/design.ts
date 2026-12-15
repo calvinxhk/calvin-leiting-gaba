@@ -63,10 +63,10 @@ export function stackStatus(
   sizes: Sizes,
 ) {
   if (!width) return false;
-  if (!sizes.finger) return width < 272;
+  if (!sizes.finger && width < 272) return true;
   const digits = String(Math.max(0, total)).length;
   const textWidth = 2 * sizes.control + digits * sizes.secondary * 0.65;
-  return width < 30 + 4 * (12 + textWidth * fontScale);
+  return width < 26 + 4 * (19 + textWidth * fontScale);
 }
 
 export const icons = {

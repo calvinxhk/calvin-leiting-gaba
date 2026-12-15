@@ -75,16 +75,30 @@ for (let i = 0; i < 6; i++)
     });
     for (let j = 0; j < 1 + ((i * 2 + h + 3) % 5); j++) {
       const k = (i * 3 + h * 2 + j) % 10;
+      // A question remains open after a read clears the attention flag.
+      const question = i === 4 && h === 1 && j === 0;
       agents.push({
         ref: ref("agent", hostId, "session" + suffix + "-" + j),
         workspace,
         title: titles[(i + h * 4 + j) % titles.length],
         provider: j % 2 ? "Claude" : "Codex",
         model: j % 2 ? "Sonnet" : "GPT",
-        status: k < 4 ? "running" : k === 8 ? "error" : "idle",
-        attentionReason:
-          k === 4 ? "permission" : k > 4 && k < 8 ? "finished" : null,
-        requiresAttention: k >= 4 && k <= 7,
+        status: k < 4 || question ? "running" : k === 8 ? "error" : "idle",
+        attentionReason: question
+          ? null
+          : k === 4
+            ? "permission"
+            : k > 5 && k < 8
+              ? "finished"
+              : null,
+        requiresAttention: !question && (k === 4 || k === 6 || k === 7),
+        lastUserMessageAt:
+          k === 9 ? null : new Date(sampleTime - 86400000).toISOString(),
+        pendingPermissions: question
+          ? [{ kind: "question" }]
+          : k === 4
+            ? [{ kind: "tool" }]
+            : [],
         backgroundWork: { count: 0 },
         parentAgentId: j === 3 ? "parent" : null,
         cwd: directory,
@@ -110,13 +124,19 @@ export function flip() {
   );
   emit();
 }
+// The first two steps change only the live directory. The compact plugin
+// snapshot stays running and read until the third step ends the turn.
+let step = 0;
 export function change() {
-  agents = agents.map((a, i) =>
-    i
-      ? a
+  step = (step + 1) % 4;
+  agents = agents.map((agent, index) =>
+    index
+      ? agent
       : {
-          ...a,
-          status: a.status === "running" ? "idle" : "running",
+          ...agent,
+          status: step === 3 ? "idle" : "running",
+          pendingPermissions: step === 1 ? [{ kind: "question" }] : [],
+          requiresAttention: false,
           attentionReason: null,
         },
   );
@@ -245,6 +265,7 @@ export function getPaseoClient(hostId) {
                   status: prompt ? "running" : "idle",
                   attentionReason: null,
                   requiresAttention: false,
+                  lastUserMessageAt: prompt ? createdAt : null,
                   backgroundWork: { count: 0 },
                   cwd: workspace.directory,
                   createdAt,
@@ -259,6 +280,25 @@ export function getPaseoClient(hostId) {
       },
     },
     agents: {
+      async list() {
+        const snapshot = () => ({
+          entries: agents
+            .filter((agent) => agent.ref.hostId === hostId)
+            .map((agent) => ({ agent: { ...agent, id: agent.ref.id } })),
+          pageInfo: { nextCursor: null },
+        });
+        return {
+          ...snapshot(),
+          subscription: {
+            subscribe(observer) {
+              const sync = () => observer.snapshot(snapshot());
+              sync();
+              return subscribe(sync);
+            },
+            async release() {},
+          },
+        };
+      },
       ref(id) {
         return {
           async archive() {
