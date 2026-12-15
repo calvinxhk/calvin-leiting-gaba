@@ -540,3 +540,90 @@ test("超宽窗口的雷达和主机连线共用项目，高亮跨图联动", as
   await cell.waitFor();
   assert.equal(await amounts(), 49);
 });
+for (const engine of [chromium, webkit]) {
+  test(
+    engine.name() +
+      " 只有在干和等你有任务时才动，减弱动态效果时可直接点静态角色筛选",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+        reducedMotion: "no-preference",
+      });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.setDefaultTimeout(5000);
+      await page.goto(preview);
+      await tap(page, "侧边栏");
+      const sidebar = page.locator("aside");
+      const strip = sidebar.getByRole("tablist", { name: "按状态筛选会话" });
+      const tabs = strip.getByRole("tab");
+      await tabs.nth(3).waitFor();
+      const actor = (index) => tabs.nth(index).locator("svg").first();
+      const waitForMotion = (active, previous) =>
+        page.waitForFunction(
+          ({ active, previous }) => {
+            const frames = [
+              ...document.querySelectorAll('aside [role="tab"]'),
+            ].map((tab) =>
+              [...tab.querySelectorAll("div")]
+                .map((node) => node.style.transform)
+                .filter(Boolean)
+                .join("|"),
+            );
+            if (frames.length !== 4 || frames[0] || frames[3]) return false;
+            if (!active) return !frames[1] && !frames[2];
+            return frames[1] &&
+              frames[2] &&
+              (!previous ||
+                (frames[1] !== previous[1] && frames[2] !== previous[2]))
+              ? frames
+              : false;
+          },
+          { active, previous },
+        );
+      const labels = () =>
+        strip.getByText(/^(在干|等你|22|9)$/).evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { x, y } = node.getBoundingClientRect();
+            return [node.textContent, x, y];
+          }),
+        );
+      const first = await waitForMotion(true);
+      const stable = await labels();
+      assert.equal(stable.length, 4);
+      await waitForMotion(true, await first.jsonValue());
+      assert.deepEqual(await labels(), stable);
+
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await waitForMotion(false);
+      assert.deepEqual(await labels(), stable);
+      for (const [index, status] of [
+        [1, "执行中"],
+        [2, "待回答"],
+      ]) {
+        await tapMark(page, actor(index));
+        assert.equal(
+          await tabs.nth(index).getAttribute("aria-selected"),
+          "true",
+        );
+        await sidebar.getByText(status, { exact: true }).first().waitFor();
+      }
+      await tapMark(page, actor(0));
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await waitForMotion(true);
+      await tap(sidebar, /^切换和管理主机/);
+      await tap(page.getByRole("dialog"), /^只看 Mac mini · office/);
+      await strip.getByRole("tab", { name: "全部 0" }).waitFor();
+      await waitForMotion(false);
+      for (const index of [1, 2]) {
+        assert.equal(await tabs.nth(index).locator("svg").count(), 1);
+        assert.ok(await actor(index).isVisible());
+      }
+      assert.deepEqual(errors, []);
+    },
+  );
+}

@@ -32,6 +32,7 @@ import { HostPicker } from "./host-picker";
 import { connectionNames } from "./hosts";
 import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
+import { SidebarSky, SidebarValley } from "./sidebar-sky";
 import { StatusTabs } from "./status-tabs";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
@@ -136,6 +137,9 @@ export function Directory({
   // changes and never reach the saved layout.
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [width, measure] = useState(0);
+  const [skyHeight, measureSky] = useState(0);
+  const [viewportHeight, measureViewport] = useState(0);
+  const [contentHeight, measureContent] = useState(0);
   const tight = width > 0 && width < 272;
   const touch = sizes.finger;
   const { fontScale } = useWindowDimensions();
@@ -282,6 +286,14 @@ export function Directory({
     setOptions(false);
     setTab(undefined);
   };
+  // When the brand row is hidden, its radar button takes another touch
+  // target to the left of the host selector. Leave room for the arrow.
+  const planeWidth =
+    (touch ? 328 : 276) * Math.max(1, fontScale) +
+    (brandRow ? 0 : sizes.hit * 2);
+  const toolbarInk = colors.stationPaper
+    ? colors.foreground
+    : colors.foregroundMuted;
   const toolbar = (
     <View style={{ gap: 6, paddingBottom: touch ? 2 : 6 }}>
       <View style={{ ...row, gap: 2 }}>
@@ -318,7 +330,7 @@ export function Directory({
           </T>
           {(!healthy || (touch && !scoped_ && hosts.length > 1)) && (
             <View style={{ flexShrink: 0 }}>
-              <T muted tabular size={sizes.secondary}>
+              <T color={toolbarInk} tabular size={sizes.secondary}>
                 {scoped_
                   ? selected
                     ? connectionNames[selected.status]
@@ -329,9 +341,10 @@ export function Directory({
               </T>
             </View>
           )}
-          <Icon name="down" color={colors.foregroundMuted} />
+          <Icon name="down" color={toolbarInk} />
         </ActionRow>
         <Tool
+          strong={!!colors.stationPaper}
           icon="options"
           label="视图设置"
           selected={options}
@@ -475,9 +488,22 @@ export function Directory({
   );
   return (
     <View
-      style={layout}
+      style={[
+        layout,
+        { backgroundColor: colors.stationPaper ?? colors.surface0 },
+      ]}
       onLayout={(event) => measure(event.nativeEvent.layout.width)}
     >
+      <SidebarValley
+        width={width}
+        viewport={viewportHeight}
+        content={contentHeight}
+      />
+      <SidebarSky
+        width={width}
+        height={skyHeight}
+        plane={!scoped_ && width >= planeWidth}
+      />
       {toolbar}
       {touch && managingHosts && (
         <TouchSheet title="切换主机" close={() => manageHosts(false)}>
@@ -494,7 +520,12 @@ export function Directory({
           {projectSettings || (tab ? controls : overviewMenu)}
         </TouchSheet>
       )}
-      <View style={{ paddingBottom: 6 }}>
+      <View
+        style={{ paddingBottom: 6 }}
+        onLayout={({ nativeEvent: { layout } }) =>
+          measureSky(layout.y + layout.height)
+        }
+      >
         {(drag.hint || drag.lifted) && (
           <View
             style={{
@@ -549,11 +580,15 @@ export function Directory({
       <View
         style={{ flex: 1, minHeight: 0 }}
         ref={drag.viewport}
+        onLayout={(event) => measureViewport(event.nativeEvent.layout.height)}
         collapsable={false}
       >
         <FlatList
           ref={drag.list}
-          onContentSizeChange={(_, height) => drag.contentHeight(height)}
+          onContentSizeChange={(_, height) => {
+            drag.contentHeight(height);
+            measureContent(height);
+          }}
           onScroll={(event) => drag.onScroll(event.nativeEvent.contentOffset.y)}
           scrollEventThrottle={16}
           scrollEnabled={!drag.lifted}

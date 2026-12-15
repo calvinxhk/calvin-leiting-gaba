@@ -247,6 +247,7 @@ test("浅色和深色界面的辅助文字和状态在普通、悬停及选中�
         "surface0",
         "surface1",
         "surface2",
+        "stationPaper",
         "selection",
       ]) {
         const pair = [
@@ -277,6 +278,25 @@ test("宿主动态颜色无法计算时沿用原值", () => {
   assert.equal(adjusted.accentText, raw.accent);
   assert.equal(adjusted.selection, raw.surface2);
   assert.equal(adjusted.dark, true);
+  assert.equal(adjusted.stationPaper, undefined);
+});
+
+test("山景只接收规范化的不透明底色，动态或半透明背景保留宿主原貌", () => {
+  const paper = (surface0) => panelPalette({ surface0 }).stationPaper;
+  const white = paper("#ffffff");
+  assert.match(white, /^#[0-9a-f]{6}$/);
+  for (const value of ["#fff", "#FFFF", "#ffffffFF", "rgba(255, 255, 255, 1)"])
+    assert.equal(paper(value), white);
+  for (const value of [
+    "#0000",
+    "#000000DD",
+    "rgba(12,12,12,0.2)",
+    "rgb(0,0,256)",
+    "var(--bg)",
+    null,
+    { dynamic: true },
+  ])
+    assert.equal(paper(value), undefined);
 });
 
 test("工作区重命名发往所在主机，名称压成一行并限长，留空交还默认名称", async () => {

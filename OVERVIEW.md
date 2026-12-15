@@ -33,6 +33,8 @@
 - 有会话运行时闪电会呼吸，待处理数量增加时会闪动。点击雷达站上的闪电可触发喊话，连续点击会计数，停下 1.5 秒后重置。开启系统「减少动态效果」时只保留文字反馈。
 - [视图设置](docs/settings.png)里可直接选「精简、标准、详细」和「分层、平铺」。切换信息量不覆盖单独调整过的行。
 - [状态分页](docs/triage.png)依次为「全部、在干、等你、收工」。点选后只留对应状态的会话，并重算每个项目的数量。再次点选返回「全部」。桌面端可以用左右键切换，回车或空格选择。结果直接列在项目下，不显示工作区层，默认全部展开。此时不能拖拽排序，折叠也不写入已保存的布局。
+- [侧栏角色](docs/status-motion.gif)和数字共用一个点击区域。只要当前主机范围内有会话在干，火球就会奔跑。有会话等你处理时，闹钟会摇铃、冒汗，整个过程保持静音。两者分别在数量归零时休息。启用系统「减少动态效果」会立即停下动作，保留当前表情、颜色和数字。
+- [山谷背景](docs/station.png)随 Paseo 的明暗主题切换。列表越长，山景越淡。窄屏优先给主机名留位置。主题使用动态或半透明底色时，保留宿主底色。所有插画均由插件本地绘制。
 - 最近活动按距今时长显示，如「3 分钟前」，超过一周显示日期，每分钟刷新。悬停或在会话详情里可看到具体时间。
 
 ## 手机与平板
@@ -177,10 +179,11 @@ paseo plugin ls calvin-leiting-gaba
 paseo plugin reload calvin-leiting-gaba
 ```
 
-恢复默认视图不会删除偏好。源码入口为 index.client.tsx。client/data.ts 订阅全主机数据，activity.ts 补充会话请求和运行标志，model.ts 完成状态判断、归组和排序，hosts.ts 处理主机与范围，sidebar.ts 生成自适应列表并负责状态分页，creation.ts 负责创建会话，rename.ts 负责重命名工作区，brand.tsx 渲染雷达站品牌区，sidebar-items.tsx 渲染 Paseo 顶部品牌行，list.tsx 与 settings.tsx 渲染侧栏及设置，space.tsx 连接雷达站和会话列表，radar-data.ts 汇总统计，radar-board.tsx 管理图表联动，city.tsx 管理立体图交互，city-art.ts 生成投影并判断点选位置。preview/ 中的演示数据不会被插件入口导入。
+恢复默认视图不会删除偏好。源码入口为 index.client.tsx。client/data.ts 订阅全主机数据，activity.ts 补充会话请求和运行标志，model.ts 完成状态判断、归组和排序，hosts.ts 处理主机与范围，sidebar.ts 生成自适应列表并负责状态分页，creation.ts 负责创建会话，rename.ts 负责重命名工作区，brand.tsx 渲染雷达站品牌区，sidebar-items.tsx 渲染 Paseo 顶部品牌行，list.tsx 与 settings.tsx 渲染侧栏及设置，weather-actor.tsx 控制角色动作，sidebar-sky.tsx 布置天空和山谷，space.tsx 连接雷达站和会话列表，radar-data.ts 汇总统计，radar-board.tsx 管理图表联动，city.tsx 管理立体图交互，city-art.ts 生成投影并判断点选位置。preview/ 中的演示数据不会被插件入口导入。
 
 ## 验证范围
 
+- 侧栏测试检查图层能否独立加载、昼夜渐变和列表遮挡。浏览器回归覆盖点击角色、减少动态效果、数量归零后停止动画，以及动作期间文字和数字的位置。
 - 图表测试覆盖时间边界、时间未知、跨主机去重、筛选交集、热力格、扇区点击、标签避让、密集点位合并和连线总量。浏览器回归包含手机横竖屏、桌面键盘和超宽窗口联动。
 - 触屏预览在插件页面之外单独挂载弹层，模拟 Paseo 原生弹层的行为。回归测试检查弹层内的统计图表和视图设置能读取当前主题，并保留各平台的触控尺寸。
 
