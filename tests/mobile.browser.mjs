@@ -939,6 +939,13 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
   assert.equal(await places.count(), all);
   await places.first().click();
   await aside.getByText("新建会话", { exact: true }).waitFor();
+  await button(aside, /^权限 · /).press("Enter");
+  await button(aside, "选择 完全访问").press("Space");
+  await button(aside, "权限 · 完全访问").waitFor();
+  await aside.getByPlaceholder("会话名称（选填）").fill("离线测试");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("offline");
+  await button(aside, "创建并发送").waitFor();
   await button(aside, "关闭新建会话").click();
   // Back in the same tab, still narrowed.
   assert.equal(
@@ -947,4 +954,64 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
       .getAttribute("aria-selected"),
     "true",
   );
+});
+
+test("新建会话按主机和提供方保存权限，支持单次切换和恢复", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(4000);
+  const aside = page.locator("aside");
+  const open = async (host = /^新建会话 设计工作站 · /) => {
+    await tap(aside, "新建 · 设计系统");
+    await tap(aside, host);
+  };
+  const initial = "权限 · 跟随主机 · 自动审查";
+  const full = "权限 · 完全访问";
+  const choose = async (label) => {
+    await checkTarget(button(aside, label));
+    await tap(aside, label);
+  };
+  await page.goto(preview);
+  await tap(page, "侧边栏");
+  await open();
+  await choose(initial);
+  await choose("选择 完全访问");
+  await aside.getByText(/仅在可信工作区使用/).waitFor();
+  await choose("设为默认权限");
+  await aside.getByText(/本设备默认 · 设计工作站/).waitFor();
+  await choose("取消");
+  await page.reload();
+  await tap(page, "侧边栏");
+  await open(/^新建会话 构建机 · /);
+  await button(aside, initial).waitFor();
+  await choose("取消");
+  await open();
+  await button(aside, full).waitFor();
+  await choose("提供方 · Codex");
+  await choose("选择 Claude");
+  await button(aside, "权限 · 跟随主机").waitFor();
+  await choose("提供方 · Claude");
+  await choose("选择 Codex");
+  await choose(full);
+  await choose("选择 默认权限");
+  await choose("取消");
+  await open();
+  await page.setViewportSize({ width: 667, height: 375 });
+  await choose(full);
+  await choose("选择 跟随主机 · 自动审查");
+  await choose("恢复主机默认");
+  await button(aside, "恢复主机默认").waitFor({ state: "detached" });
+  await choose("取消");
+  await open();
+  await choose(initial);
+  await choose("选择 完全访问");
+  await choose("开发");
+  await choose("创建并发送");
+  await page.locator("#target").getByText(/demo-/).waitFor();
+  await button(aside, "关闭新建会话").waitFor({ state: "detached" });
 });

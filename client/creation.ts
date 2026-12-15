@@ -103,7 +103,13 @@ export function selectableModels(snapshot: Snapshot) {
     );
     if (!models.length) return [];
     return [
-      { id: entry.provider, label: entry.label || entry.provider, models },
+      {
+        id: entry.provider,
+        label: entry.label || entry.provider,
+        models,
+        modes: (entry.modes ?? []).filter((mode) => mode.id),
+        defaultModeId: entry.defaultModeId,
+      },
     ];
   });
 }
@@ -125,6 +131,7 @@ export type Draft = {
   provider: string;
   model: string;
   thinking: string;
+  modeId?: string;
   title: string;
   prompt: string;
 };
@@ -145,6 +152,8 @@ export async function createSession(
       !model.thinkingOptions?.some((option) => option.id === draft.thinking))
   )
     throw Error("模型或思考强度已不可用，请重新选择。");
+  if (draft.modeId && !provider.modes.some((mode) => mode.id === draft.modeId))
+    throw Error("权限模式已不可用，请重新选择。");
   const workspace = clientForHost(target.ref.hostId).workspaces.ref(
     target.ref.id,
   );
@@ -160,6 +169,7 @@ export async function createSession(
     idempotencyKey: requestKey,
     config: {
       provider: provider.id + "/" + model.id,
+      ...(draft.modeId ? { modeId: draft.modeId } : {}),
       ...(draft.thinking ? { thinkingOptionId: draft.thinking } : {}),
     },
     ...(draft.title.trim() ? { title: draft.title.trim() } : {}),

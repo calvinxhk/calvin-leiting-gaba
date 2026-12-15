@@ -452,6 +452,17 @@ export function getPaseoClient(hostId) {
         provider: "codex",
         label: "Codex",
         status: "ready",
+        defaultModeId: "auto-review",
+        modes: [
+          { id: "auto", label: "Default Permissions" },
+          { id: "auto-review", label: "Auto-review" },
+          {
+            id: "full-access",
+            label: "Full Access",
+            colorTier: "dangerous",
+            isUnattended: true,
+          },
+        ],
         models: [
           {
             id: "standard",
@@ -469,6 +480,10 @@ export function getPaseoClient(hostId) {
         provider: "claude",
         label: "Claude",
         status: hostId === "linux" ? "unavailable" : "ready",
+        modes: [
+          { id: "default", label: "Always Ask" },
+          { id: "bypassPermissions", label: "Bypass", isUnattended: true },
+        ],
         models: [{ id: "standard", label: "标准模型" }],
       },
     ],
@@ -545,6 +560,7 @@ export function getPaseoClient(hostId) {
                   title: title || prompt || "新会话",
                   provider,
                   model,
+                  currentModeId: config.modeId,
                   status: prompt ? "running" : "idle",
                   attentionReason: null,
                   requiresAttention: false,
