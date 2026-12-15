@@ -25,6 +25,14 @@ import {
 import { Button, T, row, wrap, useColors, useInk, Panel, useSizes } from "./ui";
 import type { Nav } from "./list";
 import { series } from "./city";
+import { Cockpit } from "./cockpit";
+import { linkedRepo } from "./tower-data";
+import { TaskList } from "./tower-tasks";
+import { IssueHighlights, IssueList } from "./tower-issues";
+import { StarChart } from "./star-chart";
+import { useBoard, useIssues } from "./use-board";
+import { issueMentions, rankIssues } from "./issues";
+import { AddTask, TowerTabs, type Page } from "./tower-ui";
 
 function LaneHeader({ lane, count }: { lane: Lane; count: number }) {
   const colors = useColors();
@@ -157,7 +165,18 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     return () => clearInterval(timer);
   }, []);
   const results = useRef<FlatList<NodeRow | LaneHead>>(null);
-  const listBounds = useRef({ height: 0, content: 0, chart: 0 });
+  const listBounds = useRef({ height: 0, content: 0, chart: 0, panel: 0 });
+  const column = useRef<ScrollView>(null);
+  const [page, switchTo] = useState<Page>("overview");
+  const [taskFocus, selectTask] = useState<string>();
+  const store = useBoard();
+  const withIssues = page === "issues" || page === "cockpit";
+  function go(next: Page, task?: string) {
+    selectTask(task);
+    switchTo(next);
+    column.current?.scrollTo({ y: 0, animated: false });
+    results.current?.scrollToOffset({ offset: 0, animated: false });
+  }
   const narrow = width < 750;
   const phone = narrow && sizes.finger;
   function showResults() {
@@ -175,11 +194,11 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     if (!width || lastEntry.current === fuelEntry) return;
     lastEntry.current = fuelEntry;
     if (!fuelEntry) return;
+    go("overview");
     watch("");
     change(allFilters);
     openFuel(phone);
     show(phone ? "radar" : "fuel");
-    results.current?.scrollToOffset({ offset: 0, animated: false });
   }, [width, phone, fuelEntry]);
   const names = useMemo(
     () => new Map(hosts.map((item) => [item.serverId, item.label])),
@@ -206,6 +225,25 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
   const data = useMemo(
     () => root && radarData(root, Date.now(), filter),
     [root, minute, filter],
+  );
+  const projectKey = data?.selected?.key ?? "";
+  const feed = useIssues(linkedRepo(store.board, projectKey), withIssues);
+  const mentions = useMemo(
+    () =>
+      issueMentions(
+        withIssues && data ? data.sessions : [],
+        projectKey ? feed.repo : "",
+      ),
+    [withIssues, data, projectKey, feed.repo],
+  );
+  const ranked = useMemo(
+    () => rankIssues(feed.issues, mentions),
+    [feed.issues, mentions],
+  );
+  const taskRoot = useMemo(
+    () =>
+      page === "tasks" && view && cfg ? visibleRoot(view.all, cfg) : undefined,
+    [page, view, cfg],
   );
   const rows = useMemo(
     () => data && (state ? data.sessions : laneRows(data.sessions)),
@@ -269,10 +307,39 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
       next={waiting?.a ? () => nav.agent(waiting.a!) : undefined}
     />
   );
+  const tabs = (
+    <TowerTabs
+      page={page}
+      go={go}
+      count={store.board.items.filter((item) => !item.done).length}
+    />
+  );
+  const scope = [
+    host?.label,
+    page !== "stars" && current?.name,
+    state,
+    age,
+    provider,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const issueProps = { feed, ranked, store, nav, go };
+  const jump = narrow
+    ? () =>
+        results.current?.scrollToOffset({
+          offset: listBounds.current.panel,
+          animated: false,
+        })
+    : undefined;
   const map = (
-    <View style={{ gap: 10 }}>
-      {hero}
-      {hosts.length > 1 && (
+    <View
+      style={{ gap: 10 }}
+      onLayout={(e) => {
+        listBounds.current.panel = e.nativeEvent.layout.height;
+      }}
+    >
+      {page === "overview" && hero}
+      {page !== "tasks" && hosts.length > 1 && (
         <HostRail
           hosts={hosts}
           counts={perHost}
@@ -281,63 +348,133 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
           pick={switchHost}
         />
       )}
-      <LiveStrip
-        accounts={accounts}
-        sessions={list}
-        now={Date.now()}
-        selected={board}
-        open={() =>
-          phone ? openFuel(true) : show(chart === "fuel" ? "radar" : "fuel")
-        }
-      />
-      {phone && fuelSheet && (
-        <TouchSheet title="燃料舱" close={() => openFuel(false)}>
-          {deck}
-        </TouchSheet>
-      )}
-      {!root.children.length && board && (
-        <View
-          style={{
-            padding: 16,
-            borderRadius: 18,
-            borderWidth: 1,
-            borderColor: ink.edge,
-            backgroundColor: ink.background,
-          }}
-        >
-          {deck}
-        </View>
-      )}
-      {root.children.length ? (
-        <View
-          onLayout={(event) => {
-            listBounds.current.chart = event.nativeEvent.layout.y;
-          }}
-        >
-          <RadarBoard
-            showResults={showResults}
-            data={data}
-            phone={phone}
-            host={host?.serverId ?? ""}
-            names={names}
-            filter={filter}
-            change={change}
-            watch={watch}
-            mode={chart}
-            show={show}
-            fuel={deck}
+      {page !== "overview" && page !== "tasks" && !!scope && (
+        <View style={row}>
+          <T flex muted lines={2} size={sizes.control}>
+            {scope} · {list.length} 个会话
+          </T>
+          <Button
+            small
+            label="清除筛选"
+            on={() => {
+              watch("");
+              change(allFilters);
+            }}
           />
         </View>
-      ) : (
-        <Panel>
-          <T lines={3}>
-            {host && host.status !== "online"
-              ? "这台主机不在线，连上之后它的项目会回到雷达上。"
-              : !online
-                ? "暂无在线主机。"
-                : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"}
+      )}
+      {page !== "overview" && page !== "stars" && store.loading && (
+        <T muted>正在读取任务…</T>
+      )}
+      {page !== "overview" && page !== "stars" && !!store.error && (
+        <View style={wrap}>
+          <T flex color={c.statusDanger} lines={4}>
+            {store.error}
           </T>
-        </Panel>
+          <Button small label="重新读取任务" on={store.reload} />
+        </View>
+      )}
+      {page === "cockpit" && (
+        <Cockpit
+          data={data}
+          cfg={cfg}
+          names={names}
+          store={store}
+          go={go}
+          nav={nav}
+        >
+          <IssueHighlights {...issueProps} />
+        </Cockpit>
+      )}
+      {page === "tasks" && taskRoot && !store.loading && (
+        <TaskList
+          key={taskFocus}
+          root={taskRoot}
+          store={store}
+          nav={nav}
+          focus={taskFocus}
+          jump={list.length ? jump : undefined}
+        />
+      )}
+      {page === "issues" && (
+        <IssueList
+          key={projectKey + "|" + feed.repo}
+          project={current}
+          {...issueProps}
+          mentions={mentions}
+          errors={list.filter((item) => item.counts.error)}
+          names={names}
+        />
+      )}
+      {page === "stars" && (
+        <StarChart
+          data={data}
+          names={names}
+          choose={(project) => change({ ...filter, project })}
+          jump={jump}
+        />
+      )}
+      {page === "overview" && (
+        <>
+          <LiveStrip
+            accounts={accounts}
+            sessions={list}
+            now={Date.now()}
+            selected={board}
+            open={() =>
+              phone ? openFuel(true) : show(chart === "fuel" ? "radar" : "fuel")
+            }
+          />
+          {phone && fuelSheet && (
+            <TouchSheet title="燃料舱" close={() => openFuel(false)}>
+              {deck}
+            </TouchSheet>
+          )}
+          {!root.children.length && board && (
+            <View
+              style={{
+                padding: 16,
+                borderRadius: 18,
+                borderWidth: 1,
+                borderColor: ink.edge,
+                backgroundColor: ink.background,
+              }}
+            >
+              {deck}
+            </View>
+          )}
+          {root.children.length ? (
+            <View
+              onLayout={(event) => {
+                listBounds.current.chart = event.nativeEvent.layout.y;
+              }}
+            >
+              <RadarBoard
+                showResults={showResults}
+                data={data}
+                phone={phone}
+                host={host?.serverId ?? ""}
+                names={names}
+                filter={filter}
+                change={change}
+                watch={watch}
+                mode={chart}
+                show={show}
+                fuel={deck}
+              />
+            </View>
+          ) : (
+            <Panel>
+              <T lines={3}>
+                {host && host.status !== "online"
+                  ? "这台主机不在线，连上之后它的项目会回到雷达上。"
+                  : !online
+                    ? "暂无在线主机。"
+                    : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"}
+              </T>
+            </Panel>
+          )}
+        </>
       )}
     </View>
   );
@@ -348,13 +485,27 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
         flex: 1,
         flexDirection: narrow ? "column" : "row",
         padding: narrow ? 12 : 16,
-        gap: 18,
+        gap: narrow ? 8 : 18,
         backgroundColor: c.surface0,
       }}
     >
-      {!narrow && <ScrollView style={{ flex: 1 }}>{map}</ScrollView>}
+      {narrow ? (
+        tabs
+      ) : (
+        <View style={{ flex: 1, gap: 10 }}>
+          {tabs}
+          <ScrollView
+            ref={column}
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {map}
+          </ScrollView>
+        </View>
+      )}
       <FlatList
         ref={results}
+        keyboardShouldPersistTaps="handled"
         onLayout={(event) => {
           listBounds.current.height = event.nativeEvent.layout.height;
         }}
@@ -498,6 +649,18 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
                   />
                 )}
               </SessionActions>
+              {page === "tasks" && (
+                <View
+                  style={{ ...row, justifyContent: "flex-end", padding: 6 }}
+                >
+                  <AddTask
+                    store={store}
+                    title={item.name}
+                    source={{ kind: "session", key: item.key }}
+                    go={go}
+                  />
+                </View>
+              )}
             </View>
           );
         }}

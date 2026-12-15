@@ -2,6 +2,6 @@
   "id": "calvin-leiting-gaba",
   "name": "星港 ORBIT",
   "icon": "client/orbit.png",
-  "description": "按主机、项目和工作区管理会话，用会话雷达查看进度和待处理请求",
+  "description": "跨主机管理会话，在塔台查看进度、用量和项目星图，跟进任务与公开 Issue",
   "requirements": { "paseo": ">=0.20.2", "app": ">=0.20.2" }
 }
