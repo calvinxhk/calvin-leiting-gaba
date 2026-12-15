@@ -3,7 +3,7 @@ import { Pressable, View, useWindowDimensions } from "react-native";
 import { densityNames, densityOf, setDensity } from "./density";
 import type { IconName } from "./design";
 import { Icon } from "./icons";
-import type { Config } from "./model";
+import { appearances, type Appearance, type Config } from "./model";
 import type { Tab } from "./settings";
 import { Segmented, T, keyboardFocus, row, useColors, useSizes } from "./ui";
 
@@ -111,6 +111,17 @@ export function ViewMenu({
         backgroundColor: colors.surface0,
       }}
     >
+      <Line label="外观">
+        <Segmented
+          label="侧栏和总览的明暗"
+          value={config.appearance}
+          change={(appearance) => save({ ...config, appearance })}
+          options={(Object.keys(appearances) as Appearance[]).map((value) => ({
+            value,
+            label: appearances[value],
+          }))}
+        />
+      </Line>
       <Line label="信息量">
         <Segmented
           label="每行显示多少信息"

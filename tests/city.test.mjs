@@ -4,16 +4,23 @@ import { build } from "esbuild";
 import { findSvgIconProblem } from "../node_modules/@getpaseo/plugin/dist/icons.js";
 
 const { outputFiles } = await build({
-  entryPoints: ["client/city-art.ts"],
+  stdin: {
+    contents:
+      'export * from "./client/city-art"; export { chartInk } from "./client/chart-ink";',
+    resolveDir: process.cwd(),
+  },
   write: false,
   bundle: true,
   platform: "node",
   format: "esm",
 });
-const { cityScene, cityHit, initialAngle, minZoom, maxZoom } = await import(
-  "data:text/javascript;base64," +
-    Buffer.from(outputFiles[0].text).toString("base64")
-);
+const { cityScene, cityHit, initialAngle, minZoom, maxZoom, chartInk } =
+  await import(
+    "data:text/javascript;base64," +
+      Buffer.from(outputFiles[0].text).toString("base64")
+  );
+
+const night = chartInk(true);
 
 function project(total, index) {
   const unit = Math.floor(total / 7);
@@ -38,7 +45,7 @@ function project(total, index) {
 test("手机上的空项目只有底座，柱高与总数成比例，编号可选中对应项目", () => {
   const totals = [1, 0, 19, 2];
   const projects = totals.map(project);
-  const scene = cityScene(projects, 319, 203, initialAngle, 100, "");
+  const scene = cityScene(projects, 319, 203, initialAngle, 100, "", night);
   const heights = [];
   for (const tile of scene.tiles) {
     const { index, center, roof } = tile;
@@ -53,7 +60,15 @@ test("手机上的空项目只有底座，柱高与总数成比例，编号可�
   assert.ok(Math.abs(heights[3] / heights[0] - 2) < 1e-6);
   assert.equal(cityHit(scene.tiles, 0, 0), -1);
   assert.equal(cityHit(scene.tiles, NaN, NaN), -1);
-  const active = cityScene(projects, 319, 203, initialAngle, 100, "project2");
+  const active = cityScene(
+    projects,
+    319,
+    203,
+    initialAngle,
+    100,
+    "project2",
+    night,
+  );
   assert.notEqual(active.svg, scene.svg);
   assert.deepEqual(active.tiles, scene.tiles);
 });
@@ -74,6 +89,7 @@ test("正视、侧视和跨越各象限时，底座、分层和柱顶始终有�
           angle,
           zoom,
           "project3",
+          night,
         );
         assert.equal(tiles.length, count);
         assert.equal(findSvgIconProblem(svg), null);
@@ -107,6 +123,7 @@ test("上层与下层、顶面与可见侧面直接共用顶点，复杂度不�
       initialAngle,
       maxZoom,
       "project3",
+      night,
     );
   const dense = scene(70000);
   assert.equal(dense.svg, scene(7).svg);
@@ -125,13 +142,26 @@ test("上层与下层、顶面与可见侧面直接共用顶点，复杂度不�
 });
 
 test("图表未测量、列表为空时跳过绘图，重叠区域按前后顺序选择", () => {
-  assert.equal(cityScene([], 300, 190, 0, 100, ""), null);
-  assert.equal(cityScene([project(1, 0)], 0, 0, 0, 100, ""), null);
-  assert.equal(cityScene([project(1, 0)], 300, 190, NaN, 100, ""), null);
-  const scene = cityScene([project(0, 0)], 300, 190, 0, 100, "");
+  assert.equal(cityScene([], 300, 190, 0, 100, "", night), null);
+  assert.equal(cityScene([project(1, 0)], 0, 0, 0, 100, "", night), null);
+  assert.equal(cityScene([project(1, 0)], 300, 190, NaN, 100, "", night), null);
+  const scene = cityScene([project(0, 0)], 300, 190, 0, 100, "", night);
   const tile = scene.tiles[0];
   assert.equal(
     cityHit([tile, { ...tile, index: 1 }], tile.roof.x, tile.roof.y),
     1,
   );
+});
+
+test("浅色立体图换用白昼配色，几何与命中区域和深色一致", () => {
+  const projects = [project(14, 0), project(0, 1), project(21, 2)];
+  const draw = (ink) =>
+    cityScene(projects, 319, 203, initialAngle, 100, "project2", ink);
+  const dark = draw(night);
+  const day = draw(chartInk(false));
+  assert.equal(findSvgIconProblem(day.svg), null);
+  assert.deepEqual(day.tiles, dark.tiles);
+  assert.notEqual(day.svg, dark.svg);
+  for (const color of [night.deck, night.ground, night.shadow])
+    assert.doesNotMatch(day.svg, new RegExp(color, "i"));
 });

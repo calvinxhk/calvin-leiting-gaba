@@ -1,13 +1,5 @@
 import type { SourceRow } from "./radar-data";
 
-export const threads = [
-  "#56E2CC",
-  "#A498FF",
-  "#FFB468",
-  "#6FB8FF",
-  "#FF86A8",
-  "#CFD9F5",
-];
 export type Port = {
   top: number;
   height: number;
@@ -87,6 +79,8 @@ export function linkArt(
   width: number,
   source: number,
   project: number,
+  // One colour per source column, from the appearance's chart ink.
+  threads: readonly string[],
 ) {
   const size = Math.max(layout.height, width);
   const round = (value: number) => Math.round(value * 1000) / 1000;

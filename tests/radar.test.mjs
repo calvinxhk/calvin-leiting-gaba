@@ -11,6 +11,7 @@ const result = await bundle({
       "radar-art",
       "radar-labels",
       "radar-links",
+      "chart-ink",
     ]
       .map((name) => 'export * from "./client/' + name + '";')
       .join("\n"),
@@ -35,7 +36,8 @@ const {
   linkLayout,
   linkArt,
   dialArt,
-  scan,
+  scanArt,
+  chartInk,
   projectMarks,
   signalArt,
   polar,
@@ -304,12 +306,15 @@ function checkIcon(svg) {
 }
 
 test("一万余会话在盘上只合并同时间段同状态的点，图形通过 Paseo 的大小与内容校验", () => {
-  checkIcon(scan);
+  const inks = [chartInk(true), chartInk(false)];
+  for (const ink of inks) checkIcon(scanArt(ink));
   for (const projects of [many(2200), many(27), many(1), []]) {
     const marks = projectMarks(projects);
-    checkIcon(dialArt(projects, projects[0]?.node.key));
-    checkIcon(signalArt(marks, -1));
-    checkIcon(signalArt(marks, 0));
+    for (const ink of inks) {
+      checkIcon(dialArt(projects, projects[0]?.node.key, ink));
+      checkIcon(signalArt(marks, -1, ink));
+      checkIcon(signalArt(marks, 0, ink));
+    }
     for (const [index, points] of marks.entries()) {
       for (const age of ages.slice(0, 4))
         for (const kind of signals) {
@@ -367,8 +372,11 @@ test("主机和提供方连线保留折叠来源的所有会话，两端总数�
           );
         }
       }
-      checkIcon(linkArt(layout, 112, -1, -1));
-      checkIcon(linkArt(layout, 632, 0, 1));
+      for (const dark of [true, false]) {
+        const { threads } = chartInk(dark);
+        checkIcon(linkArt(layout, 112, -1, -1, threads));
+        checkIcon(linkArt(layout, 632, 0, 1, threads));
+      }
     }
   }
 });

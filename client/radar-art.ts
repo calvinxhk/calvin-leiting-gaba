@@ -6,24 +6,9 @@ import {
   type Signal,
 } from "./radar-data";
 
+import type { Ink } from "./chart-ink";
+
 // All paths are computed locally. No host, session or project text enters SVG.
-export const ink = {
-  background: "#0A1421",
-  panel: "#122031",
-  edge: "#2A3B51",
-  paper: "#F3F7FE",
-  soft: "#ACBFD5",
-  trace: "#8FD4FF",
-  accent: "#A8BBF6",
-};
-export const tones: Record<Signal, string> = {
-  待回答: "#FFAB66",
-  待确认: "#FFD072",
-  异常: "#FF8296",
-  执行中: "#6BC5FF",
-  本轮结束: "#7AD8C6",
-  "空闲 / 休眠": "#9FADC2",
-};
 export const turn = 2 * Math.PI;
 const round = (value: number) => Math.round(value * 10) / 10;
 export function polar(angle: number, radius: number) {
@@ -70,7 +55,7 @@ function vector(paths: string) {
   );
 }
 
-function grid() {
+function grid(ink: Ink) {
   const ticks = [0, 1]
     .map((major) => {
       const paths: string[] = [];
@@ -84,7 +69,9 @@ function grid() {
       return (
         '<path d="' +
         paths.join("") +
-        '" stroke="#9FB6EA" stroke-opacity="' +
+        '" stroke="' +
+        ink.tick +
+        '" stroke-opacity="' +
         (major ? 0.64 : 0.27) +
         '"/>'
       );
@@ -95,7 +82,11 @@ function grid() {
       (radius, index) =>
         '<circle cx="200" cy="200" r="' +
         radius +
-        '" fill="#545FA6" fill-opacity=".065" stroke="#778DC4" stroke-opacity="' +
+        '" fill="' +
+        ink.ring +
+        '" fill-opacity=".065" stroke="' +
+        ink.ringEdge +
+        '" stroke-opacity="' +
         (index ? 0.37 : 0.66) +
         '" ' +
         (index && index < 4 ? 'stroke-dasharray="3 4"' : "") +
@@ -104,24 +95,31 @@ function grid() {
     .join("");
   return ticks + rings;
 }
-const background = grid();
+// The dial's rings and ticks only change with the appearance.
+const backgrounds = new WeakMap<Ink, string>();
+function background(ink: Ink) {
+  let art = backgrounds.get(ink);
+  if (!art) backgrounds.set(ink, (art = grid(ink)));
+  return art;
+}
 
-export const scan = vector(
-  Array.from(
-    { length: 24 },
-    (_, index) =>
-      '<path d="' +
-      arc((index - 24) * 0.042, (index - 23) * 0.042 + 0.001, 168) +
-      'L200 200Z" fill="' +
+export const scanArt = (ink: Ink) =>
+  vector(
+    Array.from(
+      { length: 24 },
+      (_, index) =>
+        '<path d="' +
+        arc((index - 24) * 0.042, (index - 23) * 0.042 + 0.001, 168) +
+        'L200 200Z" fill="' +
+        ink.trace +
+        '" fill-opacity="' +
+        (index * 0.008).toFixed(3) +
+        '"/>',
+    ).join("") +
+      '<path d="M200 200V32" stroke="' +
       ink.trace +
-      '" fill-opacity="' +
-      (index * 0.008).toFixed(3) +
-      '"/>',
-  ).join("") +
-    '<path d="M200 200V32" stroke="' +
-    ink.trace +
-    '" stroke-width="1.7" stroke-opacity=".82"/>',
-);
+      '" stroke-width="1.7" stroke-opacity=".82"/>',
+  );
 
 export type Blip = {
   kind: Signal;
@@ -171,8 +169,8 @@ export function blips(project: RadarProject, index: number, groups: number) {
   return dots;
 }
 
-function mark({ x, y, kind, count }: Blip, sparse: boolean) {
-  const color = tones[kind];
+function mark({ x, y, kind, count }: Blip, sparse: boolean, ink: Ink) {
+  const color = ink.tones[kind];
   const size = count === 1 ? (sparse ? 6 : 4.5) : 6.4;
   const halo = sparse || kind === "执行中" || needsAction(kind);
   const circle = 'cx="' + x + '" cy="' + y + '"';
@@ -223,7 +221,7 @@ function mark({ x, y, kind, count }: Blip, sparse: boolean) {
   );
 }
 
-export function dialArt(projects: RadarProject[], highlight: string) {
+export function dialArt(projects: RadarProject[], highlight: string, ink: Ink) {
   const span = turn / Math.max(1, projects.length);
   const sectors = projects
     .map(({ node }, index) => {
@@ -241,7 +239,7 @@ export function dialArt(projects: RadarProject[], highlight: string) {
         '<path d="' +
         arc(start + 0.025, end - 0.025, 175) +
         '" stroke="' +
-        (selected ? ink.trace : "#7989DD") +
+        (selected ? ink.trace : ink.sector) +
         '" stroke-width="' +
         (selected ? 4 : 2) +
         '" stroke-opacity="' +
@@ -251,11 +249,13 @@ export function dialArt(projects: RadarProject[], highlight: string) {
         point(start, 41) +
         "L" +
         point(start, 173) +
-        '" stroke="#7891CC" stroke-opacity=".45"/>'
+        '" stroke="' +
+        ink.spoke +
+        '" stroke-opacity=".45"/>'
       );
     })
     .join("");
-  return vector(background + sectors);
+  return vector(background(ink) + sectors);
 }
 
 export function projectMarks(projects: RadarProject[]) {
@@ -264,7 +264,7 @@ export function projectMarks(projects: RadarProject[]) {
   );
 }
 
-export function signalArt(groups: Blip[][], selected: number) {
+export function signalArt(groups: Blip[][], selected: number, ink: Ink) {
   const sparse = groups.reduce((total, marks) => total + marks.length, 0) <= 10;
   return vector(
     groups
@@ -273,7 +273,7 @@ export function signalArt(groups: Blip[][], selected: number) {
           '<g opacity="' +
           (selected < 0 || selected === index ? 1 : 0.24) +
           '">' +
-          marks.map((dot) => mark(dot, sparse)).join("") +
+          marks.map((dot) => mark(dot, sparse, ink)).join("") +
           "</g>",
       )
       .join(""),

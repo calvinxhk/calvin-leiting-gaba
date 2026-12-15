@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 const { outputFiles } = await bundle({
   stdin: {
     contents:
-      'export * from "./client/model"; export * from "./client/sidebar"; export * from "./client/project-preferences"; export * from "./client/workspace-info";',
+      'export * from "./client/model"; export * from "./client/sidebar"; export * from "./client/project-preferences"; export * from "./client/workspace-info"; export * from "./client/project-order";',
     resolveDir: process.cwd(),
   },
   write: false,
@@ -36,6 +36,8 @@ const {
   workspaceCount,
   workspaceGroups,
   sessionLocation,
+  reorderSessions,
+  dragGroups,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
@@ -63,6 +65,8 @@ const agents = ws.map((w, i) => ({
   attentionReason: i === 1 ? "permission" : null,
   provider: i === 1 ? "Claude" : "Codex",
   requiresAttention: i === 1,
+  // task0 is the oldest session and task3 the newest.
+  createdAt: "2026-01-0" + (i + 1) + "T08:00:00Z",
   lastActivityAt: "2026-01-01",
 }));
 const run = (c = {}, as = agents) =>
@@ -413,29 +417,127 @@ test("平铺时同 ID 跨主机按完整引用定位，切换会话后只标记�
   );
 });
 
-test("不同主机和工作区共享手动排序，点击会话后保持保存的顺序", () => {
+test("会话按创建时间排列、新会话在上，状态和活动变化不改变顺序", () => {
   const config = {
     ...defaults,
     workspaceView: "flat",
     mapping: { "a:dir2": "alpha" },
   };
-  const root = run(config);
-  const lines = sidebarRows(root, config, { agentKey: "a:two" });
-  assert.deepEqual(
-    lines.map((line) => line.n.name),
-    ["alpha", "task1", "task0", "task3"],
+  const names = (root, c = config) =>
+    sidebarRows(root, c, { agentKey: "a:two" }).map((line) => line.n.name);
+  assert.equal(defaults.sort.agent, "创建时间");
+  assert.deepEqual(names(run(config)), ["alpha", "task3", "task1", "task0"]);
+  // task0 starts waiting for an answer and becomes the latest activity.
+  const busy = agents.map((agent, index) =>
+    index === 0
+      ? {
+          ...agent,
+          status: "running",
+          requiresAttention: true,
+          attentionReason: "permission",
+          lastActivityAt: "2026-02-01",
+        }
+      : agent,
+  );
+  assert.deepEqual(names(run(config, busy)), [
+    "alpha",
+    "task3",
+    "task1",
+    "task0",
+  ]);
+  // The activity-driven order of earlier versions falls back to creation time.
+  const saved = schema.parse({
+    sort: {
+      product: "名称",
+      host: "名称",
+      folder: "名称",
+      agent: "待处理优先",
+    },
+  });
+  assert.equal(saved.sort.agent, "创建时间");
+  assert.equal(saved.sort.product, "名称");
+});
+
+test("拖动会话保存顺序，跨主机和工作区保留其他会话位置，之后的新会话出现在最上面", () => {
+  const config = {
+    ...defaults,
+    workspaceView: "flat",
+    mapping: { "a:dir2": "alpha" },
+  };
+  const lines = sidebarRows(run(config), config, { agentKey: "a:two" });
+  const groups = dragGroups(run(config), lines);
+  const sessions = groups.get(lines[1].n.key);
+  assert.equal(sessions.level, "agent");
+  assert.deepEqual(sessions.names, ["task3", "task1", "task0"]);
+  // Every session shown under the project moves within the same group.
+  assert.equal(
+    groups.get(lines.find((line) => line.n.name === "task0").n.key),
+    sessions,
   );
   const last = lines[3];
-  const next = move(config, last.parent, last.n, -1);
-  const updated = run(next);
+  const next = reorderSessions(
+    config,
+    sessions.store,
+    sessions.keys,
+    last.n.key,
+    0,
+  );
+  assert.equal(next.sort.agent, "自定义");
   for (const agentKey of ["a:two", "b:one", "a:one"]) {
-    const changed = sidebarRows(updated, next, { agentKey });
+    const changed = sidebarRows(run(next), next, { agentKey });
     assert.deepEqual(
       changed.map((line) => line.n.name),
-      ["alpha", "task1", "task3", "task0"],
+      ["alpha", "task0", "task3", "task1"],
     );
     assert.equal(changed.find((line) => line.current).n.a.ref.key, agentKey);
   }
+  // Dropping a session on its own place, or a session no longer shown, saves nothing.
+  for (const slot of [0, 1])
+    assert.equal(
+      reorderSessions(
+        config,
+        sessions.store,
+        sessions.keys,
+        sessions.keys[0],
+        slot,
+      ),
+      config,
+    );
+  assert.equal(
+    reorderSessions(config, sessions.store, sessions.keys, "a:missing", 0),
+    config,
+  );
+  const fresh = {
+    ...agents[0],
+    ref: ref("b", "fresh"),
+    workspace: ref("b", "dir"),
+    title: "task4",
+    createdAt: "2026-01-09T08:00:00Z",
+  };
+  assert.deepEqual(
+    sidebarRows(run(next, [...agents, fresh]), next, {
+      agentKey: "a:two",
+    }).map((line) => line.n.name),
+    ["alpha", "task4", "task0", "task3", "task1"],
+  );
+  // With the host offline, its session keeps its place for when it returns.
+  const offline = build(
+    hosts.map((host) =>
+      host.serverId === "b" ? { ...host, status: "offline" } : host,
+    ),
+    ws,
+    agents,
+    next,
+  );
+  const shown = sidebarRows(offline, next, { agentKey: "a:two" });
+  const pair = dragGroups(offline, shown).get(shown[1].n.key);
+  const swapped = reorderSessions(next, pair.store, pair.keys, pair.keys[1], 0);
+  assert.deepEqual(
+    sidebarRows(run(swapped), swapped, { agentKey: "a:two" }).map(
+      (line) => line.n.name,
+    ),
+    ["alpha", "task3", "task0", "task1"],
+  );
 });
 
 test("当前工作区没有会话时仅标记项目，保留可打开的原始工作区", () => {

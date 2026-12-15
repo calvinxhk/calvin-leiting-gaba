@@ -1,6 +1,12 @@
 import React, { memo } from "react";
 import { Image, Platform, Text, View, type ViewStyle } from "react-native";
-import { mark, panorama, station } from "./orbit-media";
+import {
+  mark,
+  panorama,
+  panoramaDay,
+  station,
+  stationDay,
+} from "./orbit-media";
 import { row, useColors } from "./ui";
 
 const decorative = {
@@ -62,9 +68,13 @@ export function Wordmark({
   );
 }
 
-// The panorama contains a large area of dark space on the left. Anchor
-// its right edge so the station stays in frame, even in a wide split view.
+// The banner's sky behind the panorama, matching the art's empty left side.
+export const bannerSky = { dark: "#010610", light: "#ECF3FC" };
+
+// The panorama leaves a large area of empty sky on the left. Anchor its
+// right edge so the station stays in frame, even in a wide split view.
 export function Panorama() {
+  const colors = useColors();
   return (
     <View
       {...decorative}
@@ -78,7 +88,7 @@ export function Panorama() {
       }}
     >
       <Image
-        source={panorama}
+        source={colors.dark ? panorama : panoramaDay}
         accessible={false}
         fadeDuration={0}
         resizeMode="contain"
@@ -93,15 +103,20 @@ export function Panorama() {
   );
 }
 
-function coverFade(): ViewStyle {
+function coverFade(paper: string): ViewStyle {
   const gradient =
-    "linear-gradient(180deg, rgba(8,15,24,0.92) 0%, rgba(8,15,24,0) 100%)";
+    "linear-gradient(180deg, rgba(" +
+    paper +
+    ",0.92) 0%, rgba(" +
+    paper +
+    ",0) 100%)";
   return Platform.OS === "web"
     ? ({ backgroundImage: gradient } as ViewStyle)
     : { experimental_backgroundImage: gradient };
 }
 
-const fade = coverFade();
+// The veil continues the panel's own paper over the photograph.
+const fades = { dark: coverFade("8,15,24"), light: coverFade("241,245,253") };
 
 // Only the unused space below the last row is exposed at full contrast.
 // Keep the photograph at its natural aspect and independent of scroll position.
@@ -134,7 +149,7 @@ export const StationBackdrop = memo(function StationBackdrop({
       <View style={{ position: "absolute", left: 0, bottom: 0, width, height }}>
         <Image
           accessible={false}
-          source={station}
+          source={colors.dark ? station : stationDay}
           fadeDuration={0}
           resizeMode="cover"
           style={{ width, height }}
@@ -157,7 +172,7 @@ export const StationBackdrop = memo(function StationBackdrop({
             right: 0,
             top: Math.max(0, covered - 0.5),
             height: Math.min(116, height * 0.21),
-            ...fade,
+            ...(colors.dark ? fades.dark : fades.light),
           }}
         />
       </View>

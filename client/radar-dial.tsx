@@ -3,24 +3,23 @@ import { Animated, Easing, Platform, Text, View } from "react-native";
 import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import {
   dialArt,
-  ink,
   polar,
   projectMarks,
-  scan,
+  scanArt,
   signalArt,
-  tones,
   turn,
 } from "./radar-art";
 import { timeLabels } from "./radar-labels";
 import type { RadarProject } from "./radar-data";
-import { useMotion } from "./ui";
+import { useInk, useMotion } from "./ui";
 const layer = { position: "absolute", top: 0, left: 0 } as const;
-const sweep = { svg: scan };
 
 // Rotate only the translucent sweep. Even a large fleet needs no JS render
 // per animation frame, and marks never move as the sweep passes over them.
 function Sweep({ size }: { size: number }) {
   const motion = useMotion();
+  const ink = useInk();
+  const sweep = useMemo(() => ({ svg: scanArt(ink) }), [ink]);
   const progress = useRef(new Animated.Value(0.145)).current;
   useEffect(() => {
     if (!motion) return;
@@ -79,15 +78,16 @@ export function Dial({
   now: number;
   mini?: boolean;
 }) {
+  const ink = useInk();
   const grid = useMemo(
-    () => ({ svg: dialArt(projects, highlight) }),
-    [projects, highlight],
+    () => ({ svg: dialArt(projects, highlight, ink) }),
+    [projects, highlight, ink],
   );
   const marks = useMemo(() => projectMarks(projects), [projects]);
   const target = projects.findIndex(({ node }) => node.key === highlight);
   const dots = useMemo(
-    () => ({ svg: signalArt(marks, target) }),
-    [marks, target],
+    () => ({ svg: signalArt(marks, target, ink) }),
+    [marks, target, ink],
   );
   const labels = useMemo(
     () => (mini ? [] : timeLabels(marks, size, now)),
@@ -135,7 +135,7 @@ export function Dial({
             allowFontScaling={false}
             style={{
               fontVariant: ["tabular-nums"],
-              color: tones[kind],
+              color: ink.tones[kind],
               fontWeight: "600",
               fontSize: size >= 450 ? 12 : size >= 310 ? 11 : 10,
             }}
@@ -159,8 +159,8 @@ export function Dial({
                 height: tag,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: active ? ink.trace : "#232E55",
-                borderColor: active ? ink.trace : "#5365A1",
+                backgroundColor: active ? ink.trace : ink.chip,
+                borderColor: active ? ink.trace : ink.chipEdge,
                 borderRadius: tag,
                 borderWidth: 1,
               }}
@@ -186,9 +186,9 @@ export function Dial({
           borderRadius: hub,
           justifyContent: "center",
           alignItems: "center",
-          backgroundColor: "#131C3B",
+          backgroundColor: ink.hub,
           borderWidth: 1,
-          borderColor: highlight ? ink.trace : "#586BA3",
+          borderColor: highlight ? ink.trace : ink.hubEdge,
         }}
       >
         {mini ? (

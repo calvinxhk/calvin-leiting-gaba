@@ -1,4 +1,4 @@
-import { ink, tones } from "./radar-art";
+import type { Ink } from "./chart-ink";
 import { projectSignals, signals, type RadarProject } from "./radar-data";
 
 export const initialAngle = 0.65;
@@ -26,10 +26,10 @@ const path = (shape: string, fill: string, stroke = fill, weight = 0.5) =>
   weight +
   '" stroke-linejoin="round"/>';
 
-function shade(color: string, amount: number) {
+function shade(color: string, amount: number, toward: string) {
   const channels = [1, 3, 5].map((start) => {
     const light = parseInt(color.slice(start, start + 2), 16);
-    const dark = parseInt(ink.background.slice(start, start + 2), 16);
+    const dark = parseInt(toward.slice(start, start + 2), 16);
     return Math.round(light + (dark - light) * amount)
       .toString(16)
       .padStart(2, "0");
@@ -67,6 +67,7 @@ export function cityScene(
   angle: number,
   zoom: number,
   highlight: string,
+  ink: Ink,
 ) {
   if (
     !projects.length ||
@@ -141,7 +142,7 @@ export function cityScene(
         line(5, offset),
     );
   }
-  parts.push(path(grid.join(""), "none", "#202D4A", 0.8));
+  parts.push(path(grid.join(""), "none", ink.ground, 0.8));
 
   const tiles = cells.map(({ node, origin, index }): Tile => {
     const center = screen(origin);
@@ -165,14 +166,16 @@ export function cityScene(
         faces.push(face);
         const slope =
           (end.y - start.y) / Math.hypot(end.y - start.y, end.x - start.x);
-        parts.push(path(loop(face), shade(tone, 0.37 + 0.27 * slope)));
+        parts.push(
+          path(loop(face), shade(tone, 0.37 + 0.27 * slope, ink.shadow)),
+        );
       }
     }
-    const base = active ? ink.trace : "#536896";
-    walls(rim, deck, active ? "#53BDC2" : "#415987");
+    const base = active ? ink.trace : ink.rim;
+    walls(rim, deck, active ? ink.wallOn : ink.wall);
     faces.push(deck);
     parts.push(
-      path(loop(deck), active ? "#214A5D" : "#233457", base, active ? 2 : 1),
+      path(loop(deck), active ? ink.deckOn : ink.deck, base, active ? 2 : 1),
     );
     const counts = projectSignals(node);
     let elevation = 0;
@@ -183,20 +186,22 @@ export function cityScene(
           loop(floor) +
           '" fill="' +
           ink.panel +
-          '" stroke="#7386AC" stroke-dasharray="3 3"/>',
+          '" stroke="' +
+          ink.empty +
+          '" stroke-dasharray="3 3"/>',
       );
     }
     for (const kind of levels) {
       if (!counts[kind]) continue;
       elevation += step * counts[kind];
       const roof = plane(corners, elevation);
-      walls(floor, roof, tones[kind]);
+      walls(floor, roof, ink.tones[kind]);
       floor = roof;
     }
     if (node.total) {
       const topKind = signals.find((kind) => counts[kind])!;
       faces.push(floor);
-      parts.push(path(loop(floor), tones[topKind], "#D6E5FF", 0.7));
+      parts.push(path(loop(floor), ink.tones[topKind], ink.roof, 0.7));
     }
     return {
       index,

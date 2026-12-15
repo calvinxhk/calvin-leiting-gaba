@@ -1,12 +1,11 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
-import { ink } from "./radar-art";
 import { RadarName } from "./radar-name";
 import { sourceRows, type RadarProject, type Source } from "./radar-data";
-import { linkArt, linkLayout, threads, type Port } from "./radar-links";
+import { linkArt, linkLayout, type Port } from "./radar-links";
 import { tooltip } from "./icons";
-import { keyboardFocus, row, T, useSizes, wrap } from "./ui";
+import { keyboardFocus, row, T, useSizes, wrap, useInk } from "./ui";
 
 function Endpoint({
   side,
@@ -29,6 +28,7 @@ function Endpoint({
   on?: () => void;
   hover: (over: boolean) => void;
 }) {
+  const ink = useInk();
   const [focused, focus] = useState(false);
   const sizes = useSizes();
   return (
@@ -125,6 +125,7 @@ export function Flow({
   overProject: string;
   highlight: (key: string) => void;
 }) {
+  const ink = useInk();
   const sizes = useSizes();
   const { height, fontScale } = useWindowDimensions();
   const [overSource, trace] = useState("");
@@ -163,8 +164,10 @@ export function Flow({
   );
   const picked = byHost ? host : provider;
   const art = useMemo(
-    () => ({ svg: linkArt(layout, span, hoverSource, projectIndex) }),
-    [layout, span, hoverSource, projectIndex],
+    () => ({
+      svg: linkArt(layout, span, hoverSource, projectIndex, ink.threads),
+    }),
+    [layout, span, hoverSource, projectIndex, ink],
   );
   const shared = projects.filter(
     ({ echoes }) =>
@@ -205,7 +208,7 @@ export function Flow({
                   key={item.id}
                   side="left"
                   port={layout.left[index]}
-                  color={threads[index]}
+                  color={ink.threads[index]}
                   name={item.name}
                   count={count}
                   active={
@@ -291,6 +294,7 @@ function Mode({
   name: Source;
   on: () => void;
 }) {
+  const ink = useInk();
   const sizes = useSizes();
   const [lit, light] = useState(false);
   return (
@@ -310,7 +314,7 @@ function Mode({
         cursor: "pointer",
         borderRadius: 8,
         backgroundColor:
-          lit || pressed ? ink.edge : active ? "#263958" : ink.panel,
+          lit || pressed ? ink.edge : active ? ink.modeOn : ink.panel,
       })}
     >
       <T

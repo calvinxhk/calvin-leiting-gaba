@@ -3,7 +3,6 @@ import { Pressable, View, useWindowDimensions } from "react-native";
 import { ScrollView as SheetBody } from "@getpaseo/plugin/client/ui";
 import { City } from "./city";
 import { Icon } from "./icons";
-import { ink } from "./radar-art";
 import { AgeKeys, RadarControls } from "./radar-controls";
 import {
   allFilters,
@@ -24,6 +23,7 @@ import {
   useColors,
   useSheetColors,
   useSizes,
+  useInk,
 } from "./ui";
 
 type Chart = "radar" | "links" | "city";
@@ -50,6 +50,7 @@ type Props = {
 };
 
 function Preview({ data, open }: { data: RadarData; open: () => void }) {
+  const ink = useInk();
   const sizes = useSizes();
   const [focused, focus] = useState(false);
   const [hot, hover] = useState(false);
@@ -118,6 +119,7 @@ export function RadarBoard({
   phone,
   showResults,
 }: Props) {
+  const ink = useInk();
   const sizes = useSizes();
   const colors = useColors();
   const sheetColors = useSheetColors();
