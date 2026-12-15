@@ -5,15 +5,21 @@ type RGB = [number, number, number];
 // Keep host-defined dynamic or translucent colors intact when their actual
 // background cannot be resolved here.
 function rgb(value: string): RGB | undefined {
-  if (!value) return;
-  if (/^#[0-9a-f]{6}$/i.test(value)) {
-    const hex = parseInt(value.slice(1), 16);
+  if (typeof value !== "string") return;
+  const short = value.match(/^#([0-9a-f]{3})f?$/i);
+  const full = value.match(/^#([0-9a-f]{6})(?:ff)?$/i);
+  if (short || full) {
+    const digits = short ? short[1].replace(/./g, "$&$&") : full![1];
+    const hex = parseInt(digits, 16);
     return [hex >> 16, (hex >> 8) & 255, hex & 255];
   }
   const match = value.match(
     /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*1(?:\.0+)?)?\s*\)$/,
   );
-  if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (match) {
+    const channels = match.slice(1).map(Number) as RGB;
+    if (channels.every((channel) => channel <= 255)) return channels;
+  }
 }
 
 function mix(from: RGB, to: RGB, amount: number) {
@@ -43,11 +49,23 @@ export function panelPalette(colors: Palette) {
   const accent = rgb(colors.accent);
   const selection =
     paper && accent ? hex(mix(paper, accent, 0.095)) : colors.surface2;
+  const dark = paper ? luminance(paper) < 0.3 : true;
+  // Only a normalised opaque colour may be embedded in an illustration.
+  const stationPaper = paper
+    ? hex(
+        mix(
+          paper,
+          dark ? [72, 122, 200] : [83, 179, 204],
+          dark ? 0.055 : 0.032,
+        ),
+      )
+    : undefined;
   const backgrounds = [
     colors.surface0,
     colors.surface1,
     colors.surface2,
     selection,
+    stationPaper ?? colors.surface0,
   ]
     .map(rgb)
     .filter((color): color is RGB => !!color)
@@ -69,7 +87,8 @@ export function panelPalette(colors: Palette) {
     ...colors,
     // Unresolvable host colours are treated as dark, the more forgiving case
     // for the translucent project tints.
-    dark: paper ? luminance(paper) < 0.3 : true,
+    dark,
+    stationPaper,
     selection,
     // Lamps, dots and tinted fills keep the host's own signal colours. Only
     // text is darkened or lightened until it is readable.

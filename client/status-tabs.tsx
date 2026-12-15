@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, View, useWindowDimensions } from "react-native";
+import { WeatherActor } from "./weather-actor";
 import { tooltip } from "./icons";
 import type { NodeRow } from "./model";
 import { focuses, type Focus } from "./sidebar";
@@ -25,6 +26,9 @@ export function StatusTabs({
 }) {
   const colors = useColors();
   const sizes = useSizes();
+  const { height } = useWindowDimensions();
+  const short = height > 0 && height < 480;
+  const size = short ? 34 : stacked ? 42 : sizes.finger ? 56 : 48;
   const [hovered, hover] = useState<Focus>();
   const [focused, focus] = useState<Focus>();
   const controls = useRef<Partial<Record<Focus, View | null>>>({});
@@ -86,21 +90,31 @@ export function StatusTabs({
       accessibilityLabel="按状态筛选会话"
       style={{
         flexDirection: "row",
-        borderBottomWidth: 1,
-        borderBottomColor: colors.border,
+        paddingBottom: 3,
       }}
     >
       {focuses.map((key) => {
         const [label, hint] = descriptions[key];
         const count = counts[key];
         const selected = key === value;
-        const signal =
-          count && key === "need"
-            ? colors.statusWarning
-            : count && key === "running"
-              ? colors.statusSuccess
-              : undefined;
-        const ink = selected ? colors.accentText : colors.foregroundMuted;
+        const hot = key === "need" && count > 0;
+        const busy = key === "running" && count > 0;
+        const paint = hot
+          ? colors.dark
+            ? "#FF97A9"
+            : "#B82242"
+          : busy
+            ? colors.dark
+              ? "#FFB16F"
+              : "#AC390D"
+            : colors.accentText;
+        const onPaint =
+          hot || busy ? (colors.dark ? "#152033" : "#FFFFFF") : colors.surface0;
+        const labelInk = selected
+          ? onPaint
+          : hot || busy
+            ? paint
+            : colors.foregroundMuted;
         return (
           <Pressable
             key={key}
@@ -123,62 +137,77 @@ export function StatusTabs({
               flex: 1,
               minWidth: 0,
               minHeight: sizes.finger ? sizes.hit : 36,
-              paddingVertical: stacked ? 6 : 3,
-              flexDirection: stacked ? "column-reverse" : "row",
+              paddingVertical: 2,
               alignItems: "center",
               justifyContent: "center",
-              gap: stacked ? 1 : 5,
-              borderRadius: sizes.radius,
+              gap: 1,
+              borderRadius: sizes.radius + 4,
               borderWidth: 1,
               borderColor: focused === key ? colors.accentText : "transparent",
               backgroundColor: pressed
                 ? colors.selection
                 : hovered === key
-                  ? colors.surface2
+                  ? colors.dark
+                    ? "rgba(181,217,255,.13)"
+                    : "rgba(255,255,255,.56)"
                   : undefined,
               cursor: "pointer",
               opacity: pressed ? 0.75 : 1,
             })}
           >
-            <T
-              bold={selected}
-              color={ink}
-              size={stacked ? sizes.secondary : sizes.control}
-            >
-              {label}
-            </T>
+            <WeatherActor kind={key} active={count > 0} size={size} />
             <View
               style={{
+                flexDirection: stacked ? "column-reverse" : "row",
+                gap: stacked ? 0 : selected ? 5 : 4,
                 alignItems: "center",
-                minWidth: sizes.secondary + 8,
-                paddingHorizontal: 5,
-                borderRadius: 20,
-                backgroundColor: selected ? colors.accentText : colors.surface2,
+                justifyContent: "center",
+                paddingHorizontal: stacked ? 8 : selected ? 7 : 2,
+                paddingVertical: 2,
+                borderRadius: stacked ? 12 : 24,
+                backgroundColor: selected ? paint : undefined,
               }}
             >
               <T
-                tabular
-                bold={selected || !!signal}
-                size={stacked ? sizes.title : sizes.secondary}
-                color={selected ? colors.surface0 : signal || ink}
+                bold={selected || hot || busy}
+                color={labelInk}
+                size={stacked ? sizes.secondary : sizes.control}
               >
-                {count}
+                {label}
               </T>
-            </View>
-            {selected && (
               <View
-                pointerEvents="none"
                 style={{
-                  position: "absolute",
-                  bottom: -2,
-                  left: "18%",
-                  right: "18%",
-                  height: 2,
-                  borderRadius: 1,
-                  backgroundColor: colors.accentText,
+                  alignItems: "center",
+                  minWidth: selected ? undefined : sizes.secondary + 6,
+                  paddingHorizontal: selected ? 0 : 4,
+                  borderRadius: 16,
+                  backgroundColor: selected
+                    ? undefined
+                    : hot
+                      ? paint
+                      : busy
+                        ? colors.dark
+                          ? "#4D2C22"
+                          : "#FFE3CC"
+                        : colors.surface2,
                 }}
-              />
-            )}
+              >
+                <T
+                  tabular
+                  bold={selected || hot || busy}
+                  size={
+                    stacked
+                      ? sizes.title
+                      : selected
+                        ? sizes.control
+                        : sizes.secondary
+                  }
+                  color={hot ? onPaint : labelInk}
+                >
+                  {count}
+                </T>
+              </View>
+            </View>
           </Pressable>
         );
       })}
