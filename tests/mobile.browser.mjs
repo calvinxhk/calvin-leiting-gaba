@@ -24,151 +24,102 @@ async function tapMark(page, label) {
   );
 }
 
-async function checkRadar(page, width) {
+// The tower adds up what each project row reports, so its totals can be
+// held against the sidebar's counts without repeating them on screen.
+function towerTotals(page, expected) {
+  return page.waitForFunction((expected) => {
+    const region = document.querySelector('main [aria-label="项目动向"]');
+    if (!region) return false;
+    const rows = [...region.querySelectorAll('[role="group"]')].map((node) =>
+      node.getAttribute("aria-label"),
+    );
+    const sum = (pattern) =>
+      rows.reduce(
+        (total, label) => total + Number(label.match(pattern)?.[1] ?? 0),
+        0,
+      );
+    return (
+      (expected.running === undefined ||
+        sum(/在跑 (\d+)/) === expected.running) &&
+      (expected.waiting === undefined ||
+        sum(/等你 (\d+)/) === expected.waiting) &&
+      (expected.total === undefined || sum(/共 (\d+)/) === expected.total)
+    );
+  }, expected);
+}
+
+async function inView(page, locator) {
+  const box = await locator.boundingBox();
+  const { height } = page.viewportSize();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= height, String(locator));
+}
+
+async function checkTower(page) {
   const main = page.locator("main");
-  const heading = (name) => main.getByText(name, { exact: true }).waitFor();
-  await heading("全部主机 · 49");
-  const stages = [
-    "只看航行中 · 22",
-    "只看待应答 · 9",
-    "只看已靠港 · 18",
-    "全舰队 · 49",
-  ];
-  assert.deepEqual(
+  const foresight = main.getByRole("region", { name: "先机" });
+  const projects = main.getByRole("region", { name: "项目动向" });
+  await main.getByText("2 件事需要马上处理", { exact: true }).waitFor();
+  // The sidebar already counts sessions by stage and lists them. The tower
+  // repeats neither, and has no pages of its own.
+  assert.equal(
     await main
       .getByRole("button", {
         name: /^(只看航行中|只看待应答|只看已靠港|全舰队) · /,
       })
+      .count(),
+    0,
+  );
+  assert.equal(await main.getByRole("tab").count(), 0);
+  const kinds = () =>
+    foresight
+      .getByRole("group")
       .evaluateAll((nodes) =>
-        nodes.map((node) => node.getAttribute("aria-label")),
-      ),
-    stages,
-  );
-  for (const label of stages) await checkTarget(button(main, label));
-  await tap(main, "只看已靠港 · 18");
-  await heading("全部主机 · 18");
-  await heading("本轮结束 14  ·  已休眠 2  ·  空闲 2");
-  await tap(main, "全舰队 · 49");
-  await heading("全部主机 · 49");
-  const previewCard = button(main, /^展开会话统计/);
-  const sheet = await previewCard.isVisible();
-  if (width < 750) assert.ok(sheet);
-  if (sheet) {
-    const first = await button(main, /^打开会话 /).boundingBox();
-    assert.ok(first && first.y + 30 <= page.viewportSize().height);
-    await checkTarget(previewCard);
-    await previewCard.tap();
-  }
-  const chart = sheet ? page.getByRole("dialog", { name: "会话统计" }) : main;
-  const mode = (name) => chart.getByRole("tab", { name, exact: true }).tap();
-  const result = async (count, project = "全部主机") => {
-    if (sheet) await button(chart, "查看 " + count + " 个会话").waitFor();
-    else await heading(project + " · " + count);
-  };
-  const radarTab = chart.getByRole("tab", { name: "会话雷达" });
-  await radarTab.waitFor();
-  if (sheet) {
-    // The phone sheet must exercise the host outside the screen providers.
-    assert.equal(await main.getByRole("dialog").count(), 0);
-    await checkTarget(radarTab);
-  }
-  for (const label of [
-    /^筛选项目 Aurora /,
-    /^最后活跃 1 小时内 /,
-    /^筛选状态 待回答 /,
-    /^筛选状态 待确认 /,
-  ])
-    await checkTarget(button(chart, label));
-  // Touch the actual dial, not the equivalent accessible list control.
-  await tapMark(page, chart.getByText("01", { exact: true }).first());
-  await result(9, "设计系统");
-  await tapMark(page, chart.getByText("个会话", { exact: true }).first());
-  await result(49);
-  await tap(chart, "最后活跃 1 小时内 · 13");
-  await result(13);
-  await tap(chart, "清除筛选");
-  await tap(chart, "筛选状态 待回答 · 1");
-  await result(1);
-  await tap(chart, "清除筛选");
-  await tap(chart, "筛选状态 待确认 · 3");
-  await result(3);
-  await tap(chart, "清除筛选");
-  await mode("项目连线");
-  await checkTarget(button(chart, /^筛选主机 构建机 /));
-  await tap(chart, "筛选主机 构建机 · 18 会话");
-  await result(18, "构建机");
-  await tap(chart, "清除筛选");
-  await result(49);
-  await tap(chart, "按提供方连线");
-  const codex = button(chart, /^筛选提供方 Codex /);
-  const amount = Number(
-    (await codex.getAttribute("aria-label")).match(/· (\d+)/)[1],
-  );
-  assert.ok(amount > 0 && amount < 49);
-  await codex.tap();
-  await result(amount);
-  await tap(chart, "清除筛选");
-  await mode("立体图");
-  for (const name of [
-    "向左旋转",
-    "向右旋转",
-    "缩小",
-    "放大",
-    "复位",
-    /^筛选项目 设计系统 /,
-  ])
-    await checkTarget(button(chart, name));
-  const camera = (label) => chart.getByText(label, { exact: true }).waitFor();
-  await camera("37° · 100%");
-  await tap(chart, "向左旋转");
-  await tap(chart, "放大");
-  await camera("17° · 110%");
-  await tap(chart, "放大");
-  await camera("17° · 120%");
-  assert.ok(await button(chart, "放大").isDisabled());
-  for (const label of ["17° · 120%", "本组 27 个会话"]) {
-    const text = chart.getByText(label, { exact: true });
-    assert.ok(
-      await text.evaluate((node) => node.scrollWidth <= node.clientWidth),
-      label,
-    );
-  }
-  await tapMark(page, chart.getByText("01", { exact: true }).first());
-  await result(9, "设计系统");
-  await camera("已选 9 个会话");
-  await tap(chart, /^筛选项目 设计系统 /);
-  await result(49);
-  await tap(chart, "复位");
-  await camera("37° · 100%");
-  if (await button(chart, "下一组").count()) {
-    await camera("本组 27 个会话");
-    await tap(chart, "下一组");
-    await camera("本组 22 个会话");
-    await tapMark(page, chart.getByText("01", { exact: true }).first());
-    await result(12, "Aurora");
-    await tap(chart, "上一组");
-    await result(49);
-  }
-  await mode("会话雷达");
-  await tap(chart, /^筛选项目 Aurora /);
-  await result(12, "Aurora");
-  await tap(chart, "最后活跃 1 小时内 · 2");
-  await result(2, "Aurora");
-  if (sheet) await tap(chart, "查看 2 个会话");
-  await heading("Aurora · 2");
-  await tap(main, "清除时间 1 小时内");
-  await heading("Aurora · 12");
-  await tap(main, "清除项目筛选");
-  await heading("全部主机 · 49");
-  await tap(main, /^只看主机 构建机/);
-  await tap(main, /^只看待应答 /);
-  await main.getByText("构建机 · 4", { exact: true }).waitFor();
-  await tap(main, "清除状态 待处理");
+        nodes.map((node) => node.getAttribute("aria-label").split(" · ")[0]),
+      );
+  assert.deepEqual(await kinds(), ["异常", "额度", "等你", "上下文", "停滞"]);
+  const error = button(main, /^打开会话 · 5 个会话报异常/);
+  const quota = button(main, /^看燃料舱 · Claude Max 20x/);
+  for (const target of [error, quota, button(main, "再看 4 条")])
+    await checkTarget(target);
+  await tap(main, "再看 4 条");
+  // A second plan runs out later than the first, so it waits its turn.
+  assert.deepEqual(await kinds(), [
+    "异常",
+    "额度",
+    "等你",
+    "上下文",
+    "停滞",
+    "登录",
+    "额度",
+    "主机",
+    "沉寂",
+  ]);
+  await foresight
+    .getByLabel(/^主机 · 2 台主机未连接 · 测试机（连接中）、归档机（离线）上的会话/)
+    .waitFor();
+  await tap(main, "收起");
+  // A line opens the one session behind it.
+  await error.tap();
+  await page.locator("#target").waitFor();
+  await tap(page, /^模拟跳转/);
+  // A quota line jumps down to its reading.
+  await quota.tap();
+  await inView(page, main.getByText("燃料舱", { exact: true }));
+  await projects
+    .getByLabel(/^Aurora · 等你 3，在跑 6，近 1 小时 7，共 12 · 3 台主机/)
+    .waitFor();
+  assert.equal(await projects.getByRole("group").count(), 6);
+  await towerTotals(page, { running: 22, waiting: 9, total: 49 });
+  // The legend under the last card is reachable at the bottom of the page.
+  const end = projects.getByText("空闲 / 休眠", { exact: true });
+  await end.scrollIntoViewIfNeeded();
+  await inView(page, end);
   await tap(page, "构建机离线");
-  await main.getByText("构建机 · 0", { exact: true }).waitFor();
+  await main.getByText(/^3\/6 台主机在线/).waitFor();
+  await towerTotals(page, { total: 31 });
   await tap(page, "构建机上线");
-  await main.getByText("构建机 · 18", { exact: true }).waitFor();
-  await tap(main, /^只看主机 全部主机/);
+  await main.getByText(/^4\/6 台主机在线/).waitFor();
+  await towerTotals(page, { total: 49 });
 }
 
 async function checkSettings(page, sidebar, dialog) {
@@ -266,10 +217,7 @@ async function checkSidebar(page) {
   await tap(dialog, "确认归档");
   await sidebar.getByRole("tab", { name: "全舰队 46" }).waitFor();
   await tap(sidebar, "塔台");
-  await page
-    .locator("main")
-    .getByText("全部主机 · 46", { exact: true })
-    .waitFor();
+  await towerTotals(page, { total: 46 });
 }
 
 for (const engine of [webkit, chromium]) {
@@ -290,7 +238,7 @@ for (const engine of [webkit, chromium]) {
         page.setDefaultTimeout(5000);
         await page.goto(preview);
         if (width !== 430) await tap(page, "切换主题");
-        await checkRadar(page, width);
+        await checkTower(page);
         await checkSidebar(page);
         assert.ok(
           await page.evaluate(
@@ -335,7 +283,7 @@ for (const engine of [webkit, chromium]) {
         });
         assert.ok(dimensions.some(([w, h]) => w === width && h === height));
       };
-      await main.getByText("全部主机 · 49", { exact: true }).waitFor();
+      await main.getByRole("region", { name: "先机" }).waitFor();
       await checkImage(main, 1560, 520);
       await tap(page, "侧边栏");
       const open = button(sidebar, "打开星港 · 塔台");
@@ -350,55 +298,11 @@ for (const engine of [webkit, chromium]) {
       await checkImage(sidebar, 192, 192);
       await checkImage(sidebar, 936, 1404);
       await open.tap();
-      await main.getByText("全部主机 · 49", { exact: true }).waitFor();
+      await main.getByRole("region", { name: "先机" }).waitFor();
       assert.deepEqual(errors, []);
     },
   );
 }
-
-test("立体图横拖不误选，转动后点柱仍对应正确项目，关闭再打开可恢复", async (step) => {
-  const browser = await chromium.launch();
-  step.after(() => browser.close());
-  const page = await browser.newPage({
-    isMobile: true,
-    hasTouch: true,
-    reducedMotion: "reduce",
-    viewport: { width: 373, height: 830 },
-  });
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.setDefaultTimeout(4000);
-  const input = await page.context().newCDPSession(page);
-  await page.goto(preview);
-  const dialog = page.getByRole("dialog", { name: "会话统计" });
-  await tap(page, /^展开会话统计/);
-  await dialog.getByRole("tab", { name: "立体图" }).tap();
-  const mark = dialog.getByText("03", { exact: true }).first();
-  await mark.waitFor();
-  const box = await mark.boundingBox();
-  const x = box.x + box.width / 2,
-    y = box.y + box.height / 2;
-  const dispatch = (type, touchPoints) =>
-    input.send("Input.dispatchTouchEvent", { type, touchPoints });
-  await dispatch("touchStart", [{ x, y }]);
-  for (let delta = 8; delta <= 120; delta += 8)
-    await dispatch("touchMove", [{ x: x + delta, y }]);
-  await dispatch("touchEnd", []);
-  await dialog
-    .getByText("37° · 100%", { exact: true })
-    .waitFor({ state: "detached" });
-  await button(dialog, "查看 49 个会话").waitFor();
-  await tapMark(page, mark);
-  await button(dialog, "查看 6 个会话").waitFor();
-  await tap(dialog, "关闭会话统计");
-  await dialog.waitFor({ state: "detached" });
-  await tap(page, /^展开会话统计/);
-  await button(dialog, "查看 6 个会话").waitFor();
-  await tap(dialog, "清除筛选");
-  await tap(dialog, "查看 49 个会话");
-  await dialog.waitFor({ state: "detached" });
-  assert.deepEqual(errors, []);
-});
 
 test("长按松手后保持菜单打开，不触发普通点击或跳转", async (step) => {
   const browser = await chromium.launch();
@@ -438,121 +342,123 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
 });
 
 for (const engine of [chromium, webkit]) {
-  test(engine.name() + " 桌面热力图、键盘筛选和窗口变化", async (step) => {
-    const browser = await engine.launch();
-    step.after(() => browser.close());
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 916 },
-      reducedMotion: "reduce",
-    });
-    const errors = [];
-    page.on("pageerror", (exception) => errors.push(exception.message));
-    page.setDefaultTimeout(4000);
-    await page.goto(preview);
-    const main = page.locator("main");
-    const title = (value) => main.getByText(value, { exact: true }).waitFor();
-    const cell = button(main, "Aurora · 1 小时内 · 2 会话");
-    await cell.waitFor();
-    const first = main.getByText("01", { exact: true }).first();
-    const start = await first.boundingBox();
-    await page.mouse.move(start.x + 3, start.y + 4);
-    await title("个会话");
-    await page.mouse.move(1, 1);
-    await main
-      .getByText("个会话", { exact: true })
-      .waitFor({ state: "detached" });
-    await cell.click();
-    await title("Aurora · 2");
-    assert.equal(
-      await main.getByRole("button", { name: /^打开会话 / }).count(),
-      2,
-    );
-    // Adjacent periods stay available, even while one is active.
-    await button(main, "Aurora · 1–6 小时 · 4 会话").click();
-    await title("Aurora · 4");
-    await button(main, "清除筛选").click();
-    await title("全部主机 · 49");
-    await page.keyboard.press("Tab");
-    const project = button(main, /^筛选项目 Aurora /);
-    await project.focus();
-    await title("个会话");
-    await page.keyboard.press("Enter");
-    await title("Aurora · 12");
-    assert.ok(Math.abs((await first.boundingBox()).y - start.y) < 1);
-    await page.keyboard.press("Space");
-    await title("全部主机 · 49");
-    await page.setViewportSize({ width: 1080, height: 864 });
-    await cell.waitFor({ state: "detached" });
-    await button(main, "后面的主机").click();
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector('[aria-label="前面的主机"]')
-          ?.getAttribute("aria-disabled") !== "true",
-    );
-    await button(main, "前面的主机").click();
-    await page.getByRole("tab", { name: "项目连线" }).click();
-    await button(main, /^筛选主机 构建机 /).click();
-    await title("构建机 · 18");
-    await page.getByRole("tab", { name: "会话雷达" }).click();
-    await button(main, "清除筛选").click();
-    await title("全部主机 · 49");
-    await page.setViewportSize({ width: 1600, height: 950 });
-    await cell.waitFor();
-    const strip = page
-      .locator("aside")
-      .getByRole("tablist", { name: "按状态筛选会话" });
-    const activeTab = (name) => strip.getByRole("tab", { name, exact: true });
-    const need = activeTab("待应答 9");
-    await need.hover();
-    assert.equal(
-      await need.evaluate((tab) => getComputedStyle(tab).cursor),
-      "pointer",
-    );
-    await need.focus();
-    await page.keyboard.press("Enter");
-    assert.equal(await need.getAttribute("aria-selected"), "true");
-    await page.keyboard.press("Space");
-    assert.equal(
-      await activeTab("全舰队 49").getAttribute("aria-selected"),
-      "true",
-    );
-    assert.ok(
-      await activeTab("全舰队 49").evaluate(
-        (tab) => tab === document.activeElement,
-      ),
-    );
-    for (const [key, name] of [
-      ["ArrowLeft", "已靠港 18"],
-      ["Home", "航行中 22"],
-      ["ArrowRight", "待应答 9"],
-      ["End", "全舰队 49"],
-      ["ArrowRight", "航行中 22"],
-      ["ArrowLeft", "全舰队 49"],
-    ]) {
-      await page.keyboard.press(key);
-      assert.equal(await activeTab(name).getAttribute("aria-selected"), "true");
+  test(
+    engine.name() + " 桌面塔台的并排布局、键盘打开会话和窗口变化",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 916 },
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (exception) => errors.push(exception.message));
+      page.setDefaultTimeout(4000);
+      await page.goto(preview);
+      const main = page.locator("main");
+      const box = (name) => main.getByRole("region", { name }).boundingBox();
+      const deck = main.getByText("燃料舱", { exact: true });
+      await main.getByRole("region", { name: "先机" }).waitFor();
+      // Leads and projects share a row, and the deck spans the width below.
+      const lay = async () => ({
+        leads: await box("先机"),
+        projects: await box("项目动向"),
+        fuel: await deck.boundingBox(),
+      });
+      let { leads, projects, fuel } = await lay();
+      assert.ok(Math.abs(leads.y - projects.y) < 1);
+      assert.ok(projects.x >= leads.x + leads.width);
       assert.ok(
-        await activeTab(name).evaluate((tab) => tab === document.activeElement),
+        fuel.y > Math.max(leads.y + leads.height, projects.y + projects.height),
       );
-    }
-    // A question while running, an answer, a read finish and a restart.
-    for (const [running, waiting, finished, questions] of [
-      [21, 10, 14, 2],
-      [22, 9, 14, 1],
-      [21, 9, 15, 1],
-      [22, 9, 14, 1],
-    ]) {
-      await button(page, "模拟进度").click();
-      await button(main, "筛选状态 执行中 · " + running).waitFor();
-      await button(main, "筛选状态 待回答 · " + questions).waitFor();
-      await button(main, "筛选状态 本轮结束 · " + finished).waitFor();
-      await activeTab("航行中 " + running).waitFor();
-      await activeTab("待应答 " + waiting).waitFor();
-      await activeTab("已靠港 " + (finished + 4)).waitFor();
-    }
-    assert.deepEqual(errors, []);
-  });
+      const open = button(main, /^打开会话 · 5 个会话报异常/);
+      await open.focus();
+      await page.keyboard.press("Enter");
+      await page.locator("#target").waitFor();
+      await button(page, /^模拟跳转/).click();
+      await button(main, "再看 4 条").focus();
+      await page.keyboard.press("Space");
+      await button(main, "收起").waitFor();
+      // Narrower windows stack the cards: leads, deck, then projects.
+      await page.setViewportSize({ width: 1080, height: 864 });
+      await page.waitForFunction(() => {
+        const top = (name) =>
+          document
+            .querySelector(`main [aria-label="${name}"]`)
+            ?.getBoundingClientRect().top ?? 0;
+        return top("项目动向") > top("先机") + 200;
+      });
+      ({ leads, projects, fuel } = await lay());
+      assert.ok(fuel.y > leads.y + leads.height && projects.y > fuel.y);
+      assert.ok(
+        await main.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+      );
+      await page.setViewportSize({ width: 1600, height: 950 });
+      await page.waitForFunction(() => {
+        const top = (name) =>
+          document
+            .querySelector(`main [aria-label="${name}"]`)
+            ?.getBoundingClientRect().top;
+        return Math.abs(top("项目动向") - top("先机")) < 1;
+      });
+      const strip = page
+        .locator("aside")
+        .getByRole("tablist", { name: "按状态筛选会话" });
+      const activeTab = (name) => strip.getByRole("tab", { name, exact: true });
+      const need = activeTab("待应答 9");
+      await need.hover();
+      assert.equal(
+        await need.evaluate((tab) => getComputedStyle(tab).cursor),
+        "pointer",
+      );
+      await need.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await need.getAttribute("aria-selected"), "true");
+      await page.keyboard.press("Space");
+      assert.equal(
+        await activeTab("全舰队 49").getAttribute("aria-selected"),
+        "true",
+      );
+      assert.ok(
+        await activeTab("全舰队 49").evaluate(
+          (tab) => tab === document.activeElement,
+        ),
+      );
+      for (const [key, name] of [
+        ["ArrowLeft", "已靠港 18"],
+        ["Home", "航行中 22"],
+        ["ArrowRight", "待应答 9"],
+        ["End", "全舰队 49"],
+        ["ArrowRight", "航行中 22"],
+        ["ArrowLeft", "全舰队 49"],
+      ]) {
+        await page.keyboard.press(key);
+        assert.equal(
+          await activeTab(name).getAttribute("aria-selected"),
+          "true",
+        );
+        assert.ok(
+          await activeTab(name).evaluate(
+            (tab) => tab === document.activeElement,
+          ),
+        );
+      }
+      // A question while running, an answer, a read finish and a restart.
+      for (const [running, waiting, finished] of [
+        [21, 10, 14],
+        [22, 9, 14],
+        [21, 9, 15],
+        [22, 9, 14],
+      ]) {
+        await button(page, "模拟进度").click();
+        await towerTotals(page, { running, waiting, total: 49 });
+        await activeTab("航行中 " + running).waitFor();
+        await activeTab("待应答 " + waiting).waitFor();
+        await activeTab("已靠港 " + (finished + 4)).waitFor();
+      }
+      assert.deepEqual(errors, []);
+    },
+  );
 }
 
 for (const engine of [chromium, webkit]) {
@@ -580,7 +486,7 @@ for (const engine of [chromium, webkit]) {
       const advance = () =>
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const parent = button(aside, /^会话 侧栏视觉优化/);
-      const tower = (count) => button(main, "只看航行中 · " + count).waitFor();
+      const tower = (count) => towerTotals(page, { running: count });
       await page.goto(preview + "?fleet=small&children=1");
       // One child predates the subscription. A running sibling in another
       // workspace must not pull that workspace's idle parent into the filter.
@@ -621,14 +527,8 @@ for (const engine of [chromium, webkit]) {
       await tower(5);
       await advance();
       await tower(5);
-      await button(main, /^打开会话 侧栏视觉优化/)
-        .getByText("执行中", { exact: true })
-        .waitFor();
       await advance();
       await tower(4);
-      await button(main, /^打开会话 侧栏视觉优化/)
-        .getByText("本轮结束", { exact: true })
-        .waitFor();
       await advance();
       await tower(3);
       if (mobile) {
@@ -679,9 +579,8 @@ for (const engine of [chromium, webkit]) {
       const advance = () =>
         phone ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
-      const card = button(main, /^打开会话 看一下 PR 进度并评审/);
       await page.goto(preview + "?fleet=small&questions=events");
-      await button(main, "只看待应答 · 1").waitFor();
+      await towerTotals(page, { waiting: 1 });
       if (phone) {
         await tap(page, "切换主题");
         await tap(page, "侧边栏");
@@ -714,13 +613,11 @@ for (const engine of [chromium, webkit]) {
         await dialog.waitFor({ state: "detached" });
         await tap(side, "塔台");
       }
-      await card.getByText("待回答", { exact: true }).waitFor();
+      await towerTotals(page, { waiting: 2, running: 2 });
       await advance();
-      await button(main, "只看待应答 · 2").waitFor();
-      await card.getByText("待回答", { exact: true }).waitFor();
+      await towerTotals(page, { waiting: 2, running: 2 });
       await advance();
-      await button(main, "只看待应答 · 1").waitFor();
-      await card.getByText("执行中", { exact: true }).waitFor();
+      await towerTotals(page, { waiting: 1, running: 3 });
       if (phone) {
         await page.setViewportSize({ width: 320, height: 640 });
         await tap(page, "侧边栏");
@@ -765,17 +662,9 @@ for (const engine of [chromium, webkit]) {
       const advance = () =>
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
-      const card = button(main, /^打开会话 看一下 PR 进度并评审/);
-      const tower = async (running, status) => {
-        await button(main, "只看航行中 · " + running).waitFor();
-        await button(main, "只看已靠港 · " + (5 - running)).waitFor();
-        await card.getByText(status, { exact: true }).waitFor();
-        await button(main, /^打开会话 侧栏视觉优化/)
-          .getByText("本轮结束", { exact: true })
-          .waitFor();
-      };
+      const tower = (running) => towerTotals(page, { running, total: 6 });
       await page.goto(preview + "?fleet=small&turns=lag");
-      await tower(2, "已休眠");
+      await tower(2);
       if (mobile) {
         await tap(page, "侧边栏");
         await checkTarget(tab("航行中 2"));
@@ -807,9 +696,9 @@ for (const engine of [chromium, webkit]) {
         await dialog.waitFor({ state: "detached" });
         await tap(side, "塔台");
       }
-      await tower(3, "执行中");
+      await tower(3);
       await advance();
-      await tower(2, "本轮结束");
+      await tower(2);
       if (mobile) {
         await page.setViewportSize({ width: 320, height: 640 });
         await tap(page, "侧边栏");
@@ -837,7 +726,7 @@ for (const engine of [chromium, webkit]) {
       // Simulate the app returning with a still-open connection. Neither
       // the compact list nor the workspace receives a change event.
       await page.goto(preview + "?fleet=small&turns=resume");
-      await tower(2, "已休眠");
+      await tower(2);
       const visibility = (value) =>
         page.evaluate((value) => {
           Object.defineProperty(document, "visibilityState", {
@@ -848,13 +737,13 @@ for (const engine of [chromium, webkit]) {
         }, value);
       await visibility("hidden");
       await advance();
-      await tower(2, "已休眠");
+      await tower(2);
       await visibility("visible");
-      await tower(3, "执行中");
+      await tower(3);
       await visibility("hidden");
       await advance();
       await visibility("visible");
-      await tower(2, "本轮结束");
+      await tower(2);
       assert.deepEqual(errors, []);
     },
   );
@@ -867,19 +756,17 @@ test("漏收提问事件时按工作区提示补查，只将实际有问题的�
   await page.context().setOffline(true);
   page.setDefaultTimeout(4000);
   await page.goto(preview + "?fleet=small&questions=gap");
-  const main = page.locator("main");
-  await button(main, "只看航行中 · 3").waitFor();
+  const aside = page.locator("aside");
+  await towerTotals(page, { running: 3 });
   await button(page, "模拟进度").click();
-  await button(main, "只看待应答 · 2").waitFor();
-  await button(main, /^打开会话 看一下 PR 进度并评审/)
+  await towerTotals(page, { waiting: 2 });
+  await aside.getByRole("tab", { name: "待应答 2" }).click();
+  await button(aside, /^会话 看一下 PR 进度并评审/)
     .getByText("待回答", { exact: true })
     .waitFor();
-  await button(main, /^打开会话 侧栏视觉优化/)
-    .getByText("本轮结束", { exact: true })
-    .waitFor();
+  assert.equal(await button(aside, /^会话 侧栏视觉优化/).count(), 0);
   await button(page, "模拟进度").click();
-  await button(main, "只看待应答 · 1").waitFor();
-  await button(main, "只看航行中 · 3").waitFor();
+  await towerTotals(page, { waiting: 1, running: 3 });
 });
 
 test("工作区可能有终端在忙，或无法排除终端时，不把已结束会话标为执行中", async (step) => {
@@ -895,11 +782,11 @@ test("工作区可能有终端在忙，或无法排除终端时，不把已结�
     await button(aside, /^会话 课程素材整理/)
       .getByText("本轮结束", { exact: true })
       .waitFor();
-    await button(page.locator("main"), "只看航行中 · 3").waitFor();
+    await towerTotals(page, { running: 3 });
   }
 });
 
-test("手机横屏的统计内容和底部操作均可滚动到达", async (step) => {
+test("手机横屏的塔台能滚到底，提醒的操作和燃料舱都能到达", async (step) => {
   const browser = await webkit.launch();
   step.after(() => browser.close());
   const page = await browser.newPage({
@@ -910,17 +797,25 @@ test("手机横屏的统计内容和底部操作均可滚动到达", async (step
   });
   page.setDefaultTimeout(4000);
   await page.goto(preview);
-  await tap(page.locator("main"), /^展开会话统计/);
-  const dialog = page.getByRole("dialog", { name: "会话统计" });
-  await tap(dialog, /^筛选项目 Aurora /);
-  await tap(dialog, "查看 12 个会话");
-  await page
-    .locator("main")
-    .getByText("Aurora · 12", { exact: true })
-    .waitFor();
+  const main = page.locator("main");
+  const quota = button(main, /^看燃料舱 · Claude Max 20x/);
+  await quota.scrollIntoViewIfNeeded();
+  await checkTarget(quota);
+  await quota.tap();
+  await inView(page, main.getByText("燃料舱", { exact: true }));
+  const end = main
+    .getByRole("region", { name: "项目动向" })
+    .getByText("空闲 / 休眠", { exact: true });
+  await end.scrollIntoViewIfNeeded();
+  await inView(page, end);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
 });
 
-test("超宽窗口的雷达和主机连线共用项目，高亮跨图联动", async (step) => {
+test("超宽窗口的塔台保持并排，项目逐行可读，不出现横向滚动", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const page = await browser.newPage({
@@ -930,36 +825,22 @@ test("超宽窗口的雷达和主机连线共用项目，高亮跨图联动", as
   page.setDefaultTimeout(3500);
   await page.goto(preview);
   const main = page.locator("main");
-  const amounts = () =>
-    main
-      .getByRole("button", { name: /^筛选主机 / })
-      .evaluateAll((elements) =>
-        elements
-          .map((element) =>
-            Number(element.getAttribute("aria-label").match(/· (\d+) 会话/)[1]),
-          )
-          .reduce((sum, count) => sum + count, 0),
-      );
-  await button(main, "按主机连线").waitFor();
-  const cell = button(main, "Aurora · 1 小时内 · 2 会话");
-  await cell.waitFor();
-  assert.equal(await amounts(), 49);
-  await cell.hover();
-  await main.getByText("个会话", { exact: true }).waitFor();
-  assert.equal(await amounts(), 12);
-  await page.mouse.move(2, 2);
-  const endpoint = button(main, "筛选项目 Aurora · 12 会话");
-  await endpoint.hover();
-  await main.getByText("个会话", { exact: true }).waitFor();
-  await endpoint.click();
-  await main.getByText("Aurora · 12", { exact: true }).waitFor();
-  await main.getByRole("tab", { name: "立体图" }).click();
-  await button(main, "向右旋转").click();
-  assert.equal(await amounts(), 12);
-  await button(main, "清除筛选").click();
-  await main.getByRole("tab", { name: "会话雷达" }).click();
-  await cell.waitFor();
-  assert.equal(await amounts(), 49);
+  const leads = main.getByRole("region", { name: "先机" });
+  const projects = main.getByRole("region", { name: "项目动向" });
+  await leads.waitFor();
+  const [a, b] = [await leads.boundingBox(), await projects.boundingBox()];
+  assert.ok(Math.abs(a.y - b.y) < 1 && b.x >= a.x + a.width);
+  await towerTotals(page, { running: 22, waiting: 9, total: 49 });
+  // With room to spare each project reads on a single line.
+  const tall = await projects
+    .getByRole("group")
+    .evaluateAll((nodes) =>
+      Math.max(...nodes.map((node) => node.getBoundingClientRect().height)),
+    );
+  assert.ok(tall < 50, String(tall));
+  assert.ok(
+    await main.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+  );
 });
 for (const engine of [chromium, webkit]) {
   test(

@@ -191,6 +191,17 @@ function currentState(agent: A) {
     : agent;
 }
 
+// The session's own turn is in progress. Shells it left behind and running
+// subagents also count as work, but not as a turn that ought to be moving.
+export function turnActive(agent: A) {
+  const { status } = currentState(agent);
+  return (
+    (status === "running" || status === "initializing") &&
+    !agent.childWorking &&
+    !agent.activity?.childWorking
+  );
+}
+
 // Reading a notification clears attentionReason, but neither answers an
 // outstanding question nor undoes an already finished turn.
 export function classify(agent: A): State {

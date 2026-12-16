@@ -74,9 +74,6 @@ export function compactStatus(
 
 export const icons = {
   overview: "Radar",
-  cockpit: "Gauge",
-  issues: "CircleDot",
-  stars: "Orbit",
   remove: "Trash2",
   options: "SlidersHorizontal",
   add: "Plus",
@@ -96,7 +93,6 @@ export const icons = {
   person: "UserRound",
   visible: "Eye",
   hidden: "EyeOff",
-  left: "ChevronLeft",
   right: "ChevronRight",
   down: "ChevronDown",
   open: "ArrowUpRight",
@@ -107,10 +103,7 @@ export const icons = {
   lower: "ArrowDown",
   checked: "SquareCheck",
   unchecked: "Square",
-  rotateLeft: "RotateCcw",
   rotateRight: "RotateCw",
-  zoomIn: "Plus",
-  zoomOut: "Minus",
   close: "X",
   done: "CheckCheck",
 } as const;

@@ -1,17 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { build } from "esbuild";
-import { findSvgIconProblem } from "../node_modules/@getpaseo/plugin/dist/icons.js";
+import { build as bundle } from "esbuild";
 
-const { outputFiles } = await build({
+const { outputFiles } = await bundle({
   stdin: {
     contents: `
-    export * from "./client/tower-data";
-    export * from "./client/issues";
-    export * from "./client/star-map";
-    export {chartInk} from "./client/chart-ink";
-    export {radarData, allFilters} from "./client/radar-data";
-    export {branchRow} from "./client/model";
+    export * from "./client/foresight";
+    export { ages, lastActive } from "./client/signals";
+    export { build, schema, visibleRoot, stageCounts } from "./client/model";
     `,
     resolveDir: process.cwd(),
   },
@@ -21,326 +17,393 @@ const { outputFiles } = await build({
   write: false,
 });
 const {
-  boardSchema,
-  linkedRepo,
-  connectRepo,
-  addItem,
-  updateItem,
-  recommendations,
-  taskLabel,
-  sourceKey,
-  repoName,
-  issueUrl,
-  issueMentions,
-  readIssues,
-  rankIssues,
-  fetchIssues,
-  constellation,
-  starArt,
-  starsPerPage,
-  chartInk,
-  radarData,
-  allFilters,
-  branchRow,
+  foresight,
+  briefLine,
+  nextReset,
+  projectPulse,
+  pulseLine,
+  quotaForecast,
+  fleetItems,
+  skew,
+  ages,
+  lastActive,
+  build,
+  schema,
+  visibleRoot,
+  stageCounts,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
 
 const now = Date.parse("2026-12-15T02:00:00Z");
-function session(id, state, minutes = 20, hostId = "work", title = id) {
-  const row = branchRow("a:" + hostId + "/" + id, title, "agent", []);
-  row.a = {
-    ref: { id, hostId },
-    title,
-    workspace: { key: hostId + "-w" },
-    lastActivityAt: new Date(now - minutes * 60000).toISOString(),
-  };
-  row.counts[state] = 1;
-  row.need = +["error", "input", "permission"].includes(state);
-  row.total = 1;
-  row.time = now - minutes * 60000;
-  return row;
-}
+const minute = 60_000,
+  hour = 3_600_000,
+  day = 86_400_000;
 
-test("每条会话只给一个建议，跨主机用量相互独立，已休眠和未知时间不误报", () => {
-  const usage = new Map([
+test("按最后活跃时间分段，时钟偏差、缺失值与四个区间互斥", () => {
+  for (const [delta, index] of [
+    [-300001, 4],
+    [-300000, 0],
+    [0, 0],
+    [hour - 1, 0],
+    [hour, 1],
+    [6 * hour - 1, 1],
+    [6 * hour, 2],
+    [24 * hour - 1, 2],
+    [24 * hour, 3],
+  ])
+    assert.equal(lastActive(now - delta, now), ages[index]);
+  for (const invalid of [0, -1, NaN, Infinity])
+    assert.equal(lastActive(invalid, now), ages[4]);
+});
+
+const hosts = [
+  { serverId: "a", label: "构建机", status: "online" },
+  { serverId: "b", label: "工作站", status: "online" },
+  { serverId: "x", label: "归档机", status: "offline" },
+];
+const ref = (hostId, id) => ({ hostId, id, key: hostId + ":" + id });
+const folders = [
+  ["a", "网站"],
+  ["b", "网站"],
+  ["a", "工具"],
+  ["b", "工具"],
+].map(([hostId, project], index) => ({
+  ref: ref(hostId, "folder" + index),
+  projectDisplayName: project,
+  directory: "/repo/" + index,
+  labels: [],
+  name: "folder",
+  lastPromptAt: null,
+}));
+// [folder, minutes since the last activity, status, attention, provider, extra]
+const plan = [
+  [0, 5, "running", null, "Codex"],
+  [0, 120, "running", null, "Codex"],
+  // Only a shell the agent left running keeps this one busy.
+  [1, 90, "idle", null, "Claude", { backgroundWork: { count: 1 } }],
+  [1, 30, "error", "error", "Claude"],
+  [1, 10, "error", "error", "Claude"],
+  [
+    2,
+    300,
+    "running",
+    null,
+    "Codex",
+    { activity: { request: "question", working: true, hasPrompt: true } },
+  ],
+  [2, 20, "idle", "permission", "Codex"],
+  [3, 9 * 24 * 60, "idle", "finished", "Claude"],
+  [3, 8 * 24 * 60, "closed", null, "Codex"],
+  [0, 15, "idle", "finished", "Claude"],
+];
+function fleet(sessions = plan, machines = hosts) {
+  const agents = sessions.map(
+    ([index, minutes, status, attentionReason, provider, extra], order) => ({
+      workspace: folders[index].ref,
+      ref: ref(folders[index].ref.hostId, "agent-" + order),
+      title: "任务" + order,
+      provider,
+      status,
+      attentionReason,
+      requiresAttention: !!attentionReason,
+      createdAt: new Date(now - 10 * day).toISOString(),
+      lastActivityAt: new Date(now - minutes * minute).toISOString(),
+      ...extra,
+    }),
+  );
+  const config = schema.parse({});
+  return visibleRoot(build(machines, folders, agents, config), config);
+}
+const context = (entries) => {
+  const usage = new Map();
+  for (const [order, load] of entries) {
+    const hostId = folders[plan[order][0]].ref.hostId;
+    if (!usage.has(hostId)) usage.set(hostId, new Map());
+    usage
+      .get(hostId)
+      .set("agent-" + order, { contextUsed: load * 1000, contextMax: 1000 });
+  }
+  return usage;
+};
+const window = (used, extra = {}) => ({
+  id: "five_hour",
+  name: "5 小时",
+  used,
+  resetsAt: now + 2 * hour,
+  duration: 5 * hour,
+  tone: used >= 90 ? "danger" : used >= 70 ? "warning" : "ok",
+  summary: true,
+  ...extra,
+});
+const account = (key, name, plan, hosts, windows, problem) => ({
+  key,
+  provider: name.toLowerCase(),
+  name,
+  plan,
+  windows,
+  balances: [],
+  hosts,
+  problem,
+});
+const accounts = [
+  // Three of five hours gone and 96% spent: empty in seven and a half minutes.
+  account("max", "Claude", "Max", ["b"], [window(96)]),
+  account(
+    "pro",
+    "Codex",
+    "Pro",
+    ["a", "b"],
     [
-      "work",
-      new Map(
-        ["full", "sleep", "question", "same"].map((id) => [
-          id,
-          { contextUsed: 80, contextMax: 100 },
-        ]),
-      ),
+      window(40, {
+        id: "weekly",
+        name: "每周",
+        resetsAt: now + 3 * day,
+        duration: 7 * day,
+      }),
     ],
+  ),
+  account("team", "Claude", "Team", ["x"], [window(100)]),
+  account("gemini", "Gemini", "", ["a"], [], "登录已过期，请重新登录"),
+];
+
+test("每类问题只给一条，按紧急程度和发生时间排序，并指出该打开的会话", () => {
+  const root = fleet();
+  const leads = foresight({
+    projects: root.children,
+    usage: context([
+      [0, 0.85],
+      [9, 0.97],
+      // A sleeping session's context is not about to be compacted.
+      [8, 0.99],
+    ]),
+    accounts,
+    hosts,
+    now,
+  });
+  assert.deepEqual(
+    leads.map(({ key, severity }) => [key, severity]),
+    [
+      ["quota:team", "danger"],
+      ["error", "danger"],
+      ["context", "danger"],
+      ["quota:max", "danger"],
+      ["waiting", "warning"],
+      ["stalled", "warning"],
+      ["login:gemini", "warning"],
+      ["hosts", "info"],
+      ["quiet", "info"],
+    ],
+  );
+  const lead = Object.fromEntries(leads.map((item) => [item.key, item]));
+
+  assert.equal(
+    lead["quota:max"].title,
+    "Claude Max 5 小时 额度约 8 分钟后用完",
+  );
+  // The roomiest plan goes to its host with the least work running.
+  assert.equal(
+    lead["quota:max"].detail,
+    "已用 96%，比重置早 1 小时 53 分。新会话可先交给工作站上的 Codex Pro，已用 40%",
+  );
+  assert.equal(Math.round((lead["quota:max"].due - now) / 1000), 450);
+  assert.ok(lead["quota:max"].fuel && !lead["quota:max"].target);
+  assert.equal(lead["quota:team"].title, "Claude Team 5 小时 额度已用完");
+  assert.match(
+    lead["quota:team"].detail,
+    /^2 小时后重置。新会话可先交给.+上的 Codex Pro/,
+  );
+
+  // Both errors sit on the host that holds half the fleet.
+  assert.equal(lead.error.title, "2 个会话报异常");
+  assert.equal(
+    lead.error.detail,
+    "集中在 工作站（2/2），可能是这台主机的环境问题",
+  );
+  assert.equal(lead.error.target.name, "任务4");
+
+  assert.equal(lead.waiting.title, "2 个会话在等你回答或确认");
+  assert.equal(
+    lead.waiting.detail,
+    "最久的「任务5」停了 5 小时，2 个集中在 工具",
+  );
+  assert.equal(lead.waiting.target.name, "任务5");
+
+  assert.equal(lead.context.title, "2 个会话上下文逼近上限");
+  assert.equal(
+    lead.context.detail,
+    "最满的「任务9」97%，继续前先整理结论，或开新会话接手",
+  );
+  assert.equal(lead.context.target.name, "任务9");
+
+  // The session kept busy by a leftover shell is not a stalled turn.
+  assert.equal(lead.stalled.title, "「任务1」执行中，2 小时没有新动静");
+  assert.equal(lead.stalled.target.name, "任务1");
+
+  assert.equal(lead["login:gemini"].title, "构建机 上的 Gemini 读不到额度");
+  assert.equal(lead["login:gemini"].detail, "登录已过期，请重新登录");
+  assert.equal(lead.hosts.title, "归档机离线");
+  assert.equal(lead.quiet.title, "2 个会话超过 7 天没有动静");
+  assert.match(lead.quiet.detail, /^2 个在 工具，/);
+
+  // The waiting line agrees with the sidebar's count of what needs you.
+  const counts = stageCounts(root);
+  assert.equal(counts.need, 4);
+  assert.equal(
+    fleetItems(root.children, now).filter((item) =>
+      ["待回答", "待确认", "异常"].includes(item.kind),
+    ).length,
+    counts.need,
+  );
+});
+
+test("单个会话写出名字，正在执行的会话提示即将压缩，一切正常时没有提醒", () => {
+  const single = fleet([
+    [0, 5, "running", null, "Codex"],
+    [1, 40, "error", "error", "Claude"],
   ]);
-  const unknown = session("unknown", "running");
-  unknown.time = 0;
-  const items = recommendations(
+  const leads = foresight({
+    projects: single.children,
+    usage: context([[0, 0.9]]),
+    accounts: [],
+    hosts: hosts.slice(0, 2),
+    now,
+  });
+  const lead = Object.fromEntries(leads.map((item) => [item.key, item]));
+  assert.equal(lead.error.title, "「任务1」报异常");
+  assert.equal(lead.error.detail, "所在项目：网站");
+  assert.equal(lead.context.title, "「任务0」上下文 90%");
+  assert.equal(lead.context.severity, "warning");
+  assert.equal(lead.context.detail, "正在执行，可能很快自动压缩");
+
+  const calm = fleet([[0, 5, "running", null, "Codex"]]);
+  assert.deepEqual(
+    foresight({
+      projects: calm.children,
+      usage: new Map(),
+      accounts: [account("pro", "Codex", "Pro", ["a"], [window(20)])],
+      hosts: hosts.slice(0, 2),
+      now,
+    }),
+    [],
+  );
+});
+
+test("集中度只在一个分组明显高于它在全舰队的占比时才报告", () => {
+  const items = (values) =>
+    values.map((host, index) => ({ host, row: { name: "s" + index } }));
+  const all = items(["a", "a", "a", "b", "b", "b"]);
+  const pick = (item) => item.host;
+  assert.deepEqual(skew(items(["b", "b"]), all, pick), {
+    value: "b",
+    count: 2,
+    lift: 2,
+  });
+  // Two of three on a host with half the fleet is not enough of a lean.
+  assert.equal(skew(items(["a", "a", "b"]), all, pick), undefined);
+  // A single item is never a pattern, and one host can't stand out.
+  assert.equal(skew(items(["b"]), all, pick), undefined);
+  const lone = items(["a", "a", "a"]);
+  assert.equal(skew(lone.slice(0, 2), lone, pick), undefined);
+});
+
+test("额度按用完、提前用完、接近上限和勉强撑到重置分级，以重置时间为界", () => {
+  const forecast = (...windows) =>
+    quotaForecast(account("k", "Claude", "", ["a"], windows), now);
+  assert.equal(forecast(window(40)), undefined);
+  assert.deepEqual(
+    (({ severity, text, note }) => ({ severity, text, note }))(
+      forecast(window(100)),
+    ),
+    { severity: "danger", text: "5 小时 额度已用完", note: "2 小时后重置" },
+  );
+  // 70% after three of five hours ends before the reset, not within the hour.
+  const later = forecast(window(70));
+  assert.equal(later.severity, "warning");
+  assert.equal(later.text, "5 小时 额度约 1 小时 18 分后用完");
+  assert.equal(later.note, "已用 70%，比重置早 43 分钟");
+  // A host forecast that lands after the reset is no warning of running out.
+  const host = forecast(window(92, { runsOutAt: now + 3 * hour }));
+  assert.equal(host.severity, "warning");
+  assert.equal(host.text, "5 小时 额度已用 92%");
+  assert.equal(host.note, "2 小时后重置");
+  // Four of five hours gone and 75% spent: it just about lasts.
+  const tight = forecast(window(75, { resetsAt: now + hour }));
+  assert.equal(tight.severity, "info");
+  assert.equal(tight.text, "5 小时 额度已用 75%，勉强撑到重置");
+  // The worst of several windows speaks for the plan.
+  assert.equal(
+    forecast(window(75, { resetsAt: now + hour }), window(100, { id: "w" }))
+      .severity,
+    "danger",
+  );
+  assert.equal(nextReset(accounts, now), now + 2 * hour);
+  assert.equal(nextReset([], now), undefined);
+});
+
+test("横幅只数需要处理的件数，不重复第一条提醒", () => {
+  const lead = (severity) => ({ severity });
+  assert.deepEqual(
+    briefLine([lead("danger"), lead("danger"), lead("warning")], 2),
+    {
+      severity: "danger",
+      text: "2 件事需要马上处理",
+    },
+  );
+  assert.equal(
+    briefLine([lead("warning"), lead("info")], 2).text,
+    "1 件事值得提前留意",
+  );
+  assert.equal(briefLine([lead("info")], 2).text, "暂无可预见的风险");
+  assert.equal(briefLine([lead("danger")], 0).text, "暂无在线主机");
+});
+
+test("项目动向与侧栏计数一致，需要你的项目在前，其次是最近活跃的", () => {
+  const root = fleet();
+  const rows = projectPulse(root.children, now);
+  assert.deepEqual(
+    rows.map(({ name, total, need, running, hosts, hour, day, quiet }) => [
+      name,
+      total,
+      need,
+      running,
+      hosts,
+      hour,
+      day,
+      quiet,
+    ]),
     [
-      session("short", "running"),
-      session("old", "running", 80),
-      unknown,
-      session("full", "running"),
-      session("same", "running", 3, "other"),
-      session("sleep", "closed"),
-      session("question", "input"),
-      session("ask", "permission"),
-      session("failure", "error", 3),
-      session("older", "error", 40),
-      session("review", "finished"),
-      session("stale", "finished", 100),
+      ["网站", 6, 2, 3, 2, 4, 6, false],
+      ["工具", 4, 2, 0, 2, 1, 2, false],
     ],
-    usage,
+  );
+  assert.equal(
+    rows.reduce((sum, row) => sum + row.total, 0),
+    stageCounts(root).all,
+  );
+  assert.deepEqual(rows[0].parts, {
+    待回答: 0,
+    待确认: 0,
+    异常: 2,
+    执行中: 3,
+    本轮结束: 1,
+    "空闲 / 休眠": 0,
+  });
+  assert.equal(pulseLine(rows), "最忙：网站（近 1 小时 4 个）");
+  const quiet = projectPulse(
+    fleet([
+      [0, 5, "running", null, "Codex"],
+      [2, 8 * 24 * 60, "idle", "finished", "Codex"],
+    ]).children,
     now,
   );
   assert.deepEqual(
-    items.map((item) => item.row.name),
-    ["older", "failure", "ask", "question", "full", "old", "review"],
+    quiet.map(({ name, quiet }) => [name, quiet]),
+    [
+      ["网站", false],
+      ["工具", true],
+    ],
   );
-  assert.equal(items[4].reason, "上下文 80%");
-  assert.ok(items.slice(0, 4).every(({ group }) => group === "等你处理"));
-  assert.equal(recommendations([], usage, now).length, 0);
-});
-
-test("任务可改名、完成、恢复和移除，当前标记不泄漏到下一个任务", () => {
-  const empty = boardSchema.parse({});
-  assert.deepEqual(empty, {
-    repo: "",
-    projectRepos: {},
-    active: "",
-    items: [],
-  });
-  const manual = { kind: "manual" };
-  assert.equal(addItem(empty, "   ", manual, now), empty);
-  assert.equal(taskLabel("  同步 \n  进度 "), "同步 进度");
-  const one = addItem(empty, "一", manual, now);
-  const two = addItem(one, "二", manual, now);
-  const [a, b] = two.items;
-  assert.notEqual(a.id, b.id);
-  const started = { ...two, active: b.id };
-  const renamed = updateItem(started, b.id, { title: "更新" });
-  assert.equal(renamed.active, b.id);
-  assert.equal(renamed.items[1].title, "更新");
-  const finished = updateItem(renamed, b.id, { done: true });
-  assert.equal(finished.active, "");
-  assert.equal(finished.items[1].done, true);
-  const restored = updateItem({ ...finished, active: a.id }, b.id, {
-    done: false,
-  });
-  assert.equal(restored.active, a.id);
-  assert.equal(restored.items[1].done, false);
-  const removed = updateItem(restored, a.id, null);
-  assert.equal(removed.active, "");
-  assert.deepEqual(removed.items, [restored.items[1]]);
-  assert.deepEqual(
-    boardSchema.parse(JSON.parse(JSON.stringify(removed))),
-    removed,
-  );
-  assert.equal(renamed.items[1].done, false);
-});
-
-test("任务用完整会话引用或仓库和编号去重，保留原题和用户编辑", () => {
-  const a = { kind: "session", key: "a:work/1" };
-  const b = { kind: "session", key: "a:other/1" };
-  const issue = { kind: "issue", repo: "Org/Repo", number: 1 };
-  let board = boardSchema.parse({});
-  for (const source of [a, b, issue])
-    board = addItem(board, "同名", source, now);
-  assert.equal(board.items.length, 3);
-  assert.equal(addItem(board, "重试", a, now), board);
-  assert.equal(
-    addItem(board, "标题已变", { ...issue, repo: "org/repo" }, now),
-    board,
-  );
-  assert.equal(sourceKey(issue), "https://github.com/org/repo/issues/1");
-});
-
-test("只允许规范的 GitHub 仓库与正整数 Issue，不使用返回的外部链接", () => {
-  for (const [value, valid] of [
-    ["Octo-Cat/Hello.World", "octo-cat/hello.world"],
-    [" https://github.com/Team/app_2/ ", "team/app_2"],
-  ])
-    assert.equal(repoName(value), valid);
-  for (const value of [
-    "../data",
-    "name/..",
-    "/o/p",
-    "u/r?secret",
-    "o/r/1",
-    "https://github.com.evil.com/o/r",
-    "http://github.com/o/r",
-    "o/r%2fmain",
-    "-org/name",
-    "a:b@o/r",
-    "o/r#n",
-    "o/r\n/foo",
-  ])
-    assert.equal(repoName(value), "", value);
-  for (const number of [0, -1, 1.3, "1", NaN, Infinity, 1e22])
-    assert.equal(issueUrl({ repo: "owner/repo", number }), "");
-});
-
-test("会话提及的 Issue 在同仓库优先，状态未知的引用不会伪装成开放工单", () => {
-  const source = session(
-    "x",
-    "input",
-    12,
-    "work",
-    "请看 ORG/App#4、https://github.com/org/app/issues/4 与其他库 org/other#8，还有 #123",
-  );
-  const refs = issueMentions([
-    source,
-    session(
-      "bad",
-      "idle",
-      3,
-      "work",
-      "https://example.net/org/app/issues/2 org/app#5xx",
-    ),
-  ]);
-  assert.equal(refs.size, 2);
-  const open = (number, labels, updated_at) => ({
-    number,
-    state: "open",
-    title: "待处理 " + number,
-    labels,
-    updated_at,
-    html_url: "https://example.com/not-an-issue",
-  });
-  const issues = readIssues("org/app", [
-    open(1, ["help wanted"]),
-    open(2, [{ name: "priority: high" }]),
-    open(3, ["bug"]),
-    open(4, []),
-    open(8, [], "2026-11-11"),
-    open(9, [], "2026-11-12"),
-    open(8, [], "2026-11-11"),
-    { ...open(5, ["p0"]), pull_request: {} },
-    { ...open(6, []), state: "closed" },
-    open(0, []),
-    null,
-    {},
-  ]);
-  const ranked = rankIssues(issues, refs);
-  assert.deepEqual(
-    ranked.map(({ issue }) => issue.number),
-    [4, 2, 3, 1, 9, 8],
-  );
-  assert.equal(ranked[0].session, source);
-  assert.equal(ranked.at(-1).session, undefined);
-  assert.equal(
-    issueUrl(ranked[0].issue),
-    "https://github.com/org/app/issues/4",
-  );
-  assert.throws(() => readIssues("org/app", {}), /格式/);
-});
-
-test("公开列表只向 GitHub 发匿名只读请求，分辨不存在、限流和服务器错误", async (t) => {
-  const abort = new AbortController();
-  const mock = t.mock.method(globalThis, "fetch", async () => ({
-    ok: true,
-    status: 200,
-    json: () => [],
-  }));
-  await assert.rejects(fetchIssues("a/b?x=1", abort.signal), /仓库/);
-  assert.equal(mock.mock.calls.length, 0);
-  await fetchIssues("https://github.com/ORG/app", abort.signal);
-  const [url, options] = mock.mock.calls[0].arguments;
-  assert.equal(
-    url,
-    "https://api.github.com/repos/org/app/issues?state=open&sort=updated&direction=desc&per_page=50",
-  );
-  assert.equal(options.credentials, "omit");
-  assert.equal(options.referrerPolicy, "no-referrer");
-  assert.equal(options.method, "GET");
-  assert.equal(options.signal, abort.signal);
-  assert.equal(options.body, undefined);
-  assert.deepEqual(options.headers, { Accept: "application/vnd.github+json" });
-  for (const [status, message] of [
-    [404, /找不到/],
-    [429, /限制/],
-    [403, /限制/],
-    [502, /502/],
-  ]) {
-    mock.mock.mockImplementationOnce(async () => ({ ok: false, status }));
-    await assert.rejects(fetchIssues("org/app", abort.signal), message);
-  }
-});
-
-test("星图按筛选后的主机交集连线，选项目仍能看相邻星，零活动项目安全", () => {
-  const project = (key, ...items) => branchRow(key, key, "product", items);
-  const root = project(
-    "root",
-    project("A", session("1", "error"), session("2", "running", 1, "lab")),
-    project(
-      "B",
-      session("3", "running"),
-      session("4", "running"),
-      session("5", "running", 2, "lab"),
-    ),
-    project("C", session("6", "running", 20, "other")),
-  );
-  const view = (patch) =>
-    constellation(radarData(root, now, { ...allFilters, ...patch }).projects);
-  assert.deepEqual(view({ project: "A" }).links, [
-    { a: 0, b: 1, hosts: ["work", "lab"] },
-  ]);
-  assert.deepEqual(view({ status: "执行中" }).links, [
-    { a: 0, b: 1, hosts: ["lab"] },
-  ]);
-  assert.equal(view({ status: "异常" }).links.length, 0);
-  assert.equal(view({}).stars[0].status, "异常");
-  assert.equal(view({}).stars[1].status, "航行中");
-  assert.equal(view({ project: "B" }).stars.length, 3);
-  assert.deepEqual(constellation([]), { stars: [], links: [] });
-});
-
-test("昼夜星图可用作 Paseo 内联图标，小屏可点，项目名不进入 SVG", () => {
-  for (let count = 0; count <= starsPerPage; count++) {
-    const projects = Array.from({ length: count }, (_, i) => ({
-      node: branchRow("k" + i, "<script>示例</script>", "product", [
-        session("x", "running"),
-      ]),
-      echoes: Array.from({ length: 50 }, (_, j) => ({ hostId: j })),
-    }));
-    const sky = constellation(projects);
-    for (const dark of [false, true]) {
-      const art = starArt(sky, "k0", chartInk(dark));
-      assert.equal(findSvgIconProblem(art), null);
-      assert.doesNotMatch(art, /NaN|Infinity|示例/);
-      assert.equal(art, starArt(sky, "k0", chartInk(dark)));
-    }
-    const width = 266;
-    for (const star of sky.stars) {
-      for (const other of sky.stars) {
-        if (star === other) continue;
-        assert.ok(
-          (Math.abs(star.x - other.x) * width) / 400 >= width * 0.265 ||
-            (Math.abs(star.y - other.y) * width) / 400 >= width * 0.19,
-        );
-      }
-    }
-  }
-});
-
-test("项目与总览分开关联仓库，短编号只在已关联的项目下匹配", () => {
-  const original = connectRepo(boardSchema.parse({}), "", "team/base");
-  const alpha = connectRepo(original, '["Alpha"]', "Team/A");
-  const beta = connectRepo(alpha, '["Beta"]', "team/b");
-  assert.equal(linkedRepo(beta, ""), "team/base");
-  assert.equal(linkedRepo(beta, '["Alpha"]'), "team/a");
-  assert.equal(linkedRepo(beta, '["Beta"]'), "team/b");
-  const removed = connectRepo(beta, '["Alpha"]', "");
-  assert.equal(linkedRepo(removed, '["Alpha"]'), "");
-  assert.equal(linkedRepo(removed, '["Beta"]'), "team/b");
-  const sessions = [
-    session("x", "input", 4, "test", "跟进 Issue #17，等 PR #19"),
-  ];
-  assert.equal(issueMentions(sessions).size, 0);
-  assert.deepEqual(
-    [...issueMentions(sessions, "team/a").keys()],
-    ["https://github.com/team/a/issues/17"],
-  );
+  assert.equal(pulseLine(quiet), "最忙：网站（近 1 小时 1 个） · 沉寂：工具");
 });

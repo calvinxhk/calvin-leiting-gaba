@@ -21,30 +21,26 @@ async function open(browser, options = {}, query = "") {
   return { page, errors };
 }
 
+async function inView(page, locator) {
+  const box = await locator.boundingBox();
+  const { height } = page.viewportSize();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= height, String(locator));
+}
+
 for (const engine of [chromium, webkit]) {
   test(
-    engine.name() + " 燃料条常驻塔台，燃料舱按主机显示额度并联动仪表",
+    engine.name() + " 燃料舱常驻塔台，同一套餐只出一块仪表，仪表随窗口联动",
     async (step) => {
       const browser = await engine.launch();
       step.after(() => browser.close());
       const { page, errors } = await open(browser);
       const main = page.locator("main");
-      // The strip reads the tightest window first and names the deck.
-      const strip = button(main, /^打开燃料舱 · Claude 5 小时 已用 96%/);
-      await strip.waitFor();
-      assert.match(
-        await strip.getAttribute("aria-label"),
-        /6 个会话上下文逼近上限$/,
-      );
-      const height = (await strip.boundingBox()).height;
-      const radar = main.getByRole("tab", { name: "会话雷达" });
-      const before = (await radar.boundingBox()).y;
-      await strip.click();
-      const fuel = main.getByRole("tab", { name: "燃料舱" });
-      assert.equal(await fuel.getAttribute("aria-selected"), "true");
-      await button(main, /^收起燃料舱/).waitFor();
-      // Opening the deck moves nothing above it.
-      assert.equal((await radar.boundingBox()).y, before);
+      await main.getByText("燃料舱", { exact: true }).waitFor();
+      // The deck has no strip or tab in front of it any more.
+      assert.equal(await button(main, /^打开燃料舱/).count(), 0);
+      assert.equal(await main.getByRole("tab").count(), 0);
+      // The title shows before the first readings arrive.
+      await main.getByText("Max 20x", { exact: true }).waitFor();
       // Two hosts share the Team plan and two the Codex plan: one gauge each.
       for (const plan of ["Max 20x", "Team 5x", "Pro"])
         assert.equal(await main.getByText(plan, { exact: true }).count(), 1);
@@ -53,6 +49,8 @@ for (const engine of [chromium, webkit]) {
           "Codex · Mac mini · office：登录已过期，请在这台主机上重新登录",
         )
         .waitFor();
+      await main.getByText("额外用量", { exact: true }).waitFor();
+      await main.getByText("已用 $18.40 / $50.00", { exact: true }).waitFor();
       // The gauge reads the window closest to its limit until another one
       // is pointed at.
       const session = button(
@@ -62,8 +60,8 @@ for (const engine of [chromium, webkit]) {
       const weekly = button(main, /^每周，已用 72%，.*勉强撑到重置$/);
       const readout = (name) => main.getByText(name, { exact: true }).count();
       await session.waitFor();
-      // The strip, the window's own row and the gauge all read 96%.
-      assert.equal(await readout("96%"), 3);
+      // The window's own row and the gauge both read 96%.
+      assert.equal(await readout("96%"), 2);
       assert.equal(await readout("72%"), 1);
       await weekly.hover();
       await page.waitForFunction(
@@ -72,7 +70,7 @@ for (const engine of [chromium, webkit]) {
             (node) => node.textContent === "72%" && node.children.length < 2,
           ).length === 2,
       );
-      assert.equal(await readout("96%"), 2);
+      assert.equal(await readout("96%"), 1);
       await page.mouse.move(2, 2);
       // A press keeps the window on the gauge after the pointer leaves.
       await weekly.click();
@@ -81,14 +79,6 @@ for (const engine of [chromium, webkit]) {
       await weekly.click();
       await page.mouse.move(2, 2);
       assert.equal(await weekly.getAttribute("aria-selected"), "false");
-      // Watching one host narrows the deck to the plans signed in there.
-      await button(main, /^只看主机 设计工作站 /).click();
-      await button(main, /^收起燃料舱 · Claude 5 小时 已用 96%/).waitFor();
-      assert.equal(await main.getByText("Team 5x", { exact: true }).count(), 0);
-      assert.equal(await main.getByText("Pro", { exact: true }).count(), 0);
-      await main.getByText("额外用量", { exact: true }).waitFor();
-      await main.getByText("已用 $18.40 / $50.00", { exact: true }).waitFor();
-      await button(main, /^只看主机 设计工作站 /).click();
       // A bar in the context bay opens its session.
       const bar = button(main, /^打开会话 .+ · 上下文 93%$/);
       await bar.hover();
@@ -97,13 +87,10 @@ for (const engine of [chromium, webkit]) {
       assert.match(await page.locator("#target").innerText(), /agentId/);
       await button(main, "刷新额度").click();
       await main.getByText(/额度与用量 · 刚刚更新/).waitFor();
-      // The strip toggles the deck, and the tabs leave it as well.
-      await button(main, /^收起燃料舱/).click();
-      assert.equal(await radar.getAttribute("aria-selected"), "true");
-      assert.equal(
-        (await button(main, /^打开燃料舱/).boundingBox()).height,
-        height,
-      );
+      // The quota line among the leads jumps down to the same deck.
+      await page.mouse.wheel(0, -5000);
+      await button(main, /^看燃料舱 · Claude Max 20x/).click();
+      await inView(page, main.getByText("燃料舱", { exact: true }));
       assert.deepEqual(errors, []);
     },
   );
@@ -125,6 +112,7 @@ test("侧栏底部的额度行和输入框上方的用量胶囊都能打开读�
   assert.equal(await popover.getByText("本会话上下文").count(), 0);
   await button(popover, "在塔台查看燃料舱").click();
   await page.locator("main").getByText("塔台", { exact: true }).waitFor();
+  await inView(page, page.locator("main").getByText("燃料舱", { exact: true }));
   assert.equal(await popover.count(), 0);
   // The pill follows the session whose tab is open.
   await page.getByText("侧边栏", { exact: true }).click();
@@ -146,20 +134,25 @@ test("侧栏底部的额度行和输入框上方的用量胶囊都能打开读�
   assert.deepEqual(errors, []);
 });
 
-test("主机不上报额度时不占底部一行，燃料条只读上下文，燃料舱说明原因", async (step) => {
+test("主机不上报额度时不占底部一行，燃料舱说明原因，上下文照常读取", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const { page, errors } = await open(browser, {}, "?quota=0");
   const main = page.locator("main");
-  const strip = button(main, /^打开燃料舱 · 6 个会话上下文逼近上限$/);
-  await strip.waitFor();
-  await strip.click();
   await main
     .getByText(
       "这些主机没有上报额度。读取额度需要主机运行 Paseo 0.21 或更新的版本。",
     )
     .waitFor();
   await main.getByText("最近一轮 token").waitFor();
+  // Nothing to forecast about plans that report nothing.
+  const leads = await main
+    .getByRole("region", { name: "先机" })
+    .getByRole("group")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("aria-label").split(" · ")[0]),
+    );
+  assert.ok(!leads.includes("额度") && leads.includes("上下文"), String(leads));
   // The session's own reading still has its pill.
   await page.getByText("侧边栏", { exact: true }).click();
   assert.match(
@@ -173,7 +166,7 @@ test("主机不上报额度时不占底部一行，燃料条只读上下文，�
   assert.deepEqual(errors, []);
 });
 
-test("手机上燃料条一行可点，燃料舱在抽屉里打开", async (step) => {
+test("手机上燃料舱排在提醒下方，从提醒跳过去后仪表可点、上下文可读", async (step) => {
   const browser = await webkit.launch();
   step.after(() => browser.close());
   const { page, errors } = await open(browser, {
@@ -182,21 +175,20 @@ test("手机上燃料条一行可点，燃料舱在抽屉里打开", async (step
     isMobile: true,
   });
   const main = page.locator("main");
-  const strip = button(main, /^打开燃料舱 · Claude 5 小时 已用 96%/);
-  await strip.waitFor();
-  const box = await strip.boundingBox();
-  assert.ok(box.height >= 44 && box.height < 60, String(box.height));
-  await strip.tap();
-  const sheet = page.getByRole("dialog", { name: "燃料舱" });
-  await sheet.getByText("额度与用量 · 刚刚更新").waitFor();
-  // The sheet carries the name, so the deck does not repeat it.
-  assert.equal(await sheet.getByText("燃料舱", { exact: true }).count(), 1);
-  const weekly = button(sheet, /^每周，已用 72%/);
+  const jump = button(main, /^看燃料舱 · Claude Max 20x/);
+  await jump.waitFor();
+  const box = await jump.boundingBox();
+  assert.ok(box.height >= 44 && box.width >= 44, JSON.stringify(box));
+  await jump.tap();
+  const title = main.getByText("燃料舱", { exact: true });
+  await inView(page, title);
+  await main.getByText("额度与用量 · 刚刚更新").waitFor();
+  const weekly = button(main, /^每周，已用 72%/);
   await weekly.scrollIntoViewIfNeeded();
   await weekly.tap();
   assert.equal(await weekly.getAttribute("aria-selected"), "true");
-  await sheet.getByText("上下文", { exact: true }).scrollIntoViewIfNeeded();
-  await sheet.getByText("6 个会话逼近上限").waitFor();
+  await main.getByText("6 个会话逼近上限").scrollIntoViewIfNeeded();
+  await inView(page, main.getByText("6 个会话逼近上限"));
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -284,14 +276,16 @@ for (const [engine, width, height, touch] of [
         await jump.click();
       }
       await pop.waitFor({ state: "detached" });
-      // A landscape phone may keep its sidebar alongside a narrow tower.
+      // The tower opens scrolled to its deck, phone or desktop alike.
       const main = page.locator("main");
-      if (touch && (await main.boundingBox()).width < 750) {
-        const sheet = page.getByRole("dialog", { name: "燃料舱" });
-        await sheet.getByText("上下文", { exact: true }).waitFor();
-      } else {
-        await button(main, /^收起燃料舱/).waitFor();
-      }
+      await main.getByRole("region", { name: "先机" }).waitFor();
+      await page.waitForFunction(() => {
+        const title = [...document.querySelectorAll("main *")].find(
+          (node) => node.textContent === "燃料舱" && !node.children.length,
+        );
+        const box = title?.getBoundingClientRect();
+        return box && box.top >= 0 && box.bottom <= innerHeight;
+      });
       assert.deepEqual(errors, []);
     },
   );

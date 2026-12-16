@@ -19,10 +19,8 @@ const { outputFiles } = await build({
       export { TouchSheet } from "./client/touch-sheet";
       export { Modal } from "@getpaseo/plugin/client/ui";
       export { compactField, satellites, shortModel } from "./client/entry";
-      export { laneRows } from "./client/lanes";
       export { elapsed } from "./client/time";
       export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
-      export { fleetLine } from "./client/brand";
       export { mark, panorama, panoramaDay, station, stationDay } from "./client/orbit-media";
       export { densities, densityOf, setDensity } from "./client/density";
       export { mountBrandRow, brandRowShown } from "./client/bridge";
@@ -73,7 +71,6 @@ const {
   compactField,
   satellites,
   shortModel,
-  laneRows,
   monograms,
   elapsed,
   projectTone,
@@ -83,7 +80,6 @@ const {
   cleanTitle,
   renameWorkspace,
   titleLimit,
-  fleetLine,
   orbitPalette,
   mark,
   panorama,
@@ -375,22 +371,6 @@ test("工作区重命名发往所在主机，名称压成一行并限长，留�
     ["b", "workspace-1", null],
     ["offline", "workspace-1", "名称"],
   ]);
-});
-
-test("总览优先提示离线和需要处理的会话，空闲时不声称任务完成", () => {
-  const fleet = { online: 2, all: 9, need: 0, running: 0, finished: 9 };
-  assert.equal(fleetLine({ ...fleet, online: 0, need: 3 }), "暂无在线主机");
-  assert.equal(
-    fleetLine({ ...fleet, online: 0, scoped: true }),
-    "这台主机已离线",
-  );
-  assert.equal(
-    fleetLine({ ...fleet, need: 3, running: 4 }),
-    "3 个会话等你处理",
-  );
-  assert.equal(fleetLine({ ...fleet, running: 4 }), "4 个会话执行中");
-  assert.equal(fleetLine(fleet), "暂无待处理请求");
-  assert.equal(fleetLine({ ...fleet, all: 0, finished: 0 }), "还没有会话");
 });
 
 test("标志与清单一致，浅色和深色的空间站与横幅都使用随包分发的本地图片", async () => {
@@ -690,38 +670,4 @@ test("提供方已显示时省掉模型名里重复的前缀", () => {
   assert.equal(shortModel("gpt-6.3-astra", "Codex"), "gpt-6.3-astra");
   assert.equal(shortModel("claude-opus-5-5", ""), "claude-opus-5-5");
   assert.equal(shortModel("claude-", "claude"), "claude-");
-});
-
-test("塔台列表按待应答、航行中、已靠港分组，只有一组时不加标题", () => {
-  const session = (key, need, status, attentionReason = null) => ({
-    key,
-    need,
-    a: { status, attentionReason, requiresAttention: !!attentionReason },
-  });
-  const rows = [
-    session("wait", 1, "idle", "permission"),
-    session("done", 0, "idle", "finished"),
-    session("run", 0, "running"),
-    session("rest", 0, "closed"),
-  ];
-  assert.deepEqual(
-    laneRows(rows).map((item) => item.key),
-    [
-      "lane:need",
-      "wait",
-      "lane:running",
-      "run",
-      "lane:finished",
-      "done",
-      "rest",
-    ],
-  );
-  assert.deepEqual(
-    laneRows(rows)
-      .filter((item) => item.lane)
-      .map((item) => item.count),
-    [1, 1, 2],
-  );
-  const running = [session("one", 0, "running"), session("two", 0, "running")];
-  assert.equal(laneRows(running), running);
 });
