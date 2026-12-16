@@ -545,6 +545,120 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
+for (const engine of [chromium, webkit]) {
+  test(
+    engine.name() + " 主轮空闲而子任务在跑时，侧栏和塔台同步筛选，切屏不丢进度",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const mobile = engine === webkit;
+      const page = await browser.newPage({
+        viewport: mobile
+          ? { width: 320, height: 640 }
+          : { width: 1440, height: 960 },
+        hasTouch: mobile,
+        isMobile: mobile,
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.setDefaultTimeout(5000);
+      await page.context().setOffline(true);
+      const aside = page.locator("aside");
+      const main = page.locator("main");
+      const tab = (name) => aside.getByRole("tab", { name, exact: true });
+      const advance = () =>
+        mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
+      const parent = button(aside, /^会话 侧栏视觉优化/);
+      const tower = (count) => button(main, "只看在干 · " + count).waitFor();
+      await page.goto(preview + "?fleet=small&children=1");
+      // One child predates the subscription. A running sibling in another
+      // workspace must not pull that workspace's idle parent into the filter.
+      await tower(4);
+      if (mobile) await tap(page, "侧边栏");
+      await tab("在干 4").waitFor();
+      if (mobile) {
+        await checkTarget(tab("在干 4"));
+        await tab("在干 4").tap();
+      } else {
+        await tab("全部 6").focus();
+        await page.keyboard.press("ArrowRight");
+      }
+      assert.equal(await tab("在干 4").getAttribute("aria-selected"), "true");
+      await button(aside, /^会话 课程素材整理/).waitFor();
+      assert.equal(await parent.count(), 0);
+      await advance();
+      await tab("全部 6").waitFor();
+      await tab("在干 5").waitFor();
+      await tab("等你 1").waitFor();
+      await tab("收工 0").waitFor();
+      await parent.getByText("执行中", { exact: true }).waitFor();
+      if (mobile) {
+        await checkTarget(parent);
+        await page.setViewportSize({ width: 667, height: 375 });
+        const more = button(aside, "更多操作 课程素材整理");
+        await more.scrollIntoViewIfNeeded();
+        await checkTarget(more);
+        await more.tap();
+        const dialog = page.getByRole("dialog");
+        const bottom = button(dialog, "打开工作区");
+        await bottom.scrollIntoViewIfNeeded();
+        await checkTarget(bottom);
+        await tap(dialog, "关闭会话详情");
+        await dialog.waitFor({ state: "detached" });
+        await tap(aside, "塔台");
+      }
+      await tower(5);
+      await advance();
+      await tower(5);
+      await button(main, /^打开会话 侧栏视觉优化/)
+        .getByText("执行中", { exact: true })
+        .waitFor();
+      await advance();
+      await tower(4);
+      await button(main, /^打开会话 侧栏视觉优化/)
+        .getByText("本轮结束", { exact: true })
+        .waitFor();
+      await advance();
+      await tower(3);
+      if (mobile) {
+        await page.setViewportSize({ width: 320, height: 640 });
+        await tap(page, "侧边栏");
+        await tab("收工 2").tap();
+      } else {
+        assert.equal(await parent.count(), 0);
+        await tab("在干 3").focus();
+        await page.keyboard.press("End");
+      }
+      await parent.getByText("本轮结束", { exact: true }).waitFor();
+      assert.equal(await tab("收工 2").getAttribute("aria-selected"), "true");
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
+test("工作区可能有终端在忙，或无法排除终端时，不把已结束会话标为执行中", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.context().setOffline(true);
+  page.setDefaultTimeout(4000);
+  for (const mode of ["terminal", "unknown"]) {
+    await page.goto(preview + "?fleet=small&children=" + mode);
+    const aside = page.locator("aside");
+    await aside.getByRole("tab", { name: "收工 2" }).click();
+    await button(aside, /^会话 课程素材整理/)
+      .getByText("本轮结束", { exact: true })
+      .waitFor();
+    await button(page.locator("main"), "只看在干 · 3").waitFor();
+  }
+});
+
 test("手机横屏的统计内容和底部操作均可滚动到达", async (step) => {
   const browser = await webkit.launch();
   step.after(() => browser.close());

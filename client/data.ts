@@ -1,4 +1,10 @@
-import { useMemo, useCallback, useSyncExternalStore } from "react";
+import {
+  useMemo,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { sessionSnapshot, workspaceSnapshot } from "./snapshots";
 import { createActivityStore } from "./activity";
 import { createQuotaStore } from "./usage";
@@ -14,7 +20,7 @@ import {
   useHosts,
   useSettings,
 } from "@getpaseo/plugin/client";
-import { schema, type W, type A } from "./model";
+import { loneIdleParents, schema, type W, type A } from "./model";
 import { hostDirectory, fleetView } from "./hosts";
 const settings = defineSettings({
   id: "product-layout",
@@ -52,6 +58,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     pinnedAt,
     lastPromptAt,
     indicatorLabel,
+    status,
     background,
     kind,
   }) => ({
@@ -66,6 +73,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     pinnedAt,
     lastPromptAt,
     indicatorLabel,
+    status,
     background,
     kind,
   }),
@@ -81,6 +89,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     requiresAttention,
     createdAt,
     lastActivityAt,
+    parentAgent,
     parentAgentId,
     background,
     currentModeId,
@@ -96,6 +105,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     requiresAttention,
     createdAt,
     lastActivityAt,
+    parentAgent,
     parentAgentId,
     background,
     currentModeId,
@@ -116,13 +126,27 @@ function useOnline() {
   );
 }
 
-// Each session's latest token and context reading, by host and session ID.
-export function useUsage() {
-  const online = useOnline();
-  const subscribe = useCallback(
-    (notify: () => void) => activity.subscribe(JSON.parse(online), notify),
+function useActivitySubscription(online: string) {
+  return useCallback(
+    (notify: () => void) => {
+      let mounted = true;
+      const release = activity.subscribe(JSON.parse(online), () => {
+        if (mounted) notify();
+      });
+      // On mobile the sidebar unmounts before the tower mounts in the same
+      // commit. Keep live child IDs through that handoff, then release.
+      return () => {
+        mounted = false;
+        void Promise.resolve().then(release);
+      };
+    },
     [online],
   );
+}
+
+// Each session's latest token and context reading, by host and session ID.
+export function useUsage() {
+  const subscribe = useActivitySubscription(useOnline());
   return useSyncExternalStore(
     subscribe,
     activity.readUsage,
@@ -149,6 +173,56 @@ export function useAppearance() {
   return prefs.status === "ready" ? prefs.values.appearance : "auto";
 }
 
+// Terminals can also put a workspace in "running". Check only ambiguous
+// workspaces and share in-flight reads across the sidebar, header and tower.
+const checks = new Map<string, Promise<boolean>>();
+function withoutTerminals(ref: W["ref"]) {
+  const pending = checks.get(ref.key);
+  if (pending) return pending;
+  const check = Promise.resolve()
+    .then(() =>
+      getPaseoClient(ref.hostId).terminals.list({ workspaceId: ref.id }),
+    )
+    .then(({ entries }) => entries.length === 0)
+    .catch(() => false)
+    .finally(() => checks.delete(ref.key));
+  checks.set(ref.key, check);
+  return check;
+}
+
+function useRecoveredWork(ws: W[], sessions: A[]) {
+  const parents = useMemo(() => loneIdleParents(ws, sessions), [ws, sessions]);
+  const [checked, setChecked] = useState(() => new Map<W, boolean>());
+  useEffect(() => {
+    let current = true;
+    // Keep independent results while a different workspace changes. Keys
+    // are immutable snapshots, so a late reply cannot revive settled work.
+    const needed = new Set(parents.values());
+    if ([...checked.keys()].some((w) => !needed.has(w)))
+      setChecked(new Map([...checked].filter(([w]) => needed.has(w))));
+    for (const workspace of needed) {
+      if (checked.has(workspace)) continue;
+      void withoutTerminals(workspace.ref).then((empty) => {
+        if (current)
+          setChecked((previous) => new Map(previous).set(workspace, empty));
+      });
+    }
+    return () => {
+      current = false;
+    };
+  }, [parents, checked]);
+  return useMemo(
+    () =>
+      checked.size
+        ? sessions.map((a) => {
+            const w = parents.get(a.ref.key);
+            return w && checked.get(w) ? { ...a, childWorking: true } : a;
+          })
+        : sessions,
+    [sessions, parents, checked],
+  );
+}
+
 export function useData() {
   const hosts = useHosts(),
     w = useWorkspaces(work),
@@ -160,13 +234,10 @@ export function useData() {
       .map((host) => host.serverId)
       .sort(),
   );
-  const subscribe = useCallback(
-    (notify: () => void) => activity.subscribe(JSON.parse(online), notify),
-    [online],
-  );
+  const subscribe = useActivitySubscription(online);
   const turns = useSyncExternalStore(subscribe, activity.read, activity.read);
   const ws = useMemo<W[]>(() => w.map(workspaceSnapshot), [w]);
-  const agents = useMemo<A[]>(
+  const snapshots = useMemo<A[]>(
     () =>
       a.map((group) => {
         const ref = group.items[0];
@@ -174,6 +245,7 @@ export function useData() {
       }),
     [a, turns],
   );
+  const agents = useRecoveredWork(ws, snapshots);
   const config = prefs.status === "ready" ? prefs.values : null;
   const directory = useMemo(
     () => hostDirectory(hosts, config?.hostProfiles),

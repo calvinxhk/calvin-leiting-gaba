@@ -269,6 +269,42 @@ const listeners = new Set(),
     return () => listeners.delete(f);
   },
   emit = () => listeners.forEach((f) => f());
+
+// With ?fleet=small&children=1 the first parent already had a child when the
+// plugin connected. The second shares a workspace and gets live events only.
+const children = new URLSearchParams(globalThis.location?.search).get(
+  "children",
+);
+const childObservers = new Set();
+if (children) {
+  ws[0].status = ws[1].status = "running";
+  agents[0].waitingOn = agents[1].waitingOn = 0;
+}
+
+function progressChildren() {
+  const parent = agents[1].ref;
+  function send(id, status) {
+    for (const { hostId, observer } of childObservers)
+      if (hostId === parent.hostId)
+        observer.update({
+          type: "agent.provider_subagents.update",
+          payload: {
+            kind: "upsert",
+            subagent: { id, status, parentAgentId: parent.id },
+          },
+        });
+  }
+  if (step === 1) {
+    send("a", "running");
+    send("b", "running");
+  } else if (step === 2) send("a", "completed");
+  else if (step === 3) send("b", "completed");
+  else {
+    ws = ws.map((w, i) => (i ? w : { ...w, status: "done" }));
+    emit();
+  }
+}
+
 export function flip() {
   hosts = hosts.map((h, i) =>
     i !== 1
@@ -282,6 +318,7 @@ export function flip() {
 let step = 0;
 export function change() {
   step = (step + 1) % 4;
+  if (children) return progressChildren();
   agents = agents.map((agent, index) =>
     index
       ? agent
@@ -489,6 +526,23 @@ export function getPaseoClient(hostId) {
     ],
   });
   return {
+    observeEvents() {
+      return {
+        subscribe(observer) {
+          const listener = { hostId, observer };
+          childObservers.add(listener);
+          observer.snapshot({});
+          return () => childObservers.delete(listener);
+        },
+        async release() {},
+      };
+    },
+    terminals: {
+      async list() {
+        if (children === "unknown") throw Error("offline");
+        return { entries: children === "terminal" ? [{}] : [] };
+      },
+    },
     providers: {
       snapshot,
       waitForReady: snapshot,
