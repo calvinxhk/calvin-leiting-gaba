@@ -341,6 +341,56 @@ function progressQuestions() {
     send("agent_permission_resolved", { requestId: "ask-" + (step - 1) });
 }
 
+// The compact list remembers a sleeping session. The first two directory
+// snapshots lag one step behind the per-session response. On the third
+// step only the directory sees the new turn, without an activeTurn field.
+const turns = new URLSearchParams(globalThis.location?.search).get("turns");
+if (turns) {
+  agents[2].status = "closed";
+  agents[2].updatedAt = agents[2].lastActivityAt;
+  ws[1].status = "done";
+}
+function turnSnapshot(agent, direct = false) {
+  if (!turns || agent !== agents[2]) return agent;
+  if (turns === "resume" && !direct) return agent;
+  const phase = direct || step === 3 ? step : step - 1;
+  if (phase < 1) return agent;
+  const updatedAt = new Date(
+    Date.parse(agent.updatedAt) + phase * 1000,
+  ).toISOString();
+  return {
+    ...agent,
+    updatedAt,
+    status: phase === 2 ? "idle" : "running",
+    activeTurn:
+      phase === 1 ? { turnId: "demo", startedAt: updatedAt } : undefined,
+  };
+}
+function progressTurns() {
+  // The app missed both notifications while it was in the background.
+  if (turns === "resume") return;
+  if (step === 0)
+    agents = agents.map((agent, i) =>
+      i === 2
+        ? {
+            ...agent,
+            updatedAt: new Date(
+              Date.parse(agent.updatedAt) + 4000,
+            ).toISOString(),
+          }
+        : agent,
+    );
+  ws = ws.map((w, i) =>
+    i === 1
+      ? {
+          ...w,
+          status: step === 3 ? undefined : step === 1 ? "running" : "done",
+        }
+      : w,
+  );
+  emit();
+}
+
 export function flip() {
   hosts = hosts.map((h, i) =>
     i !== 1
@@ -356,6 +406,7 @@ export function change() {
   step = (step + 1) % 4;
   if (children) return progressChildren();
   if (questions) return progressQuestions();
+  if (turns) return progressTurns();
   agents = agents.map((agent, index) =>
     index
       ? agent
@@ -670,11 +721,16 @@ export function getPaseoClient(hostId) {
       },
     },
     agents: {
-      async list() {
+      async list(options) {
         const snapshot = () => ({
           entries: agents
             .filter((agent) => agent.ref.hostId === hostId)
-            .map((agent) => ({ agent: { ...agent, id: agent.ref.id } })),
+            .map((agent) => ({
+              agent: {
+                ...turnSnapshot(agent, !options?.subscribe),
+                id: agent.ref.id,
+              },
+            })),
           pageInfo: { nextCursor: null },
         });
         return {
@@ -698,7 +754,7 @@ export function getPaseoClient(hostId) {
             if (!agent) return null;
             return {
               agent: {
-                ...agent,
+                ...turnSnapshot(agent, true),
                 id,
                 workspaceId: agent.workspace.id,
                 pendingPermissions:

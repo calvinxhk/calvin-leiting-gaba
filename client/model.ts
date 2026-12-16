@@ -4,7 +4,7 @@ import type {
 } from "@getpaseo/plugin";
 import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import { z } from "zod";
-import type { Activity } from "./activity";
+import { predates, type Activity } from "./activity";
 
 export const states = {
   input: "待回答",
@@ -153,6 +153,7 @@ export type A = Pick<
   | "attentionReason"
   | "requiresAttention"
   | "createdAt"
+  | "updatedAt"
   | "lastActivityAt"
   | "parentAgentId"
   | "background"
@@ -180,65 +181,95 @@ export function hostLabel(hosts: readonly Host[], id: string) {
     length++;
   return host.label + " · " + id.slice(-length);
 }
+
+// The compact list and the live directory travel independently. A newer
+// turn can already be running while the list still shows a sleeping agent.
+function currentState(agent: A) {
+  const live = agent.activity;
+  return live?.status && !predates(live.updatedAt, agent.updatedAt)
+    ? live
+    : agent;
+}
+
 // Reading a notification clears attentionReason, but neither answers an
 // outstanding question nor undoes an already finished turn.
 export function classify(agent: A): State {
-  const { activity, attentionReason, requiresAttention } = agent;
+  const { activity } = agent;
+  const current = currentState(agent);
+  const { status, attentionReason, requiresAttention } = current;
   // Paseo clears live prompts and work when it releases a runtime. An
   // outstanding error can survive the release in the persisted record.
-  if (agent.status === "closed")
+  if (status === "closed")
     return attentionReason === "error" && requiresAttention
       ? "error"
       : "closed";
   if (activity?.request === "question") return "input";
   if (activity?.request || attentionReason === "permission")
     return "permission";
-  if (
-    agent.status === "error" ||
-    (attentionReason === "error" && requiresAttention)
-  )
+  if (status === "error" || (attentionReason === "error" && requiresAttention))
     return "error";
   if (
-    agent.status === "running" ||
-    agent.status === "initializing" ||
+    status === "running" ||
+    status === "initializing" ||
     agent.childWorking ||
-    (activity?.working ?? agent.backgroundWork?.count > 0)
+    activity?.childWorking ||
+    (activity && (!activity.status || current === activity)
+      ? activity.working
+      : agent.backgroundWork?.count > 0)
   )
     return "running";
   return attentionReason === "finished" ||
-    (agent.status === "idle" && activity?.hasPrompt)
+    (status === "idle" && activity?.hasPrompt)
     ? "finished"
     : "idle";
 }
 
-// A workspace can also be waiting on a terminal. Use this signal to check
-// the actual sessions, never to assign a question to an arbitrary sibling.
-export function missingRequests(
+type WorkspaceSignal = "needs_input" | "running" | "done";
+// A workspace can also be running a terminal. Use discrepancies to check
+// individual sessions, never to assign its state to an arbitrary sibling.
+export function activityGaps(
   ws: W[],
   agents: A[],
-): [string, string, string][] {
-  const waiting = new Set(
-    ws
-      .filter(
-        (w) =>
-          !w.background &&
-          (w.status === "needs_input" || w.indicator === "needs_input"),
-      )
-      .map((w) => w.ref.key),
-  );
-  if (!waiting.size) return [];
-  const candidates = agents.filter(
-    (a) =>
-      waiting.has(a.workspace.key) &&
-      !a.background &&
-      a.status !== "closed" &&
-      a.workspace.hostId === a.ref.hostId,
-  );
-  for (const a of candidates)
-    if (a.activity?.request) waiting.delete(a.workspace.key);
+): [string, string, string, WorkspaceSignal][] {
+  const signals = new Map<string, WorkspaceSignal>();
+  for (const w of ws) {
+    if (w.background) continue;
+    if (w.status === "needs_input" || w.indicator === "needs_input")
+      signals.set(w.ref.key, "needs_input");
+    else if (w.status === "running" || w.indicator === "running")
+      signals.set(w.ref.key, "running");
+    else if (w.status === "done") signals.set(w.ref.key, "done");
+  }
+  const candidates: A[] = [];
+  for (const a of agents) {
+    const key = a.workspace.key;
+    const signal = signals.get(key);
+    if (!signal || a.background || a.workspace.hostId !== a.ref.hostId)
+      continue;
+    const { status } = currentState(a);
+    if (signal === "done") {
+      // Losing the final notification must not leave a recovered turn busy.
+      if (status === "running" || status === "initializing") candidates.push(a);
+    } else if (signal === "needs_input") {
+      if (status === "closed") continue;
+      if (a.activity?.request) signals.delete(key);
+      else candidates.push(a);
+    } else if (classify(a) === "running" || a.activity?.request) {
+      signals.delete(key);
+    } else {
+      // A sleeping session may have resumed since the last compact snapshot.
+      candidates.push(a);
+    }
+  }
+  // A different signal for the same IDs warrants a fresh read.
   return candidates
-    .filter((a) => waiting.has(a.workspace.key))
-    .map((a) => [a.ref.hostId, a.ref.id, a.workspace.id]);
+    .filter((a) => signals.has(a.workspace.key))
+    .map((a) => [
+      a.ref.hostId,
+      a.ref.id,
+      a.workspace.id,
+      signals.get(a.workspace.key)!,
+    ]);
 }
 
 // A provider child started before we subscribed has no replayed start event.
@@ -257,7 +288,7 @@ export function loneIdleParents(ws: W[], agents: A[]) {
     if (
       !running.has(key) ||
       a.background ||
-      a.status === "closed" ||
+      currentState(a).status === "closed" ||
       a.ref.hostId !== a.workspace.hostId
     )
       continue;
@@ -265,7 +296,7 @@ export function loneIdleParents(ws: W[], agents: A[]) {
   }
   for (const [key, workspace] of running) {
     const a = candidates.get(key);
-    if (a?.status === "idle" && classify(a) === "finished")
+    if (a && currentState(a).status === "idle" && classify(a) === "finished")
       parents.set(a.ref.key, workspace);
   }
   return parents;
@@ -469,7 +500,12 @@ function workingParents(byHost: Map<string, Map<string, A>>) {
         if (!id) break;
         const parent = byHost.get(host)?.get(id);
         // A shared ancestor has already been followed. This also bounds cycles.
-        if (!parent || parent.status === "closed" || parents.has(parent)) break;
+        if (
+          !parent ||
+          currentState(parent).status === "closed" ||
+          parents.has(parent)
+        )
+          break;
         parents.add(parent);
         child = parent;
       }

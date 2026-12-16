@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export * from "./client/activity"; export * from "./client/snapshots"; export { classify, missingRequests } from "./client/model";',
+      'export * from "./client/activity"; export * from "./client/snapshots"; export { classify, activityGaps } from "./client/model";',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -18,7 +18,7 @@ const {
   createActivityStore,
   activityOf,
   classify,
-  missingRequests,
+  activityGaps,
   sessionSnapshot,
   workspaceSnapshot,
 } = await import(
@@ -425,16 +425,16 @@ test("工作区报待处理时核对同一台主机的具体会话，不把终�
     { ...one, workspace: { ...workspace, key: "elsewhere" } },
   ];
   const ws = [{ ref: workspace, indicator: "needs_input" }];
-  assert.deepEqual(missingRequests(ws, sessions), [
-    ["a", "one", "w"],
-    ["a", "two", "w"],
+  assert.deepEqual(activityGaps(ws, sessions), [
+    ["a", "one", "w", "needs_input"],
+    ["a", "two", "w", "needs_input"],
   ]);
   assert.deepEqual(
-    missingRequests([{ ref: workspace, status: "running" }], sessions),
+    activityGaps([{ ref: workspace, status: "running" }], sessions),
     [],
   );
   assert.deepEqual(
-    missingRequests(ws, [one, { ...two, activity: { request: "tool" } }]),
+    activityGaps(ws, [one, { ...two, activity: { request: "tool" } }]),
     [],
   );
   const api = withEvents(directory(page([agent("one"), agent("two")])));
@@ -446,7 +446,7 @@ test("工作区报待处理时核对同一台主机的具体会话，不把终�
   const stop = store.subscribe(["a"], () => {});
   await flush();
   const check = (current = () => true) =>
-    store.checkRequest("a", "one", "w", current);
+    store.checkActivity("a", "one", "w", current);
   const request = () => store.read().get("a").get("one")?.request;
   const result = {
     agent: {
@@ -508,7 +508,7 @@ test("工作区会话很多时限制补查并发，已经回答或关闭的会�
   const stop = store.subscribe(["a"], () => {});
   await flush();
   const pending = Array.from({ length: 12 }, (_, i) =>
-    store.checkRequest("a", String(i), "w", () => true),
+    store.checkActivity("a", String(i), "w", () => true),
   );
   assert.equal(reads.length, 4);
   api.answer("4", "ask");
@@ -521,6 +521,292 @@ test("工作区会话很多时限制补查并发，已经回答或关闭的会�
   for (const read of reads) read.resolve(null);
   await Promise.all(pending);
   assert.equal(reads.length, 5);
+  assert.equal(store.read().size, 0);
+});
+
+test("工作区在运行时按会话核实，找回休眠后重开的那一条，终端和相邻会话不跟着变忙", async () => {
+  const workspace = { id: "w", hostId: "a", key: "a:w" };
+  const session = (id, status, second) => ({
+    ...agent(id),
+    status,
+    updatedAt: new Date(1_750_000_000_000 + second * 1000).toISOString(),
+    ref: { id, hostId: "a", key: "a:" + id },
+    workspace,
+    workspaceId: workspace.id,
+  });
+  const other = session("other", "idle", 0);
+  const asleep = session("live", "closed", 0);
+  const active = session("live", "running", 1);
+  const done = session("live", "idle", 2);
+  const api = directory(page([other, asleep]));
+  const responses = new Map([
+    ["other", other],
+    ["live", active],
+  ]);
+  api.agents.ref = (id) => ({
+    refresh: async () => ({ agent: responses.get(id) }),
+  });
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["a"], () => {});
+  await flush();
+  const rows = () =>
+    [other, asleep].map((a) => ({
+      ...a,
+      activity: store.read().get("a").get(a.id),
+    }));
+  const running = { ref: workspace, status: "running" };
+  const finished = { ref: workspace, status: "done" };
+  const check = ([host, id, workspace]) =>
+    store.checkActivity(host, id, workspace, () => true);
+  const gaps = activityGaps(
+    [running],
+    [
+      ...rows(),
+      { ...asleep, background: true },
+      { ...asleep, ref: { ...asleep.ref, hostId: "b" } },
+    ],
+  );
+  assert.deepEqual(gaps, [
+    ["a", "other", "w", "running"],
+    ["a", "live", "w", "running"],
+  ]);
+  assert.deepEqual(
+    activityGaps([{ ref: workspace, indicator: "running" }], rows()),
+    gaps,
+  );
+  assert.deepEqual(
+    activityGaps([{ ...running, background: true }], rows()),
+    [],
+  );
+  assert.deepEqual(activityGaps([finished], rows()), []);
+  await Promise.all(gaps.map(check));
+  assert.deepEqual(rows().map(classify), ["finished", "running"]);
+  assert.deepEqual(activityGaps([running], rows()), []);
+  const ended = activityGaps([finished], rows());
+  assert.deepEqual(ended, [["a", "live", "w", "done"]]);
+  await check(ended[0]);
+  assert.equal(classify(rows()[1]), "running");
+  responses.set("live", done);
+  await check(ended[0]);
+  assert.deepEqual(rows().map(classify), ["finished", "finished"]);
+  assert.deepEqual(activityGaps([finished], rows()), []);
+  await Promise.all(activityGaps([running], rows()).map(check));
+  assert.deepEqual(rows().map(classify), ["finished", "finished"]);
+  stop();
+});
+
+test("补查返回时已结束、已归档、已离开或属于其他工作区的会话都不能重新开始", async () => {
+  const live = {
+    ...agent("live"),
+    status: "running",
+    workspaceId: "w",
+    updatedAt: "2026-04-05T12:00:01Z",
+  };
+  const done = { ...live, status: "idle", updatedAt: "2026-04-05T12:00:02Z" };
+  const api = directory(page([{ ...done, updatedAt: "2026-04-05T12:00:00Z" }]));
+  let reply;
+  api.agents.ref = () => ({
+    refresh: () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      }),
+  });
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["a"], () => {});
+  await flush();
+  const check = () => store.checkActivity("a", "live", "w", () => true);
+  const state = () =>
+    classify({ status: "idle", activity: store.read().get("a").get("live") });
+  for (const change of [
+    { workspaceId: "x" },
+    { id: "x" },
+    { archivedAt: live.updatedAt },
+    { background: true },
+  ]) {
+    const read = check();
+    reply({ agent: { ...live, ...change } });
+    await read;
+    assert.equal(state(), "finished");
+  }
+  const read = check();
+  api.upsert(done);
+  reply({ agent: live });
+  await read;
+  assert.equal(state(), "finished");
+  const leaving = check();
+  stop();
+  reply({ agent: live });
+  await leaving;
+  assert.equal(store.read().size, 0);
+});
+
+test("按主机时间合并会话摘要和目录，旧的结束或休眠记录不能覆盖活跃轮次", async () => {
+  const at = (second) =>
+    new Date(1_750_000_000_000 + second * 1000).toISOString();
+  const record = (status, second) => ({
+    ...agent("live"),
+    status,
+    updatedAt: at(second),
+    attentionReason: status === "idle" ? "finished" : null,
+  });
+  const active = {
+    ...record("running", 2),
+    activeTurn: { turnId: "busy", startedAt: at(1) },
+  };
+  const api = withEvents(
+    directory(page([active]), async () => page([record("closed", 0)])),
+  );
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["host"], () => {});
+  await flush();
+  const classifyWith = (compact) =>
+    classify({
+      ...compact,
+      activity: store.read().get("host").get("live"),
+    });
+  const sleeping = record("closed", 0);
+  const done = record("idle", 0);
+  assert.equal(classifyWith(sleeping), "running");
+  assert.equal(classifyWith(done), "running");
+  assert.equal(classifyWith(record("closed", 3)), "closed");
+  assert.equal(classifyWith(record("idle", 3)), "finished");
+  // A provider child has its own event stream, independent of the age
+  // of the last parent snapshot.
+  api.child("live", "worker", "running");
+  assert.equal(classifyWith(record("idle", 3)), "running");
+  assert.equal(classifyWith(record("closed", 3)), "closed");
+  api.child("live", "worker", "completed");
+  assert.equal(classifyWith(record("idle", 3)), "finished");
+  api.upsert(record("idle", 1));
+  assert.equal(classifyWith(done), "running");
+  api.replay(page([sleeping]));
+  assert.equal(classifyWith(done), "running");
+  api.upsert(record("running", 4));
+  assert.equal(classifyWith(done), "running");
+  api.request("live", "question");
+  api.request("live", "second");
+  assert.equal(classifyWith(sleeping), "input");
+  api.replay(page([sleeping]));
+  api.answer("live", "question");
+  assert.equal(classifyWith(sleeping), "input");
+  api.answer("live", "second");
+  assert.equal(classifyWith(sleeping), "running");
+  api.request("live", "third");
+  api.replay(page([], "late"));
+  api.answer("live", "third");
+  await flush();
+  assert.equal(classifyWith(sleeping), "running");
+  api.upsert(record("idle", 5));
+  assert.equal(classifyWith(active), "finished");
+  api.upsert(active);
+  assert.equal(classifyWith(done), "finished");
+  api.replay(page([active]));
+  assert.equal(classifyWith(done), "finished");
+  api.upsert(record("initializing", 6));
+  assert.equal(classifyWith(done), "running");
+  api.upsert(record("closed", 7));
+  assert.equal(classifyWith(active), "closed");
+  stop();
+});
+
+test("回到前台只核对一次，缺席、旧页和查询期间的新事件都不会误改会话", async () => {
+  const session = (id, status, second) => ({
+    ...agent(id),
+    status,
+    updatedAt: new Date(1_750_000_000_000 + second * 1000).toISOString(),
+  });
+  const initial = page([
+    session("live", "closed", 1),
+    session("untouched", "running", 1),
+    session("done", "idle", 2),
+    session("question", "running", 1),
+    session("removed", "running", 1),
+  ]);
+  const api = withEvents(directory(initial));
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["a"], () => {});
+  await flush();
+  const reads = [];
+  api.agents.list = (options) => {
+    assert.equal(options.subscribe, undefined);
+    return new Promise((resolve) => reads.push(resolve));
+  };
+  store.resume();
+  store.resume();
+  assert.equal(reads.length, 1);
+  api.request("question", "ask");
+  api.remove("removed");
+  reads.shift()(
+    page(
+      [
+        session("live", "running", 2),
+        session("done", "running", 1),
+        session("question", "closed", 2),
+        session("removed", "running", 2),
+      ],
+      "next",
+    ),
+  );
+  await flush();
+  const status = (id) =>
+    classify({ status: "idle", activity: store.read().get("a").get(id) });
+  assert.equal(status("live"), "running");
+  assert.equal(status("untouched"), "running");
+  assert.equal(status("done"), "finished");
+  assert.equal(status("question"), "input");
+  assert.ok(!store.read().get("a").has("removed"));
+  store.resume();
+  api.replay(page([session("live", "idle", 3)]));
+  reads.shift()(page([session("live", "running", 4)]));
+  await flush();
+  assert.equal(status("live"), "finished");
+  store.resume();
+  stop();
+  reads.shift()(initial);
+  await flush();
+  assert.equal(store.read().size, 0);
+});
+
+test("首次订阅失败会重新连接，正常重放时取消重试，最后一个视图离开后停止", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const record = { ...agent("live"), status: "running" };
+  const api = directory(page([record]));
+  let attempts = 0;
+  const list = api.agents.list;
+  api.agents.list = async (options) => {
+    if (++attempts === 1) throw new Error("connecting");
+    return list(options);
+  };
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["a"], () => {});
+  const second = store.subscribe(["a"], () => {});
+  await flush();
+  assert.equal(attempts, 1);
+  step.mock.timers.tick(2000);
+  await flush();
+  assert.equal(attempts, 2);
+  const state = () =>
+    classify({ status: "idle", activity: store.read().get("a").get("live") });
+  assert.equal(state(), "running");
+  api.fail();
+  api.replay(page([{ ...record, status: "idle" }]));
+  step.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(attempts, 2);
+  assert.equal(state(), "finished");
+  stop();
+  api.fail();
+  step.mock.timers.tick(2000);
+  await flush();
+  assert.equal(attempts, 3);
+  assert.equal(state(), "running");
+  assert.deepEqual(api.cleanup(), [1, 1]);
+  api.fail();
+  second();
+  step.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(attempts, 3);
+  assert.deepEqual(api.cleanup(), [2, 2]);
   assert.equal(store.read().size, 0);
 });
 
