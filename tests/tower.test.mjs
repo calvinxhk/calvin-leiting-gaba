@@ -292,7 +292,7 @@ test("星图按筛选后的主机交集连线，选项目仍能看相邻星，�
   ]);
   assert.equal(view({ status: "异常" }).links.length, 0);
   assert.equal(view({}).stars[0].status, "异常");
-  assert.equal(view({}).stars[1].status, "在干");
+  assert.equal(view({}).stars[1].status, "航行中");
   assert.equal(view({ project: "B" }).stars.length, 3);
   assert.deepEqual(constellation([]), { stars: [], links: [] });
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { createElement } from "react";
+import { Dimensions } from "react-native-web";
 import { renderToStaticMarkup } from "react-dom/server";
 import { resolve } from "node:path";
 
@@ -582,48 +583,60 @@ test("会话统计在宿主单独挂载后保留主题和各平台的触控尺�
 });
 
 test("手机状态分页和行内操作都有完整触控区域及辅助功能标签", () => {
-  const markup = renderToStaticMarkup(
-    createElement(
-      Colors.Provider,
-      {
-        value: {
-          foreground: "#111",
-          foregroundMuted: "#555",
-          accentText: "#246",
-        },
-      },
+  const render = (width) =>
+    renderToStaticMarkup(
       createElement(
-        Metrics.Provider,
-        { value: touch },
-        createElement(StatusTabs, {
-          root: {
-            total: 6,
-            need: 0,
-            counts: { running: 4, finished: 1, closed: 1, idle: 0 },
+        Colors.Provider,
+        {
+          value: {
+            foreground: "#111",
+            foregroundMuted: "#555",
+            accentText: "#246",
           },
-          value: "all",
-          tight: false,
-          width: 390,
-          change: () => {},
-        }),
-        createElement(Tool, {
-          icon: "more",
-          label: "工作区操作 应用",
-          on: () => {},
-        }),
+        },
+        createElement(
+          Metrics.Provider,
+          { value: touch },
+          createElement(StatusTabs, {
+            root: {
+              total: 6,
+              need: 0,
+              counts: { running: 4, finished: 1, closed: 1, idle: 0 },
+            },
+            value: "all",
+            tight: false,
+            width,
+            change: () => {},
+          }),
+          createElement(Tool, {
+            icon: "more",
+            label: "工作区操作 应用",
+            on: () => {},
+          }),
+        ),
       ),
-    ),
-  );
-  assert.match(markup, /aria-label="全部 6"/);
+    );
+  const markup = render(320);
+  assert.match(markup, /aria-label="全舰队 6"/);
   assert.deepEqual(
-    [...markup.matchAll(/aria-label="(全部|在干|等你|收工) (\d+)"/g)].map(
-      ([, name, count]) => name + count,
-    ),
-    ["全部6", "在干4", "等你0", "收工2"],
+    [
+      ...markup.matchAll(/aria-label="(航行中|待应答|已靠港|全舰队) (\d+)"/g),
+    ].map(([, name, count]) => name + count),
+    ["航行中4", "待应答0", "已靠港2", "全舰队6"],
   );
   assert.match(markup, /aria-label="工作区操作 应用"/);
   assert.equal(markup.match(/min-height:44px/g)?.length, 5);
   assert.match(markup, /min-width:44px/);
+  assert.equal(markup.match(/flex-basis:25%/g)?.length, 4);
+  const original = Dimensions.get("window");
+  try {
+    Dimensions.set({ window: { ...original, fontScale: 1.7 } });
+    const large = render(320);
+    assert.equal(large.match(/flex-basis:50%/g)?.length, 4);
+    assert.equal(large.match(/min-height:44px/g)?.length, 5);
+  } finally {
+    Dimensions.set({ window: original });
+  }
 });
 
 test("项目缩写跳过多个项目共用的开头单词，撞字时补一个小写字母", () => {
@@ -679,7 +692,7 @@ test("提供方已显示时省掉模型名里重复的前缀", () => {
   assert.equal(shortModel("claude-", "claude"), "claude-");
 });
 
-test("塔台列表按等你、在干、收工分组，只有一组时不加标题", () => {
+test("塔台列表按待应答、航行中、已靠港分组，只有一组时不加标题", () => {
   const session = (key, need, status, attentionReason = null) => ({
     key,
     need,

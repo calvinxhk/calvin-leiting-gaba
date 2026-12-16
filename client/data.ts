@@ -20,7 +20,13 @@ import {
   useHosts,
   useSettings,
 } from "@getpaseo/plugin/client";
-import { loneIdleParents, schema, type W, type A } from "./model";
+import {
+  loneIdleParents,
+  missingRequests,
+  schema,
+  type W,
+  type A,
+} from "./model";
 import { hostDirectory, fleetView } from "./hosts";
 const settings = defineSettings({
   id: "product-layout",
@@ -57,6 +63,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     branch,
     pinnedAt,
     lastPromptAt,
+    indicator,
     indicatorLabel,
     status,
     background,
@@ -72,6 +79,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     branch,
     pinnedAt,
     lastPromptAt,
+    indicator,
     indicatorLabel,
     status,
     background,
@@ -246,6 +254,22 @@ export function useData() {
     [a, turns],
   );
   const agents = useRecoveredWork(ws, snapshots);
+  // Check once per mismatch, even if a running session keeps updating its
+  // timestamp. The activity store shares the read across mounted surfaces.
+  const gaps = useMemo(
+    () => JSON.stringify(missingRequests(ws, snapshots)),
+    [ws, snapshots],
+  );
+  useEffect(() => {
+    let active = true;
+    const current = () => active;
+    const missing: ReturnType<typeof missingRequests> = JSON.parse(gaps);
+    for (const [host, id, workspace] of missing)
+      void activity.checkRequest(host, id, workspace, current);
+    return () => {
+      active = false;
+    };
+  }, [gaps, online]);
   const config = prefs.status === "ready" ? prefs.values : null;
   const directory = useMemo(
     () => hostDirectory(hosts, config?.hostProfiles),

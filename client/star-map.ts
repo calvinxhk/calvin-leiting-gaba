@@ -1,3 +1,4 @@
+import { stageLabels } from "./stages";
 import type { Ink } from "./chart-ink";
 import type { RadarProject } from "./radar-data";
 
@@ -47,11 +48,11 @@ export function constellation(projects: RadarProject[]) {
     const status = node.counts.error
       ? "异常"
       : node.need
-        ? "等你"
+        ? stageLabels.need
         : node.counts.running
-          ? "在干"
+          ? stageLabels.running
           : node.total
-            ? "收工"
+            ? stageLabels.finished
             : "空项目";
     const hosts = new Set(project.echoes.map((echo) => echo.hostId));
     return {
@@ -76,11 +77,11 @@ type Field = ReturnType<typeof constellation>;
 export function starColor(status: string, ink: Ink) {
   return status === "异常"
     ? ink.tones.异常
-    : status === "等你"
+    : status === stageLabels.need
       ? ink.tones.待确认
-      : status === "在干"
+      : status === stageLabels.running
         ? ink.tones.执行中
-        : status === "收工"
+        : status === stageLabels.finished
           ? ink.tones.本轮结束
           : ink.soft;
 }

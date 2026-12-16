@@ -5,8 +5,8 @@ import { overviewName, towerName } from "./design";
 import { Icon, tooltip } from "./icons";
 import type { stageCounts } from "./model";
 import { bannerSky, OrbitMark, Panorama, Wordmark } from "./orbit";
-import { focuses, type Focus } from "./sidebar";
-import { StageReadout, labels } from "./stage-readout";
+import { descriptions, focuses, stageLabels, type Focus } from "./stages";
+import { StageReadout } from "./stage-readout";
 import { keyboardFocus, row, T, useColors, useSizes } from "./ui";
 
 type Fleet = ReturnType<typeof stageCounts> & {
@@ -37,7 +37,7 @@ const filters: Record<Focus, string> = {
   all: "",
   running: "执行中",
   need: "待处理",
-  finished: "收工",
+  finished: stageLabels.finished,
 };
 
 export function Hero({
@@ -145,7 +145,8 @@ export function Hero({
           const selected = picked === filters[stage];
           const count = fleet[stage];
           const label =
-            (stage === "all" ? "全部会话" : "只看" + labels[stage]) +
+            (stage === "all" ? "" : "只看") +
+            stageLabels[stage] +
             " · " +
             count;
           return (
@@ -153,8 +154,9 @@ export function Hero({
               key={stage}
               accessibilityRole="button"
               accessibilityLabel={label}
+              accessibilityHint={descriptions[stage]}
               accessibilityState={{ selected }}
-              ref={tooltip(label)}
+              ref={tooltip(label + " · " + descriptions[stage])}
               onPress={() => pick(selected ? "" : filters[stage])}
               onFocus={() => keyboardFocus() && focus(stage)}
               onBlur={() => focus(undefined)}

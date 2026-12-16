@@ -139,6 +139,7 @@ export type W = Pick<
   project?: PluginWorkspaceSnapshot["project"];
   kind?: PluginWorkspaceSnapshot["kind"];
   status?: PluginWorkspaceSnapshot["status"];
+  indicator?: PluginWorkspaceSnapshot["indicator"];
   pending?: boolean;
 };
 export type A = Pick<
@@ -208,6 +209,36 @@ export function classify(agent: A): State {
     (agent.status === "idle" && activity?.hasPrompt)
     ? "finished"
     : "idle";
+}
+
+// A workspace can also be waiting on a terminal. Use this signal to check
+// the actual sessions, never to assign a question to an arbitrary sibling.
+export function missingRequests(
+  ws: W[],
+  agents: A[],
+): [string, string, string][] {
+  const waiting = new Set(
+    ws
+      .filter(
+        (w) =>
+          !w.background &&
+          (w.status === "needs_input" || w.indicator === "needs_input"),
+      )
+      .map((w) => w.ref.key),
+  );
+  if (!waiting.size) return [];
+  const candidates = agents.filter(
+    (a) =>
+      waiting.has(a.workspace.key) &&
+      !a.background &&
+      a.status !== "closed" &&
+      a.workspace.hostId === a.ref.hostId,
+  );
+  for (const a of candidates)
+    if (a.activity?.request) waiting.delete(a.workspace.key);
+  return candidates
+    .filter((a) => waiting.has(a.workspace.key))
+    .map((a) => [a.ref.hostId, a.ref.id, a.workspace.id]);
 }
 
 // A provider child started before we subscribed has no replayed start event.

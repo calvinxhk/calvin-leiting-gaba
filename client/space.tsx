@@ -12,7 +12,7 @@ import { TouchSheet } from "./touch-sheet";
 import { fleetUsage, quotaAccounts } from "./usage";
 import { HostRail } from "./radar-hosts";
 import { hostCounts, hostRoot } from "./hosts";
-import { labels } from "./stage-readout";
+import { stageLabels } from "./stages";
 import { laneRows, type Lane, type LaneHead } from "./lanes";
 import {
   classify,
@@ -46,7 +46,7 @@ function LaneHeader({ lane, count }: { lane: Lane; count: number }) {
   return (
     <View
       accessibilityRole="header"
-      accessibilityLabel={labels[lane] + " " + count}
+      accessibilityLabel={stageLabels[lane] + " " + count}
       style={{
         ...row,
         gap: 6,
@@ -59,7 +59,7 @@ function LaneHeader({ lane, count }: { lane: Lane; count: number }) {
         style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }}
       />
       <T bold size={sizes.control} color={color}>
-        {labels[lane]}
+        {stageLabels[lane]}
       </T>
       <T tabular muted size={sizes.control}>
         {count}
@@ -597,13 +597,14 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
                 ))}
               </View>
             )}
-            {list.length > 0 && (state === "待处理" || state === "收工") && (
-              <T muted tabular size={sizes.secondary} lines={3}>
-                {state === "待处理"
-                  ? "等待回答、确认或处理异常的会话"
-                  : settledDetail(data.summary)}
-              </T>
-            )}
+            {list.length > 0 &&
+              (state === "待处理" || state === stageLabels.finished) && (
+                <T muted tabular size={sizes.secondary} lines={3}>
+                  {state === "待处理"
+                    ? "等待回答、确认或处理异常的会话"
+                    : settledDetail(data.summary)}
+                </T>
+              )}
           </View>
         }
         ListEmptyComponent={

@@ -26,9 +26,9 @@ import {
   selectedWorkspaceKey,
   sessionMatcher,
   sidebarRows,
-  type Focus,
   type Selection,
 } from "./sidebar";
+import type { Focus } from "./stages";
 import { compactStatus, monograms, type IconName } from "./design";
 import { Icon, Tool } from "./icons";
 import { ActionRow } from "./action-row";
@@ -54,7 +54,7 @@ export type Nav = Selection & {
 const emptyFocus: Record<Exclude<Focus, "all">, [string, string]> = {
   need: ["没有待处理的会话", "需要你回答、确认或处理异常的会话会出现在这里。"],
   running: ["没有执行中的会话", "正在执行或仍有后台工作的会话会出现在这里。"],
-  finished: ["还没有收工的会话", "本轮结束、已休眠和空闲的会话会在这里显示。"],
+  finished: ["暂无已靠港的会话", "本轮结束、已休眠和空闲的会话会在这里显示。"],
 };
 
 function Empty({

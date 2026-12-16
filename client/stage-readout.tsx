@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useState } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
 import { row, T, useColors, useMotion, useSizes } from "./ui";
-import type { Focus } from "./sidebar";
+import { stageLabels, type Focus } from "./stages";
 
 const Signal = memo(function Signal({
   waiting,
@@ -95,13 +95,6 @@ const Signal = memo(function Signal({
   );
 });
 
-export const labels: Record<Focus, string> = {
-  all: "全部",
-  running: "在干",
-  need: "等你",
-  finished: "收工",
-};
-
 export function StageReadout({
   stage,
   count,
@@ -166,7 +159,7 @@ export function StageReadout({
             tint || (selected ? colors.accentText : colors.foregroundMuted)
           }
         >
-          {labels[stage]}
+          {stageLabels[stage]}
         </T>
       </View>
     </>

@@ -25,7 +25,10 @@ async function open(engine, step, options = {}) {
   await page.goto(preview);
   assert.equal(await page.locator("main").locator(rotor).count(), 0);
   await page.getByText("侧边栏", { exact: true }).click();
-  await page.locator("aside").getByRole("tab", { name: /^等你/ }).click();
+  await page
+    .locator("aside")
+    .getByRole("tab", { name: /^待应答/ })
+    .click();
   await page.locator("aside").locator(scene).waitFor();
   return page;
 }
@@ -153,8 +156,8 @@ test("触屏窄侧栏中转轮跟随背景缩放，背景不拦截点按", async
       front.y + front.height / 2 - (area.y + (area.height * 951) / 1404),
     ) < 1,
   );
-  await aside.getByRole("tab", { name: /^在干/ }).tap();
-  await aside.getByRole("tab", { name: /^等你/ }).tap();
+  await aside.getByRole("tab", { name: /^航行中/ }).tap();
+  await aside.getByRole("tab", { name: /^待应答/ }).tap();
   await ready(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(rotor).waitFor({ state: "detached" });

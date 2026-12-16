@@ -1,3 +1,4 @@
+import { stageLabels } from "./stages";
 import { elapsed } from "./time";
 import { branchRow, tasks, type NodeRow } from "./model";
 
@@ -40,7 +41,8 @@ export function needsAction(kind: Signal) {
 export function matchesSignal(status: string, kind: Signal) {
   if (!status) return true;
   if (status === "待处理") return needsAction(kind);
-  if (status === "收工") return kind === "本轮结束" || kind === "空闲 / 休眠";
+  if (status === stageLabels.finished)
+    return kind === "本轮结束" || kind === "空闲 / 休眠";
   return status === kind;
 }
 

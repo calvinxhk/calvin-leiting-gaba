@@ -36,6 +36,11 @@ export const ref = (kind, hostId, id) => ({
 // Keep the offline sample useful on any date. Only the most recent
 // activity of a session is available to the real plugin.
 const sampleTime = Date.now();
+const sampleQuestion = (id) => ({
+  id,
+  kind: "question",
+  name: "request_user_input_async",
+});
 const minutesAgo = [
   4, 13, 22, 36, 51, 75, 132, 190, 270, 339, 401, 480, 660, 820, 1190, 1520,
   2800, 5300,
@@ -132,9 +137,9 @@ for (let i = 0; i < 6; i++)
             ? null
             : new Date(sampleTime - 86400000).toISOString(),
         pendingPermissions: question
-          ? [{ kind: "question" }]
+          ? [sampleQuestion("initial")]
           : k === 4
-            ? [{ kind: "tool" }]
+            ? [{ id: "approval", kind: "tool" }]
             : [],
         backgroundWork: { count: 0 },
         lastUsage: sleeping
@@ -247,7 +252,8 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
         attentionReason: state === "finished" ? "finished" : null,
         requiresAttention: state === "finished" && index === 0,
         lastUserMessageAt: new Date(sampleTime - 3600000).toISOString(),
-        pendingPermissions: state === "question" ? [{ kind: "question" }] : [],
+        pendingPermissions:
+          state === "question" ? [sampleQuestion("initial")] : [],
         backgroundWork: { count: 0 },
         lastUsage: reading(index * 23 + 5, provider === "Claude"),
         parentAgentId: null,
@@ -275,7 +281,7 @@ const listeners = new Set(),
 const children = new URLSearchParams(globalThis.location?.search).get(
   "children",
 );
-const childObservers = new Set();
+const eventObservers = new Set();
 if (children) {
   ws[0].status = ws[1].status = "running";
   agents[0].waitingOn = agents[1].waitingOn = 0;
@@ -284,7 +290,7 @@ if (children) {
 function progressChildren() {
   const parent = agents[1].ref;
   function send(id, status) {
-    for (const { hostId, observer } of childObservers)
+    for (const { hostId, observer } of eventObservers)
       if (hostId === parent.hostId)
         observer.update({
           type: "agent.provider_subagents.update",
@@ -305,6 +311,36 @@ function progressChildren() {
   }
 }
 
+// With ?fleet=small&questions=events only the permission feed changes.
+// With questions=gap the workspace updates but the directory still lags.
+const questions = new URLSearchParams(globalThis.location?.search).get(
+  "questions",
+);
+function progressQuestions() {
+  const target = agents[2];
+  if (questions === "gap") {
+    ws = ws.map((workspace) =>
+      workspace.ref.key === target.workspace.key
+        ? { ...workspace, status: step === 1 ? "needs_input" : "running" }
+        : workspace,
+    );
+    emit();
+    return;
+  }
+  const agentId = target.ref.id;
+  const send = (type, payload) => {
+    for (const { hostId, events, observer } of eventObservers)
+      if (hostId === target.ref.hostId && events.includes(type))
+        observer.update({ type, payload: { agentId, ...payload } });
+  };
+  if (step === 1 || step === 2)
+    send("agent_permission_request", {
+      request: sampleQuestion("ask-" + step),
+    });
+  if (step === 2 || step === 3)
+    send("agent_permission_resolved", { requestId: "ask-" + (step - 1) });
+}
+
 export function flip() {
   hosts = hosts.map((h, i) =>
     i !== 1
@@ -319,13 +355,14 @@ let step = 0;
 export function change() {
   step = (step + 1) % 4;
   if (children) return progressChildren();
+  if (questions) return progressQuestions();
   agents = agents.map((agent, index) =>
     index
       ? agent
       : {
           ...agent,
           status: step === 3 ? "idle" : "running",
-          pendingPermissions: step === 1 ? [{ kind: "question" }] : [],
+          pendingPermissions: step === 1 ? [sampleQuestion("progress")] : [],
           requiresAttention: false,
           attentionReason: null,
           lastUsage: agent.lastUsage && {
@@ -526,13 +563,13 @@ export function getPaseoClient(hostId) {
     ],
   });
   return {
-    observeEvents() {
+    observeEvents(events) {
       return {
         subscribe(observer) {
-          const listener = { hostId, observer };
-          childObservers.add(listener);
+          const listener = { hostId, events, observer };
+          eventObservers.add(listener);
           observer.snapshot({});
-          return () => childObservers.delete(listener);
+          return () => eventObservers.delete(listener);
         },
         async release() {},
       };
@@ -654,6 +691,23 @@ export function getPaseoClient(hostId) {
       },
       ref(id) {
         return {
+          async refresh() {
+            const agent = agents.find(
+              (item) => item.ref.hostId === hostId && item.ref.id === id,
+            );
+            if (!agent) return null;
+            return {
+              agent: {
+                ...agent,
+                id,
+                workspaceId: agent.workspace.id,
+                pendingPermissions:
+                  questions === "gap" && step === 1 && agent === agents[2]
+                    ? [sampleQuestion("missing")]
+                    : agent.pendingPermissions,
+              },
+            };
+          },
           async archive() {
             if (
               !hosts.some(
