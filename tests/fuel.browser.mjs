@@ -212,10 +212,10 @@ test("同一主机切换 Codex 和 Claude 时，胶囊只提示当前提供方�
   await page.getByText("侧边栏", { exact: true }).click();
   const aside = page.locator("aside");
   const composer = page.locator(".composer");
-  await aside.getByRole("tab", { name: /^在干/ }).click();
+  await aside.getByRole("tab", { name: /^航行中/ }).click();
   await button(aside, /^会话 看一下 PR/).click();
   await button(composer, /^上下文已用 .+，Codex 每周已用 58%$/).waitFor();
-  await aside.getByRole("tab", { name: /^收工/ }).click();
+  await aside.getByRole("tab", { name: /^已靠港/ }).click();
   await button(aside, /^会话 侧栏视觉优化/).click();
   await button(composer, /^上下文已用 .+，Claude 5 小时已用 79%$/).waitFor();
   assert.deepEqual(errors, []);

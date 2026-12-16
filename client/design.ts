@@ -67,9 +67,9 @@ export function compactStatus(
   const digits = String(Math.max(0, total)).length;
   // Numbers sit above the labels. Allow for the signal next to the label,
   // plus the list margins and some breathing room between adjacent columns.
-  const labelWidth = 2 * sizes.control * fontScale + 18;
+  const labelWidth = 3 * sizes.control * fontScale + 18;
   const numberWidth = digits * (sizes.finger ? 29 : 26) * 0.65 * fontScale;
-  return width < 24 + 4 * (Math.max(labelWidth, numberWidth) + 20);
+  return width < 24 + 4 * Math.max(labelWidth + 12, numberWidth + 20);
 }
 
 export const icons = {

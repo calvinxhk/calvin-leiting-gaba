@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { connectionNames, type hostCounts, type Machine } from "./hosts";
+import { stageLabels } from "./stages";
 import { Tool, tooltip } from "./icons";
 import { keyboardFocus, row, T, useColors, useSizes } from "./ui";
 
@@ -11,6 +12,7 @@ function HostChip({
   note,
   status,
   short,
+  summary = false,
   online,
   selected,
   on,
@@ -19,6 +21,7 @@ function HostChip({
   note?: string;
   status: string;
   short: string;
+  summary?: boolean;
   online: boolean;
   selected: boolean;
   on: () => void;
@@ -43,7 +46,9 @@ function HostChip({
       style={({ pressed }) => ({
         justifyContent: "center",
         minHeight: sizes.finger ? 54 : 35,
-        width: sizes.finger ? 152 : undefined,
+        // Leave the longer status names room while keeping two cards in
+        // view on a 320px phone (122 + 5 gap + 168).
+        width: sizes.finger ? (summary ? 122 : 168) : undefined,
         maxWidth: sizes.finger ? undefined : 188,
         paddingVertical: sizes.finger ? 6 : 4,
         paddingHorizontal: 9,
@@ -140,6 +145,7 @@ export function HostRail({
   );
   const all = (
     <HostChip
+      summary
       name="全部主机"
       online={!!online}
       status={online + "/" + hosts.length + " 台在线"}
@@ -176,8 +182,10 @@ export function HostRail({
           const status = !live
             ? connectionNames[item.status]
             : count
-              ? (count.need ? count.need + "等你 · " : "") +
-                (count.running ? count.running + "在干 · " : "") +
+              ? (count.running
+                  ? stageLabels.running + count.running + " · "
+                  : "") +
+                (count.need ? stageLabels.need + count.need + " · " : "") +
                 "共" +
                 count.sessions
               : "没有会话";

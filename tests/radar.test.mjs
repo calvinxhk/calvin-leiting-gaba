@@ -118,7 +118,7 @@ function sample(question = false) {
   );
 }
 
-test("运行中的已读提问只计为待回答，雷达、立体图和等你总数一致", () => {
+test("运行中的已读提问只计为待回答，雷达、立体图和待应答总数一致", () => {
   const root = sample(true);
   const waiting = radarData(root, now, { ...all, status: "待处理" });
   const question = radarData(root, now, { ...all, status: "待回答" });
@@ -133,11 +133,11 @@ test("运行中的已读提问只计为待回答，雷达、立体图和等你�
   assert.equal(waiting.waiting.name, "任务2");
 });
 
-test("收工合并已结束和待命，细分筛选仍能定位休眠或空闲的会话", () => {
+test("已靠港合并已结束和待命，细分筛选仍能定位休眠或空闲的会话", () => {
   const root = sample();
   const summary = stageCounts(root);
   const view = (status) => radarData(root, now, { ...all, status });
-  const settled = view("收工");
+  const settled = view("已靠港");
   assert.equal(settled.sessions.length, summary.finished);
   assert.equal(settled.summary.counts.closed, 1);
   assert.equal(settled.summary.counts.idle, 1);

@@ -224,7 +224,7 @@ export function StarChart({
                       {node.counts.error
                         ? node.counts.error + " 异常"
                         : node.need
-                          ? node.need + " 等你"
+                          ? node.need + " " + status
                           : status}
                     </T>
                   </View>

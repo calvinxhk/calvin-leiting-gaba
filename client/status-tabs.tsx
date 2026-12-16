@@ -1,17 +1,10 @@
 import React, { useRef, useState } from "react";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
-import { labels, StageReadout } from "./stage-readout";
+import { StageReadout } from "./stage-readout";
 import { tooltip } from "./icons";
 import { stageCounts, type NodeRow } from "./model";
-import { focuses, type Focus } from "./sidebar";
+import { descriptions, focuses, stageLabels, type Focus } from "./stages";
 import { keyboardFocus, useColors, useSizes } from "./ui";
-
-const descriptions: Record<Focus, string> = {
-  all: "当前范围内未归档的会话",
-  running: "正在启动、执行，或仍有后台工作和子任务",
-  need: "有待回答的问题、待确认的请求或需要处理的异常",
-  finished: "当前没有执行中的工作或待处理请求，包括本轮结束、已休眠和空闲",
-};
 
 export function StatusTabs({
   root,
@@ -30,7 +23,7 @@ export function StatusTabs({
   const sizes = useSizes();
   const { height, fontScale } = useWindowDimensions();
   const paired =
-    width > 0 && width < 20 + 4 * (20 + 2 * sizes.secondary * fontScale);
+    width > 0 && width < 20 + 4 * (20 + 3 * sizes.secondary * fontScale);
   const short = height > 0 && height < 480;
   const [hovered, hover] = useState<Focus>();
   const [focused, focus] = useState<Focus>();
@@ -94,7 +87,7 @@ export function StatusTabs({
       }}
     >
       {focuses.map((key) => {
-        const label = labels[key];
+        const label = stageLabels[key];
         const hint = descriptions[key];
         const count = counts[key];
         const selected = key === value;

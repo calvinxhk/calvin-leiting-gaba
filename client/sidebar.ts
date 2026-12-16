@@ -9,6 +9,7 @@ import {
   type NodeRow,
   type W,
 } from "./model";
+import type { Focus } from "./stages";
 import { workspaceCount } from "./workspace-info";
 
 export type Selection = {
@@ -125,9 +126,6 @@ function branches(project: NodeRow, sessions: NodeRow[], config: Config) {
   sortChildren(parent, config);
   return parent;
 }
-
-export const focuses = ["all", "running", "need", "finished"] as const;
-export type Focus = (typeof focuses)[number];
 
 // Which sessions a status tab keeps.
 export function sessionMatcher(focus: Focus) {

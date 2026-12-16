@@ -9,13 +9,14 @@ import {
   type RadarData,
   type Signal,
 } from "./radar-data";
+import { stageLabels } from "./stages";
 import { keyboardFocus, row, T, useSizes, wrap, useInk } from "./ui";
 
 const labels: Record<Signal, string> = {
   待回答: "待回答",
   待确认: "待确认",
   异常: "异常",
-  执行中: "在干",
+  执行中: stageLabels.running,
   本轮结束: "已结束",
   "空闲 / 休眠": "待命",
 };

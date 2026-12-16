@@ -13,11 +13,35 @@ export type Activity = {
   working: boolean;
 };
 
-// The plugin's abbreviated agent snapshot omits pending requests and the
-// last user message timestamp. Keep only these flags from the host directory.
-// Never read request content or fetch the timeline to guess whether it asks a question.
-export function activityOf(agent: Snapshot): Activity {
-  const pending = agent.pendingPermissions ?? [];
+type Request = Snapshot["pendingPermissions"][number];
+type Kind = NonNullable<Activity["request"]>;
+
+function kindOf({ kind, name }: Request): Kind {
+  if (
+    kind === "question" ||
+    name === "request_user_input_async" ||
+    name === "request_user_input" ||
+    name === "AskUserQuestion"
+  )
+    return "question";
+  return kind === "tool" ? "tool" : "confirm";
+}
+
+function priority(kinds: Iterable<Kind>) {
+  let result: Activity["request"] = null;
+  for (const kind of kinds) {
+    if (kind === "question") return kind;
+    if (!result || kind === "tool") result = kind;
+  }
+  return result;
+}
+
+// Only retain request IDs and kinds. A question can be outstanding throughout
+// a running turn, even when reading the chat has cleared its attention flag.
+export function activityOf(
+  agent: Snapshot,
+  request = priority((agent.pendingPermissions ?? []).map(kindOf)),
+): Activity {
   // New hosts also count the agents a turn is waiting for. These are machine
   // dependencies, not requests for the user's input.
   const current = agent as Snapshot & {
@@ -28,19 +52,80 @@ export function activityOf(agent: Snapshot): Activity {
   const jobs =
     current.backgroundWork?.runningCount ?? current.backgroundWork?.count ?? 0;
   return {
-    request: pending.some(({ kind }) => kind === "question")
-      ? "question"
-      : pending.some(({ kind }) => kind === "tool")
-        ? "tool"
-        : pending.length
-          ? "confirm"
-          : null,
+    request,
     hasPrompt: !!agent.lastUserMessageAt,
     working:
       !!agent.activeTurn ||
       !!current.nextTurnPending ||
       (current.waitingOn ?? 0) > 0 ||
       jobs > 0,
+  };
+}
+
+// The directory and the live permission feed arrive independently. Keep a
+// change until a directory update agrees with it. A late page can then fill
+// in other requests without undoing a newly asked or answered question.
+function requestBook() {
+  const pending = new Map<string, Map<string, Kind>>();
+  const changes = new Map<string, Map<string, Kind | null>>();
+
+  function remove(id: string) {
+    pending.delete(id);
+    changes.delete(id);
+  }
+
+  return {
+    remove,
+    clear() {
+      pending.clear();
+      changes.clear();
+    },
+    resetEvents() {
+      // A resolution may have gone missing. Let the next directory update
+      // replace any unconfirmed events from the previous connection.
+      changes.clear();
+    },
+    snapshot(agent: Snapshot) {
+      const { id } = agent;
+      if (agent.status === "closed") {
+        remove(id);
+        return activityOf(agent, null);
+      }
+      const delta = changes.get(id);
+      if (!agent.pendingPermissions?.length && !delta) {
+        pending.delete(id);
+        return activityOf(agent, null);
+      }
+      const active = new Map<string, Kind>();
+      for (const request of agent.pendingPermissions ?? [])
+        active.set(request.id, kindOf(request));
+      if (delta) {
+        for (const [key, kind] of delta) {
+          if ((active.get(key) ?? null) === kind) delta.delete(key);
+          else if (kind) active.set(key, kind);
+          else active.delete(key);
+        }
+        if (!delta.size) changes.delete(id);
+      }
+      if (active.size) pending.set(id, active);
+      else pending.delete(id);
+      return activityOf(agent, priority(active.values()));
+    },
+    event(id: string, key: string, kind: Kind | null) {
+      const active = pending.get(id) ?? new Map<string, Kind>();
+      // Hosts often publish a directory update before the matching event.
+      // A duplicate must not turn a confirmed request back into a change.
+      const delta = changes.get(id) ?? new Map<string, Kind | null>();
+      if (kind && (active.get(key) === kind || delta.get(key) === null))
+        return priority(active.values());
+      delta.set(key, kind);
+      changes.set(id, delta);
+      if (kind) active.set(key, kind);
+      else active.delete(key);
+      if (active.size) pending.set(id, active);
+      else pending.delete(id);
+      return priority(active.values());
+    },
   };
 }
 
@@ -63,6 +148,89 @@ function observe(
   let readings = new Map<string, Usage>();
   let generation = 0;
   let changedDuringPage: Set<string> | undefined;
+  const requests = requestBook();
+  const checking = new Map<
+    string,
+    { workspaceId: string; views: Set<() => boolean> }
+  >();
+  // One workspace can contain many sessions. Bound metadata reads per host
+  // and recheck the signal before starting any queued work.
+  const queue: (() => void)[] = [];
+  let slots = 4;
+
+  // A workspace can signal needs_input while the directory is still showing
+  // a running agent. Refresh only that agent's metadata. Invalidate the read
+  // on a newer request, answer, removal or reconnect.
+  async function checkRequest(
+    id: string,
+    workspaceId: string,
+    current: () => boolean,
+  ) {
+    // On first mount, give the shared directory a chance to supply the answer.
+    if (!generation) await connected;
+    if (closed || !current() || rows.get(id)?.request) return;
+    const existing = checking.get(id);
+    if (existing?.workspaceId === workspaceId) {
+      existing.views.add(current);
+      return;
+    }
+    const check = { workspaceId, views: new Set([current]) };
+    checking.set(id, check);
+    const relevant = () =>
+      !closed &&
+      checking.get(id) === check &&
+      [...check.views].some((active) => active());
+    if (slots) slots--;
+    else await new Promise<void>((start) => queue.push(start));
+    try {
+      if (!relevant()) return;
+      const previous = rows.get(id);
+      const result = await directory.ref(id).refresh();
+      const agent = result?.agent;
+      if (
+        !relevant() ||
+        agent?.id !== id ||
+        agent.workspaceId !== workspaceId ||
+        agent.status === "closed" ||
+        !agent.pendingPermissions?.length
+      )
+        return;
+      const next = requests.snapshot(agent);
+      if (!next.request) return;
+      changedDuringPage?.add(id);
+      // A newer work/usage update may have arrived while the request was
+      // in flight. In that case, only fill in the missing request.
+      const latest = rows.get(id);
+      rows = new Map(rows).set(
+        id,
+        latest && latest !== previous
+          ? { ...latest, request: next.request }
+          : next,
+      );
+      publishRows();
+    } catch {
+      // The workspace signal alone is not enough to mark a session.
+    } finally {
+      if (checking.get(id) === check) checking.delete(id);
+      const start = queue.shift();
+      if (start) start();
+      else slots++;
+    }
+  }
+
+  function permission(id: string, key: string, kind: Kind | null) {
+    checking.delete(id);
+    const request = requests.event(id, key, kind);
+    const previous = rows.get(id);
+    if ((previous?.request ?? null) === request) return;
+    rows = new Map(rows).set(id, {
+      working: false,
+      hasPrompt: false,
+      ...previous,
+      request,
+    });
+    publishRows();
+  }
 
   // A provider can keep working after the parent goes idle with waitingOn=0.
   // Track only live IDs, independently of directory upserts and usage changes.
@@ -84,8 +252,10 @@ function observe(
     publish(result);
   }
 
-  function resetChildren() {
-    if (closed || !children.size) return;
+  function resetEvents() {
+    if (closed) return;
+    requests.resetEvents();
+    if (!children.size) return;
     children.clear();
     publishRows();
   }
@@ -109,14 +279,26 @@ function observe(
   let events: ReturnType<Client["observeEvents"]> | undefined;
   let detachEvents: (() => void) | undefined;
   try {
-    events = client.observeEvents(["agent.provider_subagents.update"]);
+    events = client.observeEvents([
+      "agent.provider_subagents.update",
+      "agent_permission_request",
+      "agent_permission_resolved",
+    ]);
     detachEvents = events.subscribe({
       // The event stream starts fresh on reconnect.
-      snapshot: resetChildren,
-      error: resetChildren,
+      snapshot: resetEvents,
+      error: resetEvents,
       update(message) {
-        if (closed || message.type !== "agent.provider_subagents.update")
-          return;
+        if (closed) return;
+        if (message.type === "agent_permission_request") {
+          const { agentId, request } = message.payload;
+          return permission(agentId, request.id, kindOf(request));
+        }
+        if (message.type === "agent_permission_resolved") {
+          const { agentId, requestId } = message.payload;
+          return permission(agentId, requestId, null);
+        }
+        if (message.type !== "agent.provider_subagents.update") return;
         const update = message.payload;
         if (update.kind === "upsert") {
           const { parentAgentId, id, status } = update.subagent;
@@ -141,11 +323,18 @@ function observe(
   // Each snapshot starts a new generation on reconnect. A late page must
   // never reinstate a question the user already answered, or a removed row.
   async function snapshot(first: Page) {
+    if (closed) return;
+    const priorParents = [...children.keys()].filter((id) => rows.has(id));
+    // Events are already live while the first list() is in flight. Keep a
+    // newly announced request even if its agent is beyond the first page.
+    if (generation) {
+      requests.clear();
+      checking.clear();
+      rows = new Map();
+    }
     const epoch = ++generation;
     const changes = new Set<string>();
     changedDuringPage = changes;
-    const priorParents = [...children.keys()].filter((id) => rows.has(id));
-    rows = new Map();
     // Readings survive a reconnect: a session mid-reply reports only its
     // context, and the tokens of its last turn would otherwise be lost.
     const listed = new Set<string>();
@@ -159,8 +348,10 @@ function observe(
         for (const { agent } of page.entries) {
           listed.add(agent.id);
           if (changes.has(agent.id)) continue;
+          if (agent.status === "closed" || agent.pendingPermissions?.length)
+            checking.delete(agent.id);
           if (agent.status === "closed") children.delete(agent.id);
-          next.set(agent.id, activityOf(agent));
+          next.set(agent.id, requests.snapshot(agent));
           moved = meter(agent, metered) || moved;
         }
         rows = next;
@@ -192,6 +383,8 @@ function observe(
   function clear() {
     generation++;
     changedDuringPage = undefined;
+    requests.clear();
+    checking.clear();
     children.clear();
     rows = new Map();
     const metered = readings.size > 0;
@@ -219,6 +412,12 @@ function observe(
         const update = message.payload;
         const id = update.kind === "remove" ? update.agentId : update.agent.id;
         changedDuringPage?.add(id);
+        if (
+          update.kind === "remove" ||
+          update.agent.status === "closed" ||
+          update.agent.pendingPermissions?.length
+        )
+          checking.delete(id);
         const cleared =
           (update.kind === "remove" || update.agent.status === "closed") &&
           children.delete(id);
@@ -229,8 +428,11 @@ function observe(
             : meter(update.agent, metered)
         )
           report((readings = metered));
+        if (update.kind === "remove") requests.remove(id);
         const next =
-          update.kind === "remove" ? undefined : activityOf(update.agent);
+          update.kind === "remove"
+            ? undefined
+            : requests.snapshot(update.agent);
         const previous = rows.get(id);
         if (
           !cleared &&
@@ -247,14 +449,15 @@ function observe(
       error: clear,
     });
   }
-  void connect().catch(clear);
-  return () => {
+  const connected = connect().catch(clear);
+  function stop() {
     closed = true;
     detachEvents?.();
     void events?.release().catch(() => {});
     unsubscribe?.();
     void release?.().catch(() => {});
-  };
+  }
+  return { stop, checkRequest };
 }
 
 // Header, sidebar and radar are separate React trees. Share the subscriptions
@@ -264,11 +467,19 @@ export function createActivityStore(clientForHost: ClientForHost) {
   let usage: ReadonlyMap<string, HostUsage> = new Map();
   const live = new Map<
     string,
-    { listeners: Set<() => void>; stop: () => void }
+    { listeners: Set<() => void> } & ReturnType<typeof observe>
   >();
   return {
     read: () => state,
     readUsage: () => usage,
+    checkRequest(
+      hostId: string,
+      id: string,
+      workspaceId: string,
+      current: () => boolean,
+    ) {
+      return live.get(hostId)?.checkRequest(id, workspaceId, current);
+    },
     subscribe(hosts: string[], listener: () => void) {
       for (const hostId of hosts) {
         const watch = live.get(hostId);
@@ -277,9 +488,8 @@ export function createActivityStore(clientForHost: ClientForHost) {
           continue;
         }
         const listeners = new Set([listener]);
-        let stop: () => void;
         try {
-          stop = observe(
+          const observation = observe(
             clientForHost(hostId),
             (rows) => {
               state = new Map(state).set(hostId, rows);
@@ -290,11 +500,11 @@ export function createActivityStore(clientForHost: ClientForHost) {
               listeners.forEach((notify) => notify());
             },
           );
+          live.set(hostId, { listeners, ...observation });
         } catch {
           // A host can disconnect between the plugin hook and the API lookup.
           continue;
         }
-        live.set(hostId, { listeners, stop });
       }
       return () => {
         for (const hostId of hosts) {

@@ -6,6 +6,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { stageLabels } from "./stages";
 import { sectorAt } from "./radar-art";
 import { Dial, ordinal } from "./radar-dial";
 import { projectSignals, signals, type RadarProject } from "./radar-data";
@@ -109,7 +110,7 @@ export function ProjectLine({
           </View>
           {!tile && !!node.need && (
             <T color={ink.tones["待确认"]} tabular size={sizes.secondary}>
-              {node.need} 等你
+              {node.need} {stageLabels.need}
             </T>
           )}
           <T
