@@ -138,6 +138,7 @@ export type W = Pick<
 > & {
   project?: PluginWorkspaceSnapshot["project"];
   kind?: PluginWorkspaceSnapshot["kind"];
+  status?: PluginWorkspaceSnapshot["status"];
   pending?: boolean;
 };
 export type A = Pick<
@@ -157,7 +158,11 @@ export type A = Pick<
   | "currentModeId"
   | "backgroundWork"
   | "cwd"
-> & { activity?: Activity };
+> & {
+  parentAgent?: PluginAgentSnapshot["parentAgent"];
+  activity?: Activity;
+  childWorking?: boolean;
+};
 export type Host = PluginHostSummary;
 export function hostLabel(hosts: readonly Host[], id: string) {
   const host = hosts.find((item) => item.serverId === id);
@@ -195,6 +200,7 @@ export function classify(agent: A): State {
   if (
     agent.status === "running" ||
     agent.status === "initializing" ||
+    agent.childWorking ||
     (activity?.working ?? agent.backgroundWork?.count > 0)
   )
     return "running";
@@ -203,6 +209,37 @@ export function classify(agent: A): State {
     ? "finished"
     : "idle";
 }
+
+// A provider child started before we subscribed has no replayed start event.
+// Only an unambiguous workspace can stand in for that missing parent link.
+export function loneIdleParents(ws: W[], agents: A[]) {
+  const running = new Map(
+    ws
+      .filter((w) => !w.background && w.status === "running")
+      .map((w) => [w.ref.key, w]),
+  );
+  const parents = new Map<string, W>();
+  if (!running.size) return parents;
+  const candidates = new Map<string, A | null>();
+  for (const a of agents) {
+    const key = a.workspace.key;
+    if (
+      !running.has(key) ||
+      a.background ||
+      a.status === "closed" ||
+      a.ref.hostId !== a.workspace.hostId
+    )
+      continue;
+    candidates.set(key, candidates.has(key) ? null : a);
+  }
+  for (const [key, workspace] of running) {
+    const a = candidates.get(key);
+    if (a?.status === "idle" && classify(a) === "finished")
+      parents.set(a.ref.key, workspace);
+  }
+  return parents;
+}
+
 export function product(w: W, c: Config) {
   // A workspace name can be a prompt. Never promote it to a project name.
   return (
@@ -383,6 +420,33 @@ export function sortChildren(r: NodeRow, c: Config) {
       a.key.localeCompare(b.key),
   );
 }
+
+// Paseo-delegated sessions have ordinary directory entries, unlike provider
+// subagents. Follow their explicit links before hiding background helpers.
+function workingParents(byHost: Map<string, Map<string, A>>) {
+  const parents = new Set<A>();
+  for (const entries of byHost.values()) {
+    for (let child of entries.values()) {
+      if (
+        !(child.parentAgent || child.parentAgentId) ||
+        classify(child) !== "running"
+      )
+        continue;
+      while (true) {
+        const host = child.parentAgent?.hostId ?? child.ref.hostId;
+        const id = child.parentAgent?.id ?? child.parentAgentId;
+        if (!id) break;
+        const parent = byHost.get(host)?.get(id);
+        // A shared ancestor has already been followed. This also bounds cycles.
+        if (!parent || parent.status === "closed" || parents.has(parent)) break;
+        parents.add(parent);
+        child = parent;
+      }
+    }
+  }
+  return parents;
+}
+
 export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
   const online = new Map(
     hosts
@@ -400,17 +464,19 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     }
     return n;
   }
-  const grouped = new Map<string, A[]>(),
-    seen = new Set<string>();
+  const grouped = new Map<string, A[]>();
+  const byHost = new Map<string, Map<string, A>>();
   for (const a of agents) {
-    if (
-      !online.has(a.ref.hostId) ||
-      a.ref.hostId !== a.workspace.hostId ||
-      seen.has(a.ref.key) ||
-      a.background
-    )
-      continue;
-    seen.add(a.ref.key);
+    const { hostId, id } = a.ref;
+    if (!online.has(hostId) || hostId !== a.workspace.hostId) continue;
+    let entries = byHost.get(hostId);
+    if (!entries) {
+      entries = new Map();
+      byHost.set(hostId, entries);
+    }
+    if (entries.has(id)) continue;
+    entries.set(id, a);
+    if (a.background) continue;
     let list = grouped.get(a.workspace.key);
     if (!list) {
       list = [];
@@ -418,6 +484,7 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     }
     list.push(a);
   }
+  const parents = workingParents(byHost);
   const known = new Set(ws.map((w) => w.ref.key));
   // If a host supplies an agent before the workspace, keep the task visible.
   const pending: W[] = [];
@@ -467,9 +534,9 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     folder.time = Math.max(folder.time, Date.parse(w.lastPromptAt || "") || 0);
     for (const a of list) {
       const item = add(folder, "a:" + a.ref.key, title(a), "agent");
-      item.a = a;
+      item.a = parents.has(a) ? { ...a, childWorking: true } : a;
       item.w = w;
-      const st = classify(a);
+      const st = classify(item.a);
       item.counts[st] = 1;
       item.total = 1;
       item.time = Date.parse(a.lastActivityAt) || 0;

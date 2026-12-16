@@ -30,6 +30,7 @@ const {
   schema,
   move,
   classify,
+  loneIdleParents,
   tasks,
   hostLabel,
   folderTitle,
@@ -103,6 +104,94 @@ test("保留子会话，隐藏后台助手和后台工作区，忽略重复工�
     0,
   );
   assert.equal(build(hosts, [...ws, ...ws], agents, defaults).total, 3);
+});
+test("运行中的子会话逐层带动父会话，后台助手不增总数，也不串到同 ID 的另一台主机", () => {
+  const parent = { ...agents[0], status: "idle", attentionReason: "finished" };
+  const remote = {
+    ...parent,
+    ref: agents[1].ref,
+    workspace: agents[1].workspace,
+  };
+  const child = {
+    ...parent,
+    ref: ref("a", "child"),
+    parentAgentId: parent.ref.id,
+  };
+  const helper = {
+    ...agents[0],
+    ref: ref("a", "helper"),
+    parentAgentId: "child",
+    background: true,
+  };
+  const state = (...list) =>
+    Object.fromEntries(
+      tasks(run({}, list)).map(({ a }) => [a.ref.key, classify(a)]),
+    );
+  const input = [parent, remote, child, helper];
+  assert.deepEqual(state(...input), {
+    "a:one": "running",
+    "a:child": "running",
+    "b:one": "finished",
+  });
+  assert.deepEqual(stageCounts(run({}, input)), {
+    all: 3,
+    running: 2,
+    need: 0,
+    finished: 1,
+  });
+  assert.equal(classify(parent), "finished");
+  assert.equal(state(parent, child)["a:one"], "finished");
+  const crossHost = {
+    ...helper,
+    parentAgentId: remote.ref.id,
+    parentAgent: remote.ref,
+  };
+  assert.deepEqual(state(parent, remote, crossHost), {
+    "a:one": "finished",
+    "b:one": "running",
+  });
+  assert.equal(
+    state(parent, child, { ...helper, workspace: ws[1].ref })["a:one"],
+    "finished",
+  );
+  assert.equal(
+    state({ ...parent, attentionReason: "permission" }, child, helper)["a:one"],
+    "permission",
+  );
+  assert.equal(
+    state({ ...parent, status: "closed" }, child, helper)["a:one"],
+    "closed",
+  );
+  assert.equal(
+    state({ ...parent, parentAgentId: "child" }, child, helper)["a:one"],
+    "running",
+  );
+});
+
+test("中途接入只补查运行中工作区内唯一已结束本轮的会话", () => {
+  const current = { ...ws[0], status: "running" };
+  const done = { ...agents[0], status: "idle", attentionReason: "finished" };
+  const sibling = { ...done, ref: ref("a", "second") };
+  const candidates = (...list) => [...loneIdleParents([current], list).keys()];
+  assert.deepEqual(candidates(done, { ...sibling, status: "closed" }), [
+    done.ref.key,
+  ]);
+  assert.deepEqual(candidates(done, { ...sibling, background: true }), [
+    done.ref.key,
+  ]);
+  assert.deepEqual(candidates(done, sibling), []);
+  assert.deepEqual(candidates(done, { ...sibling, status: "running" }), []);
+  for (const change of [
+    { status: "closed" },
+    { status: "running" },
+    { attentionReason: null },
+    { attentionReason: "permission" },
+    { status: "error" },
+    { activity: { working: true, request: null, hasPrompt: true } },
+  ])
+    assert.deepEqual(candidates({ ...done, ...change }), []);
+  for (const change of [{ status: "done" }, { background: true }])
+    assert.equal(loneIdleParents([{ ...current, ...change }], [done]).size, 0);
 });
 test("本机只保留当前视图配置，旧版预设在读取时丢弃且不影响列表", () => {
   const presets = [

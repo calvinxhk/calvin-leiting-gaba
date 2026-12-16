@@ -105,6 +105,7 @@ test("只保留请求类型、提问和在办标志，不从消息文本或空�
   });
   for (const running of [
     { waitingOn: 2 },
+    { waitingOn: 0, backgroundWork: { count: 2, runningCount: 1 } },
     { nextTurnPending: true },
     { backgroundWork: { runningCount: 1 } },
     { backgroundWork: { count: 2 } },
@@ -114,6 +115,145 @@ test("只保留请求类型、提问和在办标志，不从消息文本或空�
     activityOf({ backgroundWork: { count: 2, runningCount: 0 } }).working,
     false,
   );
+});
+
+function withChildren(api) {
+  let observer;
+  const calls = [];
+  return {
+    ...api,
+    callsToEvents: calls,
+    observeEvents(events) {
+      calls.push(events);
+      return {
+        subscribe(next) {
+          observer = next;
+          next.snapshot({});
+          return () => calls.push("detach");
+        },
+        async release() {
+          calls.push("release");
+        },
+      };
+    },
+    reconnect: () => observer.snapshot({}),
+    unavailable: () => observer.error(new Error("offline")),
+    child(parentAgentId, id, status) {
+      observer.update({
+        type: "agent.provider_subagents.update",
+        payload:
+          status === "remove" || status === "timeline"
+            ? {
+                kind: status,
+                parentAgentId,
+                subagentId: id,
+                get item() {
+                  throw new Error("do not read the conversation");
+                },
+              }
+            : {
+                kind: "upsert",
+                subagent: {
+                  id,
+                  parentAgentId,
+                  status,
+                  get description() {
+                    throw new Error("do not read the task");
+                  },
+                },
+              },
+      });
+    },
+  };
+}
+
+test("主轮已结束且等待数为零，两个提供方子任务全部退出后才收工", async () => {
+  const parent = {
+    ...agent("parent"),
+    status: "idle",
+    attentionReason: "finished",
+    waitingOn: 0,
+    backgroundWork: { count: 0 },
+  };
+  const local = withChildren(directory(page([parent, agent("other")])));
+  const remote = withChildren(directory(page([parent])));
+  const store = createActivityStore((host) => (host === "a" ? local : remote));
+  const stop = store.subscribe(["a", "b"], () => {});
+  const stopTower = store.subscribe(["a"], () => {});
+  await flush();
+  const state = (host = "a", id = "parent") =>
+    classify({ ...parent, activity: store.read().get(host).get(id) });
+  assert.deepEqual(local.callsToEvents, [["agent.provider_subagents.update"]]);
+  assert.equal(state(), "finished");
+  const before = store.read();
+  local.child("parent", "one", "running");
+  local.child("parent", "two", "running");
+  assert.equal(state(), "running");
+  assert.equal(state("b"), "finished");
+  assert.equal(state("a", "other"), "finished");
+  assert.equal(before.get("a").get("parent").working, false);
+  const busy = store.read();
+  local.child("parent", "one", "running");
+  local.child("parent", "one", "timeline");
+  local.child("other", "one", "completed");
+  assert.equal(store.read(), busy);
+  local.replay(page([parent, agent("other")]));
+  assert.equal(state(), "running");
+  local.upsert({ ...parent, activeTurn: { id: "turn" } });
+  local.upsert({ ...parent, pendingPermissions: [{ kind: "question" }] });
+  assert.equal(state(), "input");
+  local.upsert(parent);
+  local.child("parent", "one", "completed");
+  assert.equal(state(), "running");
+  local.child("parent", "two", "completed");
+  assert.equal(state(), "finished");
+  for (const status of ["failed", "canceled", "remove"]) {
+    local.child("parent", "again", "running");
+    assert.equal(state(), "running");
+    local.child("parent", "again", status);
+    local.child("parent", "again", "timeline");
+    assert.equal(state(), "finished");
+  }
+  local.upsert({ ...parent, waitingOn: 1 });
+  local.child("parent", "last", "running");
+  local.child("parent", "last", "completed");
+  assert.equal(state(), "running");
+  stop();
+  assert.equal(local.callsToEvents.length, 1);
+  stopTower();
+  assert.deepEqual(local.callsToEvents.slice(1), ["detach", "release"]);
+  local.child("parent", "late", "running");
+  assert.equal(store.read().size, 0);
+});
+
+test("子任务可以先于父会话到达，休眠、移除、重连和订阅失败不会留下假忙", async () => {
+  const parent = { ...agent("a"), status: "idle" };
+  const api = withChildren(directory(page([])));
+  const store = createActivityStore(() => api);
+  const stop = store.subscribe(["host"], () => {});
+  await flush();
+  const state = () =>
+    classify({ ...parent, activity: store.read().get("host").get("a") });
+  api.child("a", "child", "running");
+  assert.equal(state(), "running");
+  api.upsert(parent);
+  assert.equal(state(), "running");
+  for (const reset of [
+    () => api.upsert({ ...parent, status: "closed" }),
+    () => api.remove("a"),
+    () => api.replay(page([])),
+    () => api.reconnect(),
+    () => api.unavailable(),
+  ]) {
+    api.child("a", "child", "running");
+    assert.equal(state(), "running");
+    reset();
+    api.upsert(parent);
+    assert.equal(state(), "finished");
+  }
+  api.upsert(agent("a", "tool"));
+  assert.equal(state(), "permission");
+  stop();
 });
 
 test("一台主机只订阅一次，同 ID 跨主机隔离，已读提问、回答、执行、结束、再开工实时切换", async () => {
