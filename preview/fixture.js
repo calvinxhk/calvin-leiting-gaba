@@ -148,9 +148,18 @@ for (let i = 0; i < 6; i++)
         parentAgentId: j === 3 ? "parent" : null,
         cwd: directory,
         createdAt: new Date(sampleTime - 10 * 86400000).toISOString(),
+        // A turn in progress keeps reporting activity. One has been silent
+        // for hours, and a few finished sessions have sat for over a week.
         lastActivityAt: new Date(
           sampleTime -
-            60000 * minutesAgo[(i * 5 + h * 3 + j * 7) % minutesAgo.length],
+            60000 *
+              (i === 3 && h === 0 && j === 1
+                ? 190
+                : !sleeping && (k < 4 || question)
+                  ? 3 + ((i * 7 + h * 5 + j * 3) % 34)
+                  : k === 9 && !sleeping
+                    ? 11000 + j * 1500
+                    : minutesAgo[(i * 5 + h * 3 + j * 7) % minutesAgo.length]),
         ).toISOString(),
       });
     }
@@ -263,11 +272,6 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
       });
     },
   );
-}
-// The references are local text only. Opening the demo never requests GitHub.
-if (new URLSearchParams(globalThis.location?.search).get("refs") === "1") {
-  agents[0].title =
-    "排查 orbit-demo/sample#17 与 https://github.com/orbit-demo/other/issues/6";
 }
 const listeners = new Set(),
   subscribe = (f) => {
