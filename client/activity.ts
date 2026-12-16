@@ -11,7 +11,20 @@ export type Activity = {
   request: "question" | "tool" | "confirm" | null;
   hasPrompt: boolean;
   working: boolean;
+  childWorking?: boolean;
+  status?: Snapshot["status"];
+  updatedAt?: string;
+  attentionReason?: Snapshot["attentionReason"];
+  requiresAttention?: boolean;
 };
+
+// Compare revisions of one session on one host. Never compare a host's
+// clock to the device clock, or infer completion from a period of silence.
+export function predates(time?: string, other?: string) {
+  return (
+    !!time && !!other && time !== other && Date.parse(time) < Date.parse(other)
+  );
+}
 
 type Request = Snapshot["pendingPermissions"][number];
 type Kind = NonNullable<Activity["request"]>;
@@ -52,6 +65,12 @@ export function activityOf(
   const jobs =
     current.backgroundWork?.runningCount ?? current.backgroundWork?.count ?? 0;
   return {
+    ...(agent.status && {
+      status: agent.status,
+      updatedAt: agent.updatedAt,
+      attentionReason: agent.attentionReason,
+      requiresAttention: agent.requiresAttention,
+    }),
     request,
     hasPrompt: !!agent.lastUserMessageAt,
     working:
@@ -84,6 +103,15 @@ function requestBook() {
       // A resolution may have gone missing. Let the next directory update
       // replace any unconfirmed events from the previous connection.
       changes.clear();
+    },
+    retain(id: string, prior: Activity) {
+      // A delayed page can arrive after just one of several questions was
+      // answered. Use the remaining IDs with the newer lifecycle state.
+      const request = priority(pending.get(id)?.values() ?? []);
+      return request === prior.request ? prior : { ...prior, request };
+    },
+    prune(rows: HostActivity) {
+      for (const id of pending.keys()) if (!rows.has(id)) remove(id);
     },
     snapshot(agent: Snapshot) {
       const { id } = agent;
@@ -144,6 +172,8 @@ function observe(
   let closed = false;
   let release: (() => Promise<void>) | undefined;
   let unsubscribe: (() => void) | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 2000;
   let rows = new Map<string, Activity>();
   let readings = new Map<string, Usage>();
   let generation = 0;
@@ -158,10 +188,9 @@ function observe(
   const queue: (() => void)[] = [];
   let slots = 4;
 
-  // A workspace can signal needs_input while the directory is still showing
-  // a running agent. Refresh only that agent's metadata. Invalidate the read
-  // on a newer request, answer, removal or reconnect.
-  async function checkRequest(
+  // A workspace can signal a new turn, a question or completion before
+  // the directory catches up. Invalidate reads on an answer or reconnect.
+  async function checkActivity(
     id: string,
     workspaceId: string,
     current: () => boolean,
@@ -170,7 +199,10 @@ function observe(
     if (!generation) await connected;
     if (closed || !current() || rows.get(id)?.request) return;
     const existing = checking.get(id);
-    if (existing?.workspaceId === workspaceId) {
+    if (
+      existing?.workspaceId === workspaceId &&
+      [...existing.views].some((active) => active())
+    ) {
       existing.views.add(current);
       return;
     }
@@ -191,23 +223,28 @@ function observe(
         !relevant() ||
         agent?.id !== id ||
         agent.workspaceId !== workspaceId ||
-        agent.status === "closed" ||
-        !agent.pendingPermissions?.length
+        agent.archivedAt ||
+        agent.background
       )
         return;
-      const next = requests.snapshot(agent);
-      if (!next.request) return;
-      changedDuringPage?.add(id);
-      // A newer work/usage update may have arrived while the request was
-      // in flight. In that case, only fill in the missing request.
       const latest = rows.get(id);
-      rows = new Map(rows).set(
-        id,
-        latest && latest !== previous
-          ? { ...latest, request: next.request }
-          : next,
-      );
-      publishRows();
+      if (predates(agent.updatedAt, latest?.updatedAt)) return;
+      if (
+        latest &&
+        latest !== previous &&
+        !predates(latest.updatedAt, agent.updatedAt)
+      ) {
+        // Without distinct revisions, keep work updates received during
+        // the read. A still-unanswered prompt can fill a gap independently.
+        if (agent.status === "closed" || !agent.pendingPermissions?.length)
+          return;
+        const { request } = requests.snapshot(agent);
+        if (!request) return;
+        changedDuringPage?.add(id);
+        rows = new Map(rows).set(id, { ...latest, request });
+        publishRows();
+      } else if (agent.status || agent.pendingPermissions?.length)
+        upsert(agent);
     } catch {
       // The workspace signal alone is not enough to mark a session.
     } finally {
@@ -239,14 +276,15 @@ function observe(
     let result = rows;
     for (const id of children.keys()) {
       const parent = rows.get(id);
-      if (parent?.working) continue;
+      if (parent?.request) continue;
       if (result === rows) result = new Map(rows);
       // The compact parent can already be visible while its page is in flight.
       result.set(id, {
         request: null,
         hasPrompt: false,
+        working: false,
         ...parent,
-        working: true,
+        childWorking: true,
       });
     }
     publish(result);
@@ -273,7 +311,7 @@ function observe(
       children.delete(parentId);
     }
     // Only the first start and the last stop can change the parent's stage.
-    if (!rows.get(parentId)?.working) publishRows();
+    if (!rows.get(parentId)?.request) publishRows();
   }
 
   let events: ReturnType<Client["observeEvents"]> | undefined;
@@ -320,15 +358,77 @@ function observe(
     return true;
   }
 
+  function upsert(agent: Snapshot) {
+    const { id } = agent;
+    const previous = rows.get(id);
+    if (predates(agent.updatedAt, previous?.updatedAt)) return;
+    changedDuringPage?.add(id);
+    if (agent.status === "closed" || agent.pendingPermissions?.length)
+      checking.delete(id);
+    const cleared = agent.status === "closed" && children.delete(id);
+    const metered = new Map(readings);
+    if (meter(agent, metered)) report((readings = metered));
+    const next = requests.snapshot(agent);
+    if (
+      !cleared &&
+      previous &&
+      previous.status === next.status &&
+      previous.updatedAt === next.updatedAt &&
+      previous.attentionReason === next.attentionReason &&
+      previous.requiresAttention === next.requiresAttention &&
+      previous.request === next.request &&
+      previous.hasPrompt === next.hasPrompt &&
+      previous.working === next.working
+    )
+      return;
+    rows = new Map(rows).set(id, next);
+    publishRows();
+  }
+
+  // A suspended app can miss a turn without losing its connection. Check
+  // one recent page on return. Absence from that page proves nothing.
+  let refreshing = false;
+  async function resume() {
+    if (closed || refreshing || !release || !generation) return;
+    refreshing = true;
+    const before = rows;
+    const epoch = generation;
+    try {
+      const { entries } = await directory.list({
+        scope: "active",
+        sort: [{ key: "updated_at", direction: "desc" }],
+        page: { limit: 200 },
+      });
+      if (closed || generation !== epoch) return;
+      for (const { agent } of entries) {
+        const prior = before.get(agent.id);
+        if (
+          prior &&
+          prior === rows.get(agent.id) &&
+          predates(prior.updatedAt, agent.updatedAt)
+        )
+          upsert(agent);
+      }
+    } catch {
+      // Keep the live subscription and its last known state.
+    } finally {
+      refreshing = false;
+    }
+  }
+
   // Each snapshot starts a new generation on reconnect. A late page must
   // never reinstate a question the user already answered, or a removed row.
   async function snapshot(first: Page) {
     if (closed) return;
+    if (retry !== undefined) clearTimeout(retry);
+    retry = undefined;
+    retryDelay = 2000;
+    const previous = rows;
     const priorParents = [...children.keys()].filter((id) => rows.has(id));
     // Events are already live while the first list() is in flight. Keep a
     // newly announced request even if its agent is beyond the first page.
     if (generation) {
-      requests.clear();
+      requests.resetEvents();
       checking.clear();
       rows = new Map();
     }
@@ -348,6 +448,13 @@ function observe(
         for (const { agent } of page.entries) {
           listed.add(agent.id);
           if (changes.has(agent.id)) continue;
+          // A direct refresh can be ahead of a replayed directory page.
+          // Only keep entries actually present in the new generation.
+          const prior = previous.get(agent.id);
+          if (prior && predates(agent.updatedAt, prior.updatedAt)) {
+            next.set(agent.id, requests.retain(agent.id, prior));
+            continue;
+          }
           if (agent.status === "closed" || agent.pendingPermissions?.length)
             checking.delete(agent.id);
           if (agent.status === "closed") children.delete(agent.id);
@@ -357,8 +464,10 @@ function observe(
         rows = next;
         const cursor = page.pageInfo.nextCursor;
         const last = !cursor || cursors.has(cursor);
-        if (last)
+        if (last) {
+          requests.prune(rows);
           for (const id of priorParents) if (!rows.has(id)) children.delete(id);
+        }
         publishRows();
         // Sessions gone from a complete listing take their readings along.
         if (last)
@@ -380,7 +489,16 @@ function observe(
     }
   }
 
-  function clear() {
+  function disconnect() {
+    const close = release;
+    release = undefined;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    void close?.().catch(() => {});
+  }
+
+  function failed() {
+    if (closed) return;
     generation++;
     changedDuringPage = undefined;
     requests.clear();
@@ -389,9 +507,17 @@ function observe(
     rows = new Map();
     const metered = readings.size > 0;
     readings = new Map();
-    if (closed) return;
     publish(rows);
     if (metered) report(readings);
+    // An established subscription normally replays on its own. When the
+    // initial handshake failed there is nothing for the SDK to replay.
+    if (retry !== undefined || typeof directory.list !== "function") return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      disconnect();
+      void connect().catch(failed);
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30_000);
   }
 
   async function connect() {
@@ -403,61 +529,46 @@ function observe(
     // Older clients may only return a one-off page. A request on that page
     // would stay pending forever without a live subscription.
     if (!subscription) return;
-    release = async () => subscription.release();
-    if (closed) return release();
+    const close = async () => subscription.release();
+    if (closed) return close();
+    release = close;
     unsubscribe = subscription.subscribe({
-      snapshot: (first) => void snapshot(first),
+      snapshot: (first) => {
+        if (release === close) void snapshot(first);
+      },
       update(message) {
-        if (closed || message.type !== "agent_update") return;
+        if (release !== close || message.type !== "agent_update") return;
         const update = message.payload;
-        const id = update.kind === "remove" ? update.agentId : update.agent.id;
+        if (update.kind === "upsert") return upsert(update.agent);
+        const id = update.agentId;
         changedDuringPage?.add(id);
-        if (
-          update.kind === "remove" ||
-          update.agent.status === "closed" ||
-          update.agent.pendingPermissions?.length
-        )
-          checking.delete(id);
-        const cleared =
-          (update.kind === "remove" || update.agent.status === "closed") &&
-          children.delete(id);
-        const metered = new Map(readings);
-        if (
-          update.kind === "remove"
-            ? metered.delete(id)
-            : meter(update.agent, metered)
-        )
-          report((readings = metered));
-        if (update.kind === "remove") requests.remove(id);
-        const next =
-          update.kind === "remove"
-            ? undefined
-            : requests.snapshot(update.agent);
-        const previous = rows.get(id);
-        if (
-          !cleared &&
-          previous?.request === next?.request &&
-          previous?.hasPrompt === next?.hasPrompt &&
-          previous?.working === next?.working
-        )
-          return;
+        checking.delete(id);
+        requests.remove(id);
+        const cleared = children.delete(id);
+        if (readings.has(id)) {
+          readings = new Map(readings);
+          readings.delete(id);
+          report(readings);
+        }
+        if (!cleared && !rows.has(id)) return;
         rows = new Map(rows);
-        if (next) rows.set(id, next);
-        else rows.delete(id);
+        rows.delete(id);
         publishRows();
       },
-      error: clear,
+      error() {
+        if (release === close) failed();
+      },
     });
   }
-  const connected = connect().catch(clear);
+  const connected = connect().catch(failed);
   function stop() {
     closed = true;
+    if (retry !== undefined) clearTimeout(retry);
     detachEvents?.();
     void events?.release().catch(() => {});
-    unsubscribe?.();
-    void release?.().catch(() => {});
+    disconnect();
   }
-  return { stop, checkRequest };
+  return { stop, checkActivity, resume };
 }
 
 // Header, sidebar and radar are separate React trees. Share the subscriptions
@@ -472,13 +583,16 @@ export function createActivityStore(clientForHost: ClientForHost) {
   return {
     read: () => state,
     readUsage: () => usage,
-    checkRequest(
+    resume() {
+      for (const watch of live.values()) void watch.resume();
+    },
+    checkActivity(
       hostId: string,
       id: string,
       workspaceId: string,
       current: () => boolean,
     ) {
-      return live.get(hostId)?.checkRequest(id, workspaceId, current);
+      return live.get(hostId)?.checkActivity(id, workspaceId, current);
     },
     subscribe(hosts: string[], listener: () => void) {
       for (const hostId of hosts) {

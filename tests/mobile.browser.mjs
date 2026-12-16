@@ -740,6 +740,126 @@ for (const engine of [chromium, webkit]) {
   );
 }
 
+for (const engine of [chromium, webkit]) {
+  test(
+    engine.name() + " 旧列表仍显示休眠时，航行中和已靠港跟随真实轮次切换",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const mobile = engine === webkit;
+      const page = await browser.newPage({
+        viewport: mobile
+          ? { width: 320, height: 640 }
+          : { width: 1440, height: 950 },
+        hasTouch: mobile,
+        isMobile: mobile,
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.setDefaultTimeout(5000);
+      await page.context().setOffline(true);
+      const side = page.locator("aside");
+      const main = page.locator("main");
+      const tab = (name) => side.getByRole("tab", { name, exact: true });
+      const advance = () =>
+        mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
+      const row = button(side, /^会话 看一下 PR 进度并评审/);
+      const card = button(main, /^打开会话 看一下 PR 进度并评审/);
+      const tower = async (running, status) => {
+        await button(main, "只看航行中 · " + running).waitFor();
+        await button(main, "只看已靠港 · " + (5 - running)).waitFor();
+        await card.getByText(status, { exact: true }).waitFor();
+        await button(main, /^打开会话 侧栏视觉优化/)
+          .getByText("本轮结束", { exact: true })
+          .waitFor();
+      };
+      await page.goto(preview + "?fleet=small&turns=lag");
+      await tower(2, "已休眠");
+      if (mobile) {
+        await tap(page, "侧边栏");
+        await checkTarget(tab("航行中 2"));
+        await tab("航行中 2").tap();
+      } else {
+        await tab("全舰队 6").focus();
+        await page.keyboard.press("ArrowRight");
+      }
+      assert.equal(await row.count(), 0);
+      await advance();
+      await row.getByText("执行中", { exact: true }).waitFor();
+      assert.equal(await tab("航行中 3").getAttribute("aria-selected"), "true");
+      await tab("已靠港 2").waitFor();
+      await tab("待应答 1").waitFor();
+      await tab("全舰队 6").waitFor();
+      assert.equal(await button(side, /^会话 侧栏视觉优化/).count(), 0);
+      if (mobile) {
+        await checkTarget(row);
+        await page.setViewportSize({ width: 667, height: 375 });
+        const more = button(side, "更多操作 看一下 PR 进度并评审");
+        await more.scrollIntoViewIfNeeded();
+        await checkTarget(more);
+        await more.tap();
+        const dialog = page.getByRole("dialog");
+        const last = button(dialog, "打开工作区");
+        await last.scrollIntoViewIfNeeded();
+        await checkTarget(last);
+        await tap(dialog, "关闭会话详情");
+        await dialog.waitFor({ state: "detached" });
+        await tap(side, "塔台");
+      }
+      await tower(3, "执行中");
+      await advance();
+      await tower(2, "本轮结束");
+      if (mobile) {
+        await page.setViewportSize({ width: 320, height: 640 });
+        await tap(page, "侧边栏");
+        await tab("已靠港 3").tap();
+      } else {
+        assert.equal(await row.count(), 0);
+        await tab("航行中 2").focus();
+        await page.keyboard.press("End");
+        await page.keyboard.press("ArrowLeft");
+      }
+      await row.getByText("本轮结束", { exact: true }).waitFor();
+      await advance();
+      await tab("航行中 3").waitFor();
+      assert.equal(await row.count(), 0);
+      await tab("航行中 3").click();
+      await row.getByText("执行中", { exact: true }).waitFor();
+      await advance();
+      await tab("已靠港 3").waitFor();
+      assert.equal(await row.count(), 0);
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      // Simulate the app returning with a still-open connection. Neither
+      // the compact list nor the workspace receives a change event.
+      await page.goto(preview + "?fleet=small&turns=resume");
+      await tower(2, "已休眠");
+      const visibility = (value) =>
+        page.evaluate((value) => {
+          Object.defineProperty(document, "visibilityState", {
+            value,
+            configurable: true,
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, value);
+      await visibility("hidden");
+      await advance();
+      await tower(2, "已休眠");
+      await visibility("visible");
+      await tower(3, "执行中");
+      await visibility("hidden");
+      await advance();
+      await visibility("visible");
+      await tower(2, "本轮结束");
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
 test("漏收提问事件时按工作区提示补查，只将实际有问题的会话放入待应答", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());

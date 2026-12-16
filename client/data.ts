@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { AppState } from "react-native";
 import { sessionSnapshot, workspaceSnapshot } from "./snapshots";
 import { createActivityStore } from "./activity";
 import { createQuotaStore } from "./usage";
@@ -20,13 +21,7 @@ import {
   useHosts,
   useSettings,
 } from "@getpaseo/plugin/client";
-import {
-  loneIdleParents,
-  missingRequests,
-  schema,
-  type W,
-  type A,
-} from "./model";
+import { loneIdleParents, activityGaps, schema, type W, type A } from "./model";
 import { hostDirectory, fleetView } from "./hosts";
 const settings = defineSettings({
   id: "product-layout",
@@ -96,6 +91,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     attentionReason,
     requiresAttention,
     createdAt,
+    updatedAt,
     lastActivityAt,
     parentAgent,
     parentAgentId,
@@ -112,6 +108,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     attentionReason,
     requiresAttention,
     createdAt,
+    updatedAt,
     lastActivityAt,
     parentAgent,
     parentAgentId,
@@ -141,10 +138,14 @@ function useActivitySubscription(online: string) {
       const release = activity.subscribe(JSON.parse(online), () => {
         if (mounted) notify();
       });
+      const foreground = AppState?.addEventListener("change", (state) => {
+        if (state === "active") activity.resume();
+      });
       // On mobile the sidebar unmounts before the tower mounts in the same
       // commit. Keep live child IDs through that handoff, then release.
       return () => {
         mounted = false;
+        foreground?.remove();
         void Promise.resolve().then(release);
       };
     },
@@ -257,15 +258,15 @@ export function useData() {
   // Check once per mismatch, even if a running session keeps updating its
   // timestamp. The activity store shares the read across mounted surfaces.
   const gaps = useMemo(
-    () => JSON.stringify(missingRequests(ws, snapshots)),
+    () => JSON.stringify(activityGaps(ws, snapshots)),
     [ws, snapshots],
   );
   useEffect(() => {
     let active = true;
     const current = () => active;
-    const missing: ReturnType<typeof missingRequests> = JSON.parse(gaps);
+    const missing: ReturnType<typeof activityGaps> = JSON.parse(gaps);
     for (const [host, id, workspace] of missing)
-      void activity.checkRequest(host, id, workspace, current);
+      void activity.checkActivity(host, id, workspace, current);
     return () => {
       active = false;
     };
