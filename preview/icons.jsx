@@ -6,6 +6,8 @@ import {
   GitMerge,
   CircleCheck,
   Rocket,
+  Bell,
+  BellOff,
   Volume2,
   VolumeX,
   Play,
@@ -61,6 +63,8 @@ const glyphs = {
   GitMerge,
   CircleCheck,
   Rocket,
+  Bell,
+  BellOff,
   Volume2,
   VolumeX,
   Play,
@@ -135,14 +139,16 @@ export function ProviderIcon({ provider, size, color }) {
   return <Glyph aria-hidden size={size} color={color} />;
 }
 export function useToast() {
-  const show = (message) => {
+  const show = (message, { durationMs = 2200 } = {}) => {
+    document.getElementById("sample-toast")?.remove();
     const note = document.createElement("div");
+    note.id = "sample-toast";
     note.textContent = message;
     note.setAttribute("role", "status");
     note.style.cssText =
-      "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 14px;border-radius:8px;background:#1f2937;color:#fff;font:13px system-ui;z-index:9";
+      "pointer-events:none;position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:max-content;max-width:85vw;padding:8px 14px;border-radius:8px;background:#1f2937;color:#fff;font:13px system-ui;z-index:9";
     document.body.append(note);
-    setTimeout(() => note.remove(), 2200);
+    setTimeout(() => note.remove(), durationMs);
   };
   return { show, error: show };
 }

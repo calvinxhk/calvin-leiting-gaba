@@ -30,6 +30,8 @@ const {
   schema,
   move,
   classify,
+  unreadDock,
+  unreadDocks,
   loneIdleParents,
   tasks,
   hostLabel,
@@ -72,6 +74,59 @@ const agents = ws.map((w, i) => ({
 }));
 const run = (c = {}, as = agents) =>
   build(hosts, ws, as, { ...defaults, ...c });
+test("靠港未读按最新有效状态、主机和项目范围统计，按靠港时间找最近一条", () => {
+  const finished = {
+    status: "idle",
+    attentionReason: "finished",
+    requiresAttention: true,
+  };
+  const list = agents.map((agent, i) => ({
+    ...agent,
+    ...finished,
+    activity: {
+      ...finished,
+      attentionTimestamp: "2026-01-0" + (6 - i) + "T08:00:00Z",
+    },
+  }));
+  list[1].activity.status = "closed";
+  const root = run({}, list);
+  const unread = unreadDocks(root);
+  assert.equal(unread.count, 3);
+  assert.equal(unread.latest.a.ref.key, "a:one");
+  const project = root.children.find((item) => item.name === "alpha");
+  const visible = visibleRoot(
+    root,
+    setProjectVisible(defaults, project, false),
+  );
+  assert.equal(unreadDocks(visible).count, 1);
+  assert.equal(unreadDocks(visible).latest.a.ref.key, "a:two");
+  for (const state of [
+    { requiresAttention: false },
+    { attentionReason: null },
+    { status: "running" },
+    { request: "question" },
+    { childWorking: true },
+    { working: true },
+    { attentionReason: "error" },
+    { status: "error" },
+  ])
+    assert.equal(
+      unreadDock({ ...list[0], activity: { ...finished, ...state } }),
+      false,
+    );
+  assert.equal(
+    unreadDock({
+      ...list[0],
+      updatedAt: "2026-02-02",
+      requiresAttention: false,
+      activity: { ...finished, updatedAt: "2026-02-01" },
+    }),
+    false,
+  );
+  assert.equal(unreadDock({ ...list[0], activity: undefined }), true);
+  assert.deepEqual(unreadDocks(run({}, [])), { count: 0, latest: undefined });
+});
+
 test("不同主机同名同 ID、离线缓存、重复快照", () => {
   const root = run({}, [...agents, ...agents]);
   assert.equal(root.total, 3);

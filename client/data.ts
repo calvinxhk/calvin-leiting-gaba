@@ -8,7 +8,7 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import { sessionSnapshot, workspaceSnapshot } from "./snapshots";
-import { relayAttention } from "./alerts";
+import { displayAlerts, relayAttention, remoteHost } from "./alerts";
 import { createActivityStore } from "./activity";
 import { createQuotaStore } from "./usage";
 import {
@@ -23,6 +23,7 @@ import {
   useHosts,
   useSettings,
 } from "@getpaseo/plugin/client";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { loneIdleParents, activityGaps, schema, type W, type A } from "./model";
 import { hostDirectory, fleetView } from "./hosts";
 const settings = defineSettings({
@@ -120,7 +121,11 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     cwd,
   }),
 );
-const activity = createActivityStore(getPaseoClient, relayAttention);
+const activity = createActivityStore(
+  getPaseoClient,
+  relayAttention,
+  remoteHost,
+);
 const quota = createQuotaStore(getPaseoClient);
 
 // The IDs of the hosts that can answer right now, as one stable string.
@@ -134,6 +139,11 @@ function useOnline() {
 }
 
 function useActivitySubscription(online: string) {
+  const toast = useToast();
+  useEffect(
+    () => displayAlerts((message) => toast.show(message, { durationMs: 5000 })),
+    [toast],
+  );
   return useCallback(
     (notify: () => void) => {
       let mounted = true;

@@ -2,11 +2,46 @@ import type {
   PluginClientContext,
   PluginSubscriptionHandle,
 } from "@getpaseo/plugin/client";
-import { remoteAlert, voiceEvents, type Cue } from "../shared/attention";
+import {
+  phrases,
+  remoteAlert,
+  voiceEvents,
+  type Cue,
+} from "../shared/attention";
 import { clips } from "./voice-media";
 
 let installation: Promise<string> | undefined;
 let current: PluginClientContext | undefined;
+
+// The sidebar, tower and composer can all be mounted at once. Any one can
+// show a host toast, but a single event should never create three of them.
+const displays = new Set<(message: string) => void>();
+export function displayAlerts(show: (message: string) => void) {
+  displays.add(show);
+  return () => {
+    displays.delete(show);
+  };
+}
+function hint(message: string) {
+  displays.values().next().value?.(message);
+}
+
+export async function remoteHost(hostId: string) {
+  const client = current;
+  if (!client) return false;
+  // Sidebar views have no host prop. Resolve the installation once from the
+  // SDK so signals from its own live hooks never also go through the relay.
+  installation ??= Promise.resolve()
+    .then(() => client.paseo.hosts.list())
+    .then(({ self }) => self.serverId);
+  try {
+    const id = await installation;
+    return current === client && hostId !== id;
+  } catch {
+    if (current === client) installation = undefined;
+    return false;
+  }
+}
 
 export function relayAttention(
   hostId: string,
@@ -16,14 +51,9 @@ export function relayAttention(
 ) {
   const client = current;
   if (!client) return;
-  // Sidebar views have no host prop. Resolve the installation once from the
-  // SDK so signals from its own live hooks never also go through the relay.
-  installation ??= Promise.resolve()
-    .then(() => client.paseo.hosts.list())
-    .then(({ self }) => self.serverId);
-  void installation
-    .then((id) => {
-      if (current === client && hostId !== id)
+  void remoteHost(hostId)
+    .then((remote) => {
+      if (remote && current === client)
         return client.rpc(remoteAlert, { hostId, agentId, eventId, cue });
     })
     .catch(() => {
@@ -59,9 +89,15 @@ export function installAlerts(client: PluginClientContext) {
       stop = client.subscribe(
         voiceEvents,
         {},
-        ({ cue }) => {
+        ({ cue, speak = true, hint: visible }) => {
+          if (stopped || run !== generation) return;
+          if (visible) hint(phrases[cue]);
           // Playback may be blocked until the first gesture in a browser.
-          if (!stopped && run === generation) void playCue(cue).catch(() => {});
+          if (speak)
+            void playCue(cue).catch(() => {
+              if (!stopped && run === generation)
+                hint(phrases[cue] + "语音未播放，可在视图设置里试听。");
+            });
         },
         { onClosed: reconnect },
       );

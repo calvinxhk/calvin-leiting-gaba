@@ -286,6 +286,78 @@ const children = new URLSearchParams(globalThis.location?.search).get(
   "children",
 );
 const eventObservers = new Set();
+const docking = new URLSearchParams(globalThis.location?.search).has("docking");
+const directories = new Set();
+const timelines = new Set();
+let voyage = 1;
+
+// ?fleet=small&docking=1 starts with a historical unread finish. One
+// laptop turn ends normally. A build machine then waits on a child.
+function updateDock(index, fields) {
+  const current = agents[index];
+  const updatedAt = new Date(Date.now()).toISOString();
+  const agent = { ...current, updatedAt, ...fields };
+  agents = agents.map((item) => (item === current ? agent : item));
+  for (const { hostId, observer } of directories)
+    if (hostId === agent.ref.hostId)
+      observer.update({
+        type: "agent_update",
+        payload: { kind: "upsert", agent: { ...agent, id: agent.ref.id } },
+      });
+  emit();
+}
+
+export function readDock(target) {
+  if (!docking) return;
+  const index = agents.findIndex((agent) => agent.ref.key === target.key);
+  if (agents[index]?.attentionReason === "finished")
+    updateDock(index, { requiresAttention: false, attentionReason: null });
+}
+
+function progressDocking() {
+  const child = (status) => {
+    const ref = agents[4].ref;
+    for (const { hostId, observer } of eventObservers)
+      if (hostId === ref.hostId)
+        observer.update({
+          type: "agent.provider_subagents.update",
+          payload: {
+            kind: "upsert",
+            subagent: { parentAgentId: ref.id, id: "build", status },
+          },
+        });
+  };
+  if (step === 0) {
+    voyage++;
+    for (const i of [2, 4])
+      updateDock(i, {
+        status: "running",
+        requiresAttention: false,
+        attentionReason: null,
+      });
+    return;
+  }
+  if (step === 3) return child("completed");
+  const index = step === 1 ? 2 : 4;
+  const ref = agents[index].ref;
+  if (step === 2) child("running");
+  const end = () => {
+    for (const { hostId, id, next } of timelines)
+      if (ref.id === id && ref.hostId === hostId)
+        next({
+          agentId: id,
+          event: { type: "turn_completed", turnId: "turn-" + voyage },
+        });
+  };
+  if (step === 1) end();
+  updateDock(index, {
+    status: "idle",
+    requiresAttention: true,
+    attentionReason: "finished",
+    lastActivityAt: new Date().toISOString(),
+  });
+  if (step === 2) end();
+}
 if (children) {
   ws[0].status = ws[1].status = "running";
   agents[0].waitingOn = agents[1].waitingOn = 0;
@@ -408,6 +480,7 @@ export function flip() {
 let step = 0;
 export function change() {
   step = (step + 1) % 4;
+  if (docking) return progressDocking();
   if (children) return progressChildren();
   if (questions) return progressQuestions();
   if (turns) return progressTurns();
@@ -814,6 +887,11 @@ export function getPaseoClient(hostId) {
             subscribe(observer) {
               const sync = () => observer.snapshot(snapshot());
               sync();
+              if (docking) {
+                const entry = { hostId, observer };
+                directories.add(entry);
+                return () => directories.delete(entry);
+              }
               return subscribe(sync);
             },
             async release() {},
@@ -822,6 +900,15 @@ export function getPaseoClient(hostId) {
       },
       ref(id) {
         return {
+          timeline: {
+            subscribe(next) {
+              const entry = { hostId, id, next };
+              timelines.add(entry);
+              return Object.assign(() => timelines.delete(entry), {
+                ready: Promise.resolve(),
+              });
+            },
+          },
           async refresh() {
             const agent = agents.find(
               (item) => item.ref.hostId === hostId && item.ref.id === id,

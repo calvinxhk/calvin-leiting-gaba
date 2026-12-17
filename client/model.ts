@@ -235,6 +235,35 @@ export function classify(agent: A): State {
     : "idle";
 }
 
+// A finished turn can remain unread after its runtime goes to sleep. Use
+// Paseo's read state, so opening it on another device clears the same flag.
+export function unreadDock(agent: A) {
+  const current = currentState(agent);
+  if (!current.requiresAttention || current.attentionReason !== "finished")
+    return false;
+  const state = classify(agent);
+  return state === "finished" || state === "closed";
+}
+
+export function unreadDocks(root: NodeRow) {
+  let latest: NodeRow | undefined;
+  let newest = -1;
+  let count = 0;
+  for (const node of tasks(root)) {
+    if (!node.a || !unreadDock(node.a)) continue;
+    count++;
+    const current = currentState(node.a);
+    const stamp =
+      current === node.a.activity ? current.attentionTimestamp : null;
+    const time = Date.parse(stamp || "") || node.time;
+    if (time > newest) {
+      newest = time;
+      latest = node;
+    }
+  }
+  return { count, latest };
+}
+
 type WorkspaceSignal = "needs_input" | "running" | "done";
 // A workspace can also be running a terminal. Use discrepancies to check
 // individual sessions, never to assign its state to an arbitrary sibling.

@@ -3,6 +3,7 @@ import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import {
   classify,
+  unreadDock,
   levels,
   states,
   folderTitle,
@@ -408,6 +409,7 @@ export function Entry({
   const empty = project && !n.total;
   const extra = details(n, shown);
   const state = agent ? classify(agent) : undefined;
+  const unread = agent && unreadDock(agent);
   const stateLabel =
     state === "permission" && agent?.activity?.request === "confirm"
       ? "待确认"
@@ -427,7 +429,8 @@ export function Entry({
     (host && !overview ? " · " + host : "") +
     (creator ? " · 创建者 " + creator : "") +
     (sizes.finger && section && n.need ? " · " + n.need + " 待处理" : "") +
-    (sizes.finger && state ? " · " + stateLabel : "");
+    (sizes.finger && state ? " · " + stateLabel : "") +
+    (unread ? " · 靠港未读" : "");
   const titleSize = project
     ? sizes.project
     : workspace
@@ -464,6 +467,7 @@ export function Entry({
   // lines: what it is, then where it stands and what runs it.
   const extraBeside = (section || !!agent) && !!extra;
   const hasSecondLine =
+    unread ||
     !!status ||
     !!provider ||
     (!!time && !timeBeside) ||
@@ -615,6 +619,11 @@ export function Entry({
               overflow: "hidden",
             }}
           >
+            {unread && (
+              <T bold size={sizes.secondary} color={colors.accentText}>
+                未读
+              </T>
+            )}
             {status && (
               <T size={sizes.secondary} color={tone(colors, status)}>
                 {stateLabel}

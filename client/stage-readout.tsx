@@ -102,6 +102,7 @@ export function StageReadout({
   selected,
   compact,
   tight,
+  unread,
 }: {
   stage: Focus;
   count: number;
@@ -109,6 +110,7 @@ export function StageReadout({
   selected: boolean;
   compact: boolean;
   tight: boolean;
+  unread?: boolean;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -152,11 +154,23 @@ export function StageReadout({
         }}
       >
         {live && tint && <Signal waiting={stage === "need"} color={tint} />}
+        {unread && (
+          <View
+            accessible={false}
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 4,
+              backgroundColor: colors.lampSuccess,
+            }}
+          />
+        )}
         <T
-          bold={selected || live}
+          bold={selected || live || unread}
           size={tight ? sizes.secondary : sizes.control}
           color={
-            tint || (selected ? colors.accentText : colors.foregroundMuted)
+            tint ||
+            (selected || unread ? colors.accentText : colors.foregroundMuted)
           }
         >
           {stageLabels[stage]}
