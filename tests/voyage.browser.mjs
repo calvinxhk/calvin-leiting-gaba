@@ -240,7 +240,149 @@ for (const [engine, w, h, questions] of [
   );
 }
 
-test("离线解码三条 MP3 均为单声道普通话短句，非静音且未削波", async (step) => {
+for (const [engine, w, h] of [
+  [chromium, 1440, 960],
+  [webkit, 320, 568],
+  [chromium, 812, 375],
+]) {
+  test(
+    engine.name() +
+      " " +
+      w +
+      "×" +
+      h +
+      " 靠港提醒、未读筛选与跨主机跳转、独立开关和返回",
+    async (step) => {
+      const { page, sidebar, hit, touch, verify } = await launch(
+        step,
+        engine,
+        w,
+        h,
+        "fleet=small&docking=1",
+      );
+      const counts = () =>
+        page.evaluate(() => [window.heard.length, window.alerts.length]);
+      const unread = (n) =>
+        sidebar.getByText("靠港未读 " + n, { exact: true }).waitFor();
+      const toggle = () => hit(sidebar, "视图设置");
+      const close = () => (touch ? hit(page, "关闭视图设置") : toggle());
+      const next = () => hit(page, "模拟进度");
+      await hit(page, "侧边栏");
+      await unread(1);
+      assert.deepEqual(await counts(), [0, 0]);
+      await next();
+      await unread(2);
+      await page
+        .getByRole("status")
+        .filter({ hasText: "有个会话已靠港。" })
+        .waitFor();
+      assert.deepEqual(await counts(), [1, 1]);
+      await next();
+      await unread(2);
+      assert.deepEqual(await counts(), [1, 1]);
+      await next();
+      await unread(3);
+      assert.deepEqual(await counts(), [2, 2]);
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.alerts.map(({ cue, hostId, agentId }) => [
+            cue,
+            hostId,
+            agentId,
+          ]),
+        ),
+        [
+          ["docked", "laptop", "small-2"],
+          ["docked", "linux", "small-4"],
+        ],
+      );
+      await hit(sidebar, "只看未读", "Space");
+      const dock = sidebar.getByRole("tab", { name: "已靠港 4" });
+      assert.equal(await dock.getAttribute("aria-selected"), "true");
+      assert.equal(await button(sidebar, /^会话 侧栏视觉优化/).count(), 0);
+      const last = button(sidebar, /^会话 课程素材整理.*靠港未读/);
+      await last.scrollIntoViewIfNeeded();
+      await last.getByText("未读", { exact: true }).waitFor();
+      await hit(sidebar, /^打开最新靠港未读会话 对齐 Windows 端设置页/);
+      const target = page.locator("#target");
+      const opened = JSON.parse(
+        (await target.innerText()).replace(/^模拟跳转\s*/, ""),
+      );
+      assert.equal(opened.hostId, "linux");
+      assert.equal(opened.id, "small-4");
+      await hit(page, /^模拟跳转/);
+      await unread(2);
+      await hit(sidebar, /^会话 课程素材整理.*靠港未读/);
+      await hit(page, /^模拟跳转/);
+      await unread(1);
+      await hit(sidebar, "全部已靠港");
+      await button(sidebar, /^会话 侧栏视觉优化/).waitFor();
+      if (touch) await dock.tap();
+      else await dock.press("Space");
+      assert.equal(
+        await sidebar
+          .getByRole("tab", { name: "全舰队 6" })
+          .getAttribute("aria-selected"),
+        "true",
+      );
+      await hit(sidebar, /^打开最新靠港未读会话 看一下 PR/);
+      await hit(page, /^模拟跳转/);
+      assert.equal(await button(sidebar, "只看未读").count(), 0);
+      assert.deepEqual(await counts(), [2, 2]);
+      await toggle();
+      await hit(page, "试听靠港语音");
+      assert.deepEqual(await counts(), [3, 2]);
+      await hit(page, "关闭靠港语音");
+      await button(page, "开启靠港语音").waitFor();
+      await button(page, "关闭待应答语音").waitFor();
+      await close();
+      await next();
+      await next();
+      await unread(1);
+      assert.deepEqual(await counts(), [3, 3]);
+      await toggle();
+      await hit(page, "开启靠港语音");
+      await hit(page, "关闭靠港通知");
+      await button(page, "关闭待应答通知").waitFor();
+      await close();
+      await next();
+      await next();
+      await unread(2);
+      assert.deepEqual(await counts(), [4, 3]);
+      await page.reload();
+      await hit(page, "侧边栏");
+      await toggle();
+      await button(page, "开启靠港通知").waitFor();
+      await hit(page, "关闭靠港语音");
+      await close();
+      await next();
+      await unread(2);
+      assert.deepEqual(await counts(), [0, 0]);
+      await verify();
+    },
+  );
+}
+
+test("浏览器拦截声音仍有文字提示和靠港未读入口", async (step) => {
+  const { page, hit, sidebar, verify } = await launch(
+    step,
+    webkit,
+    390,
+    844,
+    "fleet=small&docking=1&blocked=1",
+  );
+  await hit(page, "侧边栏");
+  await button(sidebar, "只看未读").waitFor();
+  await hit(page, "模拟进度");
+  await page
+    .getByRole("status")
+    .filter({ hasText: /已靠港。语音未播放.*试听/ })
+    .waitFor();
+  await sidebar.getByText("靠港未读 2").waitFor();
+  await verify();
+});
+
+test("离线解码四条 MP3 均为单声道普通话短句，非静音且未削波", async (step) => {
   const { page } = await launch(step, chromium, 1100, 820);
   const { outputFiles } = await build({
     entryPoints: ["client/voice-media.ts"],
@@ -252,6 +394,12 @@ test("离线解码三条 MP3 均为单声道普通话短句，非静音且未削
     "data:text/javascript;base64," +
       Buffer.from(outputFiles[0].text).toString("base64")
   );
+  assert.deepEqual(Object.keys(clips).sort(), [
+    "confirm",
+    "docked",
+    "error",
+    "question",
+  ]);
   for (const b64 of Object.values(clips)) {
     const sound = await page.evaluate(async (encoded) => {
       const ctx = new OfflineAudioContext(1, 24000, 24000);

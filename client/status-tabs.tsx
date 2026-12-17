@@ -11,12 +11,14 @@ export function StatusTabs({
   change,
   tight,
   width,
+  unread,
 }: {
   root: Pick<NodeRow, "total" | "need" | "counts">;
   value: Focus;
   change: (next: Focus) => void;
   tight: boolean;
   width: number;
+  unread: number;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -87,7 +89,9 @@ export function StatusTabs({
     >
       {focuses.map((key) => {
         const label = stageLabels[key];
-        const hint = descriptions[key];
+        const hint =
+          descriptions[key] +
+          (key === "finished" && unread ? "，其中 " + unread + " 条未读" : "");
         const count = counts[key];
         const selected = key === value;
         return (
@@ -134,6 +138,7 @@ export function StatusTabs({
               selected={selected}
               compact={short || paired}
               tight={tight}
+              unread={key === "finished" && unread > 0}
             />
             {selected && (
               <View

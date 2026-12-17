@@ -1,19 +1,21 @@
 import { requestKind } from "../shared/request";
 import { createHash } from "node:crypto";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { watchTurns } from "./docking";
 import {
   alertSettings,
   phrases,
   remoteAlert,
   voiceEvents,
   type Cue,
+  type LiveAlert,
 } from "../shared/attention";
 
 // The installation's own daemon watches live hooks even if every UI is closed.
 // Connected clients can also forward new requests from their other hosts.
 export function watchAttention(server: PluginServerContext) {
   const settings = server.registerSettings(alertSettings);
-  const speakers = new Set<(event: { cue: Cue }) => Promise<void>>();
+  const speakers = new Set<(event: LiveAlert) => Promise<void>>();
   server.handle(voiceEvents, (_, { push, signal }) => {
     speakers.add(push);
     signal.addEventListener("abort", () => speakers.delete(push), {
@@ -38,31 +40,44 @@ export function watchAttention(server: PluginServerContext) {
     if (recent.has(key)) return;
     recent.set(key, now + 60_000);
 
+    const prefs = await settings.read().catch(() => null);
+    const values = prefs?.status === "ready" ? prefs.values : undefined;
+    const docked = cue === "docked";
+    const speak = (docked ? values?.dockVoice : values?.voice) ?? false;
+    const notify = (docked ? values?.dockNotify : values?.notify) ?? true;
+    if (!notify && !speak) return;
     // An agent target is local to the sending daemon. For another host, the
     // tap handler routes with both IDs and a cold start can fall back to the tower.
-    const status = await server.notifications
-      .send({
-        title: "星港 · 待应答",
-        body: phrases[cue],
-        key,
-        open: hostId
-          ? { type: "screen", screenId: "space" }
-          : { type: "agent", agentId },
-        data: hostId ? { agentId, hostId } : { agentId },
-      })
-      .then(
-        (result) => result.status,
-        () => "failed",
-      );
+    const status = notify
+      ? await server.notifications
+          .send({
+            title: docked ? "星港 · 已靠港" : "星港 · 待应答",
+            body: phrases[cue],
+            key,
+            open: hostId
+              ? { type: "screen", screenId: "space" }
+              : { type: "agent", agentId },
+            data: hostId ? { agentId, hostId } : { agentId },
+          })
+          .then(
+            (result) => result.status,
+            () => "failed",
+          )
+      : "muted";
     if (
       status === "deduplicated" ||
       status === "rate_limited" ||
       !speakers.size
     )
       return;
-    const prefs = await settings.read();
-    if (prefs.status === "ready" && prefs.values.voice)
-      await Promise.allSettled([...speakers].map((push) => push({ cue })));
+    // The OS may suppress a focused session or have no eligible recipient.
+    // Keep a visual cue in the app even when the speaker has been muted.
+    const hint =
+      notify && (docked || status === "failed" || status === "suppressed");
+    if (speak || hint)
+      await Promise.allSettled(
+        [...speakers].map((push) => push({ cue, speak, hint })),
+      );
   }
 
   server.handle(remoteAlert, async ({ hostId, agentId, eventId, cue }) => {
@@ -77,16 +92,10 @@ export function watchAttention(server: PluginServerContext) {
       await announce(cue, agent.id, request.id);
     },
   );
-  const failure = server.addHook(
-    "agent.turn.after",
-    async ({ agent, turnId, outcome }) => {
-      if (!agent.background && outcome.kind === "failed")
-        await announce("error", agent.id, turnId ?? "failed");
-    },
-  );
+  const turns = watchTurns(server, announce);
   return () => {
     permission();
-    failure();
+    turns();
     speakers.clear();
     recent.clear();
   };

@@ -14,23 +14,31 @@ const { outputFiles } = await build({
   format: "esm",
   write: false,
 });
-const { watchAttention, installAlerts, relayAttention, createActivityStore } =
-  await import(
-    "data:text/javascript;base64," +
-      Buffer.from(outputFiles[0].text).toString("base64")
-  );
+const {
+  watchAttention,
+  installAlerts,
+  relayAttention,
+  createActivityStore,
+  remoteHost,
+  displayAlerts,
+} = await import(
+  "data:text/javascript;base64," +
+    Buffer.from(outputFiles[0].text).toString("base64")
+);
 
-function fixture() {
+function fixture(step) {
   const handlers = new Map(),
     hooks = new Map();
   const notifications = [],
     audio = [],
     taps = [];
   const prefs = { voice: true };
+  const hints = [];
+  const hide = displayAlerts((message) => hints.push(message));
   const api = {
     status: "sent",
-    registerSettings: () => ({
-      read: async () => ({ status: "ready", values: prefs }),
+    registerSettings: ({ schema }) => ({
+      read: async () => ({ status: "ready", values: schema.parse(prefs) }),
     }),
     handle: ({ name }, fn) => handlers.set(name, fn),
     addHook(name, fn) {
@@ -68,7 +76,15 @@ function fixture() {
     },
     paseo: { hosts: { list: async () => ({ self: { serverId: "home" } }) } },
   };
-  const release = installAlerts(client);
+  const uninstall = installAlerts(client);
+  const release = () => {
+    hide();
+    uninstall();
+  };
+  step?.after(() => {
+    release();
+    stop();
+  });
   const open = (index) =>
     tap({
       event: notifications[index],
@@ -80,9 +96,50 @@ function fixture() {
       agent: { ...agent, ...override },
       request: { id, kind, input: "private" },
     });
-  const turn = (kind) =>
-    hooks.get("agent.turn.after")({ agent, turnId: "turn", outcome: { kind } });
+  let observer;
+  const snapshot = { id: agent.id, status: "idle", pendingPermissions: [] };
+  const context = {
+    paseo: {
+      agents: {
+        ref: (id) => ({
+          refresh: async () => ({ agent: { ...snapshot, id } }),
+        }),
+      },
+      observeEvents: () => ({
+        subscribe(next) {
+          observer = next;
+          next.snapshot({});
+          return () => (observer = undefined);
+        },
+        release: async () => {},
+      }),
+    },
+  };
+  const start = (turnId, override) =>
+    hooks.get("agent.turn.before")(
+      { agent: { ...agent, ...override }, turnId },
+      context,
+    );
+  const turn = (kind, turnId = "turn", override) =>
+    hooks.get("agent.turn.after")(
+      { agent: { ...agent, ...override }, turnId, outcome: { kind } },
+      context,
+    );
+  const child = (id, status) =>
+    observer.update({
+      type: "agent.provider_subagents.update",
+      payload: {
+        kind: "upsert",
+        subagent: { id, parentAgentId: agent.id, status },
+      },
+    });
   return {
+    hints,
+    client,
+    context,
+    snapshot,
+    start,
+    child,
     notifications,
     audio,
     taps,
@@ -97,26 +154,33 @@ function fixture() {
   };
 }
 
-test("新问题、确认和失败各发一次通知并播放对应语音，不转发正文，点通知打开会话", async () => {
+test("新问题、确认、靠港和失败各发一次通知并播放对应语音，不转发正文，点通知打开会话", async () => {
   const f = fixture();
   await Promise.all([f.ask("one"), f.ask("one")]);
   await f.ask("two", "tool");
   await f.ask("three", "question", { background: true });
-  await f.turn("completed");
+  await Promise.all([f.turn("completed"), f.turn("completed")]);
+  await f.turn("completed", "background", { background: true });
   await f.turn("canceled");
   await f.turn("failed");
   assert.deepEqual(
     f.notifications.map((n) => n.body),
-    ["有个问题，等你回答。", "有个操作，需要你确认。", "有个任务出错了。"],
+    [
+      "有个问题，等你回答。",
+      "有个操作，需要你确认。",
+      "有个会话已靠港。",
+      "有个任务出错了。",
+    ],
   );
   assert.ok(!JSON.stringify(f.notifications).includes("private"));
   assert.deepEqual(f.notifications[0].open, {
     type: "agent",
     agentId: "session",
   });
-  f.open(0);
+  assert.equal(f.notifications[2].title, "星港 · 已靠港");
+  f.open(2);
   assert.deepEqual(f.taps, [{ agentId: "session" }]);
-  assert.equal(new Set(f.audio.map((a) => a.base64)).size, 3);
+  assert.equal(new Set(f.audio.map((a) => a.base64)).size, 4);
   for (const { base64, mimeType } of f.audio) {
     assert.equal(mimeType, "audio/mpeg");
     const buffer = Buffer.from(base64, "base64");
@@ -125,8 +189,8 @@ test("新问题、确认和失败各发一次通知并播放对应语音，不�
   }
   f.release();
   await f.ask("after");
-  assert.equal(f.audio.length, 3);
-  assert.equal(f.notifications.length, 4);
+  assert.equal(f.audio.length, 4);
+  assert.equal(f.notifications.length, 5);
   f.stop();
   assert.equal(f.hooks.size, 0);
 });
@@ -151,6 +215,155 @@ test("聚焦时也能听到语音，静音不影响系统通知，限流和重�
   assert.equal(f.audio.length, 2);
   f.release();
   f.stop();
+});
+
+test("沿用旧静音，靠港与待应答的通知和语音可独立关闭，聚焦或播放失败时保留文字", async (step) => {
+  const f = fixture(step);
+  f.prefs.voice = false;
+  f.api.status = "suppressed";
+  await f.turn("completed", "muted");
+  await f.turn("completed", "muted");
+  assert.deepEqual(f.hints, ["有个会话已靠港。"]);
+  assert.equal(f.audio.length, 0);
+  assert.equal(f.notifications.length, 1);
+  Object.assign(f.prefs, { dockVoice: true, dockNotify: false });
+  await f.turn("completed", "audio-only");
+  assert.equal(f.audio.length, 1);
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.hints.length, 1);
+  await f.ask("question");
+  assert.equal(f.audio.length, 1);
+  assert.equal(f.notifications.length, 2);
+  Object.assign(f.prefs, { voice: true, notify: false, dockVoice: false });
+  await f.ask("confirm", "tool");
+  await f.turn("completed", "off");
+  assert.equal(f.audio.length, 2);
+  assert.equal(f.notifications.length, 2);
+  Object.assign(f.prefs, { dockVoice: true, dockNotify: true });
+  const other = [];
+  const close = displayAlerts((message) => other.push(message));
+  step.after(close);
+  await f.turn("completed", "focused");
+  assert.equal(f.audio.length, 3);
+  assert.equal(f.hints.at(-1), "有个会话已靠港。");
+  assert.deepEqual(other, []);
+  f.client.playAudio = async () => {
+    throw Error("blocked");
+  };
+  await f.turn("completed", "blocked");
+  await flush();
+  assert.match(f.hints.at(-1), /会话已靠港。语音未播放.*试听/);
+  f.release();
+  await f.turn("completed", "no-client");
+  assert.equal(f.notifications.length, 5);
+  assert.deepEqual(other, []);
+});
+
+test("不同轮次可连续靠港，缺少轮次 ID 时去重，忽略取消、过期轮次、排队和仍需处理的会话", async (step) => {
+  const f = fixture(step);
+  await f.start("old");
+  await f.start("new");
+  await f.turn("completed", "old");
+  await f.turn("canceled", "new");
+  for (const state of [
+    { nextTurnPending: true },
+    { activeTurn: { turnId: "next" } },
+    { archivedAt: "2026-01-01" },
+    { background: true },
+    { status: "closed" },
+    { status: "error" },
+    { attentionReason: "error", requiresAttention: true },
+    { pendingPermissions: [{ id: "question" }] },
+    { attentionReason: "permission" },
+  ]) {
+    Object.assign(f.snapshot, state);
+    await f.turn("completed", JSON.stringify(state));
+    for (const key of Object.keys(state)) delete f.snapshot[key];
+    f.snapshot.status = "idle";
+  }
+  assert.equal(f.notifications.length, 0);
+  for (const key of ["first", "second", null, null]) {
+    await f.start(key);
+    await f.turn("completed", key);
+    await f.turn("completed", key);
+  }
+  assert.equal(f.notifications.length, 4);
+  assert.equal(f.audio.length, 4);
+  assert.equal(new Set(f.notifications.map((n) => n.key)).size, 4);
+});
+
+test("最后一个子任务和后台作业收尾后才靠港，后续开工、归档或卸载会撤销未发的提醒", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step);
+  const later = async (ms) => {
+    step.mock.timers.tick(ms);
+    await flush();
+  };
+  await f.start("parent");
+  const helper = { id: "helper", parentAgentId: "session", background: true };
+  await f.start("child", helper);
+  f.child("a", "running");
+  f.child("b", "running");
+  await f.turn("completed", "parent");
+  f.child("a", "completed");
+  f.child("b", "failed");
+  await later(30000);
+  assert.equal(f.notifications.length, 0);
+  f.snapshot.waitingOn = 1;
+  await f.turn("completed", "child", helper);
+  await flush();
+  f.snapshot.waitingOn = 0;
+  f.snapshot.backgroundWork = { count: 2, runningCount: 1 };
+  await later(2000);
+  assert.equal(f.notifications.length, 0);
+  f.snapshot.backgroundWork.runningCount = 0;
+  await later(4000);
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.notifications[0].data.agentId, "session");
+  f.snapshot.waitingOn = 1;
+  await f.turn("completed", "earlier");
+  await f.start("later");
+  await f.turn("canceled", "later");
+  for (const hook of ["agent.archive.after", "agent.close.after"]) {
+    await f.turn("completed", hook);
+    await f.hooks.get(hook)({ agent: { id: "session" } });
+    f.snapshot.waitingOn = 0;
+    await later(40000);
+    f.snapshot.waitingOn = 1;
+  }
+  await f.turn("completed", "unload");
+  f.stop();
+  f.snapshot.waitingOn = 0;
+  await later(40000);
+  assert.equal(f.audio.length, 1);
+});
+
+test("状态读取可以重试，读回旧数据时若已开始下一轮则不播报", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step);
+  let resolve,
+    reads = 0;
+  const result = { agent: f.snapshot };
+  f.context.paseo.agents.ref = () => ({
+    async refresh() {
+      reads++;
+      if (reads === 1) throw Error("retry");
+      if (reads === 2) return result;
+      return new Promise((done) => {
+        resolve = done;
+      });
+    },
+  });
+  await f.turn("completed", "retry");
+  assert.equal(f.audio.length, 0);
+  step.mock.timers.tick(2000);
+  await flush();
+  assert.equal(f.audio.length, 1);
+  const old = f.turn("completed", "old");
+  await f.start("next");
+  resolve(result);
+  await old;
+  assert.equal(f.audio.length, 1);
 });
 
 test("跨主机只转发实时变化，同一会话的第二个问题能响，目录快照、重连与已读更新不响", async () => {
@@ -227,6 +440,210 @@ test("跨主机只转发实时变化，同一会话的第二个问题能响，�
   release();
   f.release();
   f.stop();
+});
+
+async function followTurns(step, host = "remote", pending = false) {
+  const f = fixture(step);
+  let directory, events;
+  const live = new Set();
+  const finished = {
+    id: "ship",
+    status: "idle",
+    attentionReason: "finished",
+    requiresAttention: true,
+  };
+  const snapshot = (agent = finished) =>
+    directory.snapshot({ entries: [{ agent }], pageInfo: {} });
+  const update = (state) =>
+    directory.update({
+      type: "agent_update",
+      payload: { kind: "upsert", agent: { id: "ship", ...state } },
+    });
+  const client = {
+    agents: {
+      list: async () => ({
+        subscription: {
+          subscribe(observer) {
+            directory = observer;
+            snapshot();
+            return () => {};
+          },
+          release: async () => {},
+        },
+      }),
+      ref: () => ({
+        timeline: {
+          subscribe(listener) {
+            live.add(listener);
+            return Object.assign(() => live.delete(listener), {
+              ready: pending ? new Promise(() => {}) : Promise.resolve(),
+            });
+          },
+        },
+      }),
+    },
+    observeEvents: () => ({
+      subscribe(observer) {
+        events = observer;
+        return () => {};
+      },
+      release: async () => {},
+    }),
+  };
+  const store = createActivityStore(() => client, relayAttention, remoteHost);
+  const release = store.subscribe([host], () => {});
+  step.after(release);
+  await flush();
+  return {
+    ...f,
+    snapshot,
+    update,
+    live,
+    finished,
+    disconnect: release,
+    async run(turnId, fields) {
+      update({ status: "running", activeTurn: { turnId }, ...fields });
+      await flush();
+    },
+    event(type, turnId, extra) {
+      for (const next of live)
+        next({
+          event: {
+            type,
+            turnId,
+            ...extra,
+            get item() {
+              throw Error("unexpected content read");
+            },
+          },
+        });
+    },
+    child(status) {
+      events.update({
+        type: "agent.provider_subagents.update",
+        payload: {
+          kind: "upsert",
+          subagent: { parentAgentId: "ship", id: "child", status },
+        },
+      });
+    },
+    remove: () =>
+      directory.update({
+        type: "agent_update",
+        payload: { kind: "remove", agentId: "ship" },
+      }),
+  };
+}
+
+test("跨主机兼容先收到完成或先空闲，等子任务清空，仅转发一次并能打开正确主机", async (step) => {
+  const f = await followTurns(step);
+  assert.equal(f.audio.length, 0);
+  const first = {
+    status: "running",
+    id: "ship",
+    activeTurn: { turnId: "one" },
+  };
+  f.snapshot(first);
+  await flush();
+  assert.equal(f.live.size, 1);
+  f.event("timeline", "one");
+  f.event("turn_completed", "stale");
+  assert.equal(f.live.size, 1);
+  f.event("turn_completed", "one");
+  assert.equal(f.live.size, 0);
+  f.update({ ...f.finished, waitingOn: 1 });
+  await flush();
+  assert.equal(f.audio.length, 0);
+  f.update(f.finished);
+  f.update(f.finished);
+  await flush();
+  assert.equal(f.audio.length, 1);
+  f.open(0);
+  assert.deepEqual(f.taps, [{ serverId: "remote", agentId: "ship" }]);
+  await f.run("two");
+  f.child("running");
+  f.update({ status: "idle" });
+  f.event("turn_completed", "two");
+  await flush();
+  assert.equal(f.audio.length, 1);
+  f.child("completed");
+  f.child("completed");
+  await flush();
+  assert.equal(f.audio.length, 2);
+  assert.equal(f.notifications[1].title, "星港 · 已靠港");
+});
+
+test("跨主机不因空闲、取消、失败、排队、重连、移除或过期回调误报靠港", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await followTurns(step);
+  for (const [type, fields] of [
+    ["turn_canceled"],
+    ["turn_failed"],
+    ["turn_completed", { nextTurnPending: true }],
+    ["subscription_restored"],
+    ["replacement"],
+  ]) {
+    await f.run(type);
+    f.update(f.finished);
+    f.event(type, type, fields);
+    assert.equal(f.live.size, 0);
+  }
+  await f.run("idle");
+  f.update(f.finished);
+  step.mock.timers.tick(5000);
+  assert.equal(f.live.size, 0);
+  await f.run("reconnected");
+  const [old] = f.live;
+  f.snapshot();
+  old({ event: { type: "turn_completed", turnId: "reconnected" } });
+  await f.run("removed");
+  f.remove();
+  assert.equal(f.live.size, 0);
+  await f.run("background", { background: true });
+  assert.equal(f.live.size, 0);
+  await f.run("gone");
+  f.disconnect();
+  step.mock.timers.tick(5000);
+  await flush();
+  assert.equal(f.live.size, 0);
+  assert.deepEqual(f.notifications, []);
+});
+
+test("订阅就绪前的远端极短轮次需先结束活动轮次再有靠港标记，取消有优先权", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await followTurns(step, "remote", true);
+  const later = async () => {
+    step.mock.timers.tick(5000);
+    await flush();
+  };
+  await f.run("canceled");
+  f.update(f.finished);
+  await later();
+  await f.run("early");
+  f.update({ status: "running" });
+  f.update(f.finished);
+  f.event("turn_canceled", "early");
+  await later();
+  await f.run("idle");
+  f.update({ status: "running" });
+  f.update({ status: "idle" });
+  await later();
+  assert.equal(f.audio.length, 0);
+  await f.run("done");
+  f.update({ status: "running" });
+  f.update(f.finished);
+  await later();
+  assert.equal(f.audio.length, 1);
+  assert.equal(f.live.size, 0);
+});
+
+test("安装主机由服务端监听，不重复订阅本机时间线", async (step) => {
+  const f = await followTurns(step, "home");
+  await f.run("home");
+  assert.equal(f.live.size, 0);
+  f.update(f.finished);
+  await flush();
+  assert.deepEqual(f.notifications, []);
 });
 
 test("语音订阅启动失败后自动恢复，卸载后不再重试或播放过期消息", async (step) => {

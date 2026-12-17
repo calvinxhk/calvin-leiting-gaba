@@ -1,6 +1,8 @@
 import { requestKind as kindOf } from "../shared/request";
 import type { Cue } from "../shared/attention";
 import type { getPaseoClient } from "@getpaseo/plugin/client";
+import { hasWork } from "../shared/docking";
+import { remoteTurns } from "./docking";
 import { usageOf, type Usage } from "./usage";
 
 type ClientForHost = typeof getPaseoClient;
@@ -17,6 +19,7 @@ export type Activity = {
   status?: Snapshot["status"];
   updatedAt?: string;
   attentionReason?: Snapshot["attentionReason"];
+  attentionTimestamp?: Snapshot["attentionTimestamp"];
   requiresAttention?: boolean;
 };
 
@@ -54,29 +57,17 @@ export function activityOf(
   agent: Snapshot,
   request = priority((agent.pendingPermissions ?? []).map(kindOf)),
 ): Activity {
-  // New hosts also count the agents a turn is waiting for. These are machine
-  // dependencies, not requests for the user's input.
-  const current = agent as Snapshot & {
-    waitingOn?: number;
-    nextTurnPending?: boolean;
-    backgroundWork?: { runningCount?: number };
-  };
-  const jobs =
-    current.backgroundWork?.runningCount ?? current.backgroundWork?.count ?? 0;
   return {
     ...(agent.status && {
       status: agent.status,
       updatedAt: agent.updatedAt,
       attentionReason: agent.attentionReason,
+      attentionTimestamp: agent.attentionTimestamp,
       requiresAttention: agent.requiresAttention,
     }),
     request,
     hasPrompt: !!agent.lastUserMessageAt,
-    working:
-      !!agent.activeTurn ||
-      !!current.nextTurnPending ||
-      (current.waitingOn ?? 0) > 0 ||
-      jobs > 0,
+    working: hasWork(agent),
   };
 }
 
@@ -170,6 +161,7 @@ function observe(
   publish: (rows: HostActivity) => void,
   report: (readings: HostUsage) => void,
   notify: Notify,
+  remote?: () => Promise<boolean>,
 ) {
   const directory = client.agents;
   let closed = false;
@@ -290,6 +282,15 @@ function observe(
   // A provider can keep working after the parent goes idle with waitingOn=0.
   // Track only live IDs, independently of directory upserts and usage changes.
   const children = new Map<string, Set<string>>();
+  const turns =
+    remote &&
+    remoteTurns(
+      directory,
+      remote,
+      (id) => rows.get(id),
+      (id) => children.has(id),
+      (id, event) => notify(id, event, "docked"),
+    );
   function publishRows() {
     let result = rows;
     for (const id of children.keys()) {
@@ -327,6 +328,7 @@ function observe(
     } else {
       if (!running?.delete(id) || running.size) return;
       children.delete(parentId);
+      turns?.settle(parentId);
     }
     // Only the first start and the last stop can change the parent's stage.
     if (!rows.get(parentId)?.request) publishRows();
@@ -400,13 +402,17 @@ function observe(
       previous.status === next.status &&
       previous.updatedAt === next.updatedAt &&
       previous.attentionReason === next.attentionReason &&
+      previous.attentionTimestamp === next.attentionTimestamp &&
       previous.requiresAttention === next.requiresAttention &&
       previous.request === next.request &&
       previous.hasPrompt === next.hasPrompt &&
       previous.working === next.working
-    )
+    ) {
+      turns?.update(agent, live);
       return;
+    }
     rows = new Map(rows).set(id, next);
+    turns?.update(agent, live);
     publishRows();
   }
 
@@ -453,6 +459,7 @@ function observe(
     // Events are already live while the first list() is in flight. Keep a
     // newly announced request even if its agent is beyond the first page.
     if (generation) {
+      turns?.clear();
       requests.resetEvents();
       checking.clear();
       rows = new Map();
@@ -485,6 +492,7 @@ function observe(
           if (agent.status === "closed") children.delete(agent.id);
           remember(agent);
           next.set(agent.id, requests.snapshot(agent));
+          turns?.update(agent, false);
           moved = meter(agent, metered) || moved;
         }
         rows = next;
@@ -529,6 +537,7 @@ function observe(
     changedDuringPage = undefined;
     requests.clear();
     hidden.clear();
+    turns?.clear();
     checking.clear();
     children.clear();
     rows = new Map();
@@ -571,6 +580,7 @@ function observe(
         changedDuringPage?.add(id);
         checking.delete(id);
         requests.remove(id);
+        turns?.remove(id);
         hidden.delete(id);
         const cleared = children.delete(id);
         if (readings.has(id)) {
@@ -591,6 +601,7 @@ function observe(
   const connected = connect().catch(failed);
   function stop() {
     closed = true;
+    turns?.clear();
     if (retry !== undefined) clearTimeout(retry);
     detachEvents?.();
     void events?.release().catch(() => {});
@@ -604,6 +615,7 @@ function observe(
 export function createActivityStore(
   clientForHost: ClientForHost,
   notice?: (hostId: string, ...args: Parameters<Notify>) => void,
+  remote?: (hostId: string) => Promise<boolean>,
 ) {
   let state = new Map<string, HostActivity>();
   let usage: ReadonlyMap<string, HostUsage> = new Map();
@@ -648,6 +660,7 @@ export function createActivityStore(
               listeners.forEach((notify) => notify());
             },
             (...args) => notice?.(hostId, ...args),
+            remote && (() => remote(hostId)),
           );
           live.set(hostId, { listeners, ...observation });
         } catch {

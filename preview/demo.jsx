@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import contribute from "../index.client";
+import { alertSettings } from "../shared/attention";
 import { PreviewRoot } from "./icons";
-import { useHosts, flip, change, ref } from "./fixture";
+import { useHosts, flip, change, ref, readDock } from "./fixture";
 const colors = {
   surface0: "#0c111b",
   surface1: "#131e2c",
@@ -54,14 +55,17 @@ const cleanup = contribute({
   },
   async rpc(contract, input) {
     if (contract.name === "attention.remote") {
-      window.dispatchEvent(
-        new CustomEvent("sample-notification", { detail: input }),
+      const prefs = alertSettings.schema.parse(
+        JSON.parse(localStorage.getItem("calvin-demo-attention") || "{}"),
       );
-      if (
-        JSON.parse(localStorage.getItem("calvin-demo-attention") || "{}")
-          .voice !== false
-      )
-        voice?.({ cue: input.cue });
+      const dock = input.cue === "docked";
+      const notify = dock ? prefs.dockNotify : prefs.notify;
+      const speak = dock ? prefs.dockVoice : prefs.voice;
+      if (notify)
+        window.dispatchEvent(
+          new CustomEvent("sample-notification", { detail: input }),
+        );
+      voice?.({ cue: input.cue, speak, hint: dock && notify });
     }
     return {};
   },
@@ -72,6 +76,8 @@ const cleanup = contribute({
         detail: { mimeType, bytes: atob(base64).length },
       }),
     );
+    if (new URLSearchParams(location.search).has("blocked"))
+      throw Error("audio blocked");
     if (new URLSearchParams(location.search).has("silent")) return;
     const sound = new Audio("data:" + mimeType + ";base64," + base64);
     await sound.play();
@@ -188,6 +194,7 @@ function Demo() {
     const selected = target.key
       ? target
       : ref(kind, target.serverId, target.agentId || target.workspaceId);
+    if (kind === "agent") readDock(selected);
     select({ [kind]: selected });
   };
   return (
@@ -213,7 +220,11 @@ function Demo() {
         <button onClick={change}>模拟进度</button>
       </header>
       {opened && (
-        <button id="target" onClick={() => open("")}>
+        <button
+          id="target"
+          style={{ minHeight: "var(--native-hit)", overflowWrap: "anywhere" }}
+          onClick={() => open("")}
+        >
           模拟跳转 {opened}
         </button>
       )}

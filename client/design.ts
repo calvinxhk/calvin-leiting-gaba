@@ -83,6 +83,8 @@ export const icons = {
   resolved: "CircleCheck",
   rocket: "Rocket",
   play: "Play",
+  bell: "Bell",
+  bellOff: "BellOff",
   sound: "Volume2",
   mute: "VolumeX",
   overview: "Radar",

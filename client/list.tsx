@@ -3,6 +3,8 @@ import { View, FlatList, useWindowDimensions } from "react-native";
 import {
   projectVisible,
   settledDetail,
+  unreadDock,
+  unreadDocks,
   hostLabel,
   type Config,
   type A,
@@ -124,6 +126,7 @@ export function Directory({
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const sizes = useSizes();
   const [focus, setFocus] = useState<Focus>("all");
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const brandRow = useBrandRow();
   // Folds made while a status tab narrows the list. They last until the tab
   // changes and never reach the saved layout.
@@ -141,10 +144,19 @@ export function Directory({
     return () => clearInterval(timer);
   }, []);
   const narrowed = focus !== "all";
-  useEffect(() => setClosed(new Set()), [focus]);
   const { agentKey, workspaceKey } = nav;
   const c = prefs.status === "ready" ? prefs.values : null;
   const root = view?.root;
+  const unread = useMemo(
+    () => (root ? unreadDocks(root) : { count: 0, latest: undefined }),
+    [root],
+  );
+  const filtering = focus === "finished" && unreadOnly && !!unread.count;
+  useEffect(() => setClosed(new Set()), [focus, filtering]);
+  useEffect(() => setUnreadOnly(false), [c?.hostScope]);
+  useEffect(() => {
+    if (!unread.count) setUnreadOnly(false);
+  }, [unread.count]);
   const marks = useMemo(
     () => (view ? monograms(view.all.children.map(({ name }) => name)) : null),
     [view?.all],
@@ -179,8 +191,15 @@ export function Directory({
   }, [agentKey, workspaceKey, currentKey, currentWorkspace, c?.hostScope]);
   const listed = useMemo(
     () =>
-      root && focus !== "all" ? narrowRoot(root, sessionMatcher(focus)) : root,
-    [root, focus],
+      root && focus !== "all"
+        ? narrowRoot(
+            root,
+            filtering
+              ? (node) => !!node.a && unreadDock(node.a)
+              : sessionMatcher(focus),
+          )
+        : root,
+    [root, focus, filtering],
   );
   // A status tab shows a project with only the workspaces that hold a match.
   // Starting a session from it still offers every workspace the project has.
@@ -260,6 +279,11 @@ export function Directory({
     return prefs.save(next, prefs.revision);
   }
   const { all, scoped, online, scopeName, selected } = view;
+  function changeFocus(next: Focus, onlyUnread = false) {
+    drag.list.current?.scrollToOffset({ offset: 0, animated: false });
+    setFocus(next);
+    setUnreadOnly(onlyUnread);
+  }
   const hiddenCount = scoped.children.length - root.children.length;
   const unavailable = c.hostScope && selected?.status !== "online";
   function manageProjects() {
@@ -466,6 +490,7 @@ export function Directory({
       )}
     </>
   );
+  const latest = unread.latest;
   const header = (
     <View
       style={{
@@ -475,6 +500,52 @@ export function Directory({
       }}
     >
       {!touch && controls}
+      {latest?.a &&
+        !manual &&
+        !edit &&
+        !tab &&
+        (focus === "all" || focus === "finished") && (
+          <View
+            accessibilityLiveRegion="polite"
+            style={{
+              ...row,
+              paddingHorizontal: 4,
+              marginBottom: 4,
+              borderRadius: sizes.radius,
+              backgroundColor: colors.surface1,
+            }}
+          >
+            <ActionRow
+              fill
+              label={
+                "打开最新靠港未读会话 " +
+                latest.name +
+                " · " +
+                hostLabel(hosts, latest.a.ref.hostId)
+              }
+              on={() => nav.agent(latest.a!)}
+            >
+              <Icon name="agent" color={colors.accentText} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T
+                  bold
+                  tabular
+                  color={colors.accentText}
+                  size={sizes.secondary}
+                >
+                  靠港未读 {unread.count}
+                </T>
+                <T size={sizes.control}>{latest.name}</T>
+              </View>
+              <Icon name="open" color={colors.foregroundMuted} />
+            </ActionRow>
+            <Button
+              small
+              label={filtering ? "全部已靠港" : "只看未读"}
+              on={() => changeFocus("finished", !filtering)}
+            />
+          </View>
+        )}
       {focus === "finished" && listed.total > 0 && (
         <View style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
           <T muted tabular size={sizes.secondary} lines={3}>
@@ -559,13 +630,8 @@ export function Directory({
               tight={compactStatus(width, root.total, fontScale, sizes)}
               width={width}
               value={focus}
-              change={(next) => {
-                drag.list.current?.scrollToOffset({
-                  offset: 0,
-                  animated: false,
-                });
-                setFocus(next);
-              }}
+              unread={unread.count}
+              change={changeFocus}
             />
           </View>
         </View>
@@ -650,7 +716,11 @@ export function Directory({
                   icon={focus === "need" ? "done" : "agent"}
                   title={emptyFocus[focus]}
                 >
-                  <Button small label="查看全部" on={() => setFocus("all")} />
+                  <Button
+                    small
+                    label="查看全部"
+                    on={() => changeFocus("all")}
+                  />
                 </Empty>
               ) : (
                 <Empty
