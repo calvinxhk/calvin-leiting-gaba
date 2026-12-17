@@ -37,10 +37,7 @@ export function RenameWorkspace({
       });
       close();
     } catch (reason) {
-      fail(
-        "重命名失败，请检查主机连接。" +
-          (reason instanceof Error ? reason.message : ""),
-      );
+      fail("重命名失败" + (reason instanceof Error ? reason.message : ""));
       setBusy(false);
     }
   }
@@ -95,9 +92,6 @@ export function RenameWorkspace({
           on={() => void save(next)}
         />
       </View>
-      <T muted size={sizes.secondary} lines={3}>
-        名称保存在这台主机上，Paseo 原生列表和其他设备会同步看到。
-      </T>
     </View>
   );
 }

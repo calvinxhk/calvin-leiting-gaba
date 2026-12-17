@@ -41,8 +41,7 @@ export function ArchiveWorkspace({
       close();
     } catch (reason) {
       fail(
-        "归档失败。" +
-          (reason instanceof Error ? reason.message : "请检查主机连接。"),
+        "归档失败" + (reason instanceof Error ? " · " + reason.message : ""),
       );
     }
   }
@@ -73,13 +72,18 @@ export function ArchiveWorkspace({
       <T muted selectable size={sizes.secondary} lines={sizes.finger ? 0 : 4}>
         {workspace.directory}
       </T>
-      <T muted size={sizes.secondary} lines={0}>
-        归档后它会从 Paseo 的列表里移除
-        {sessions ? "，里面还有 " + sessions + " 个会话" : ""}。
-        {workspace.kind === "worktree"
-          ? "这是 Paseo 建的 worktree，归档可能会删除工作树目录。请先检查未提交的改动。"
-          : "磁盘上的目录不会被删除。"}
+      <T size={sizes.control} lines={0}>
+        从 Paseo 列表移除 · {sessions} 个会话
       </T>
+      {workspace.kind === "worktree" ? (
+        <T bold color={colors.statusDanger} size={sizes.control} lines={0}>
+          可能删除工作树目录及未提交的改动
+        </T>
+      ) : (
+        <T muted size={sizes.control} lines={0}>
+          保留磁盘目录
+        </T>
+      )}
       {!!error && (
         <T color={colors.statusDanger} size={sizes.secondary} lines={5}>
           {error}

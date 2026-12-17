@@ -308,15 +308,16 @@ export function Totals({
     <View
       style={{
         ...row,
-        gap: 6,
+        flexDirection: sizes.finger && waiting ? "column" : "row",
+        gap: sizes.finger ? 1 : 6,
         paddingRight: sizes.finger ? 0 : 6,
         paddingLeft: 2,
       }}
     >
       {waiting && (
         <View
-          ref={tooltip(node.need + " 待处理")}
-          accessibilityLabel={node.need + " 待处理"}
+          ref={tooltip(node.need + " 待应答")}
+          accessibilityLabel={node.need + " 待应答"}
           style={{
             minWidth: sizes.secondary + 7,
             paddingHorizontal: 5,
@@ -337,15 +338,17 @@ export function Totals({
             }}
           />
           <T tabular bold size={sizes.secondary} color={colors.statusWarning}>
-            {node.need}
+            待 {node.need}
           </T>
         </View>
       )}
       {shown.includes("会话数") && (
         <View
           ref={tooltip(node.total + " 会话")}
-          style={{ minWidth: sizes.secondary + 5, alignItems: "flex-end" }}
+          accessibilityLabel={node.total + " 会话"}
+          style={{ ...row, gap: 3, minWidth: sizes.secondary + 5 }}
         >
+          <Icon name="agent" color={colors.foregroundMuted} />
           <T tabular muted size={sizes.secondary}>
             {node.total}
           </T>

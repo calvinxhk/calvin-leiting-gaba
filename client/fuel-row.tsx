@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import type {
   PluginComposerPillItemProps,
   PluginComposerPillPopoverProps,
@@ -12,10 +12,24 @@ import { ComposerPill, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { panelPalette } from "./contrast";
 import { useData, useQuota, useUsage } from "./data";
 import { sizesFor } from "./design";
-import { FuelBrief, headline } from "./fuel";
+import { FuelBrief } from "./fuel";
+import { Icon } from "./icons";
 import { MiniGauge } from "./fuel-gauge";
-import { compact, contextLoad, quotaAccounts, type Tone } from "./usage";
-import { Colors, Metrics, T, useInk, useSizes } from "./ui";
+import {
+  compact,
+  contextLoad,
+  quotaAccounts,
+  creditPool,
+  balanceHeadline,
+  shortProvider,
+  depleted,
+  fuelLeft,
+  headline,
+  remaining,
+  toneOf,
+  type Tone,
+} from "./usage";
+import { Colors, Metrics, row, T, useInk, useSizes } from "./ui";
 
 // Paseo draws these rows, pills and popovers on its own surfaces, so they
 // take the host's colours and not the station's night or day paper.
@@ -40,13 +54,13 @@ function Frame({
 }
 
 // Countdowns are spelled to the minute.
-function useNow() {
+function useNow(snapshot: object) {
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  return now;
+  return useMemo(() => Date.now(), [now, snapshot]);
 }
 
 function Brief({
@@ -66,14 +80,14 @@ function Brief({
   const quota = useQuota();
   const usage = useUsage();
   const { hosts } = useData();
-  const now = useNow();
+  const now = useNow(quota.hosts);
   const names = useMemo(
     () => new Map(hosts.map((item) => [item.serverId, item.label])),
     [hosts],
   );
   const accounts = useMemo(
-    () => quotaAccounts(quota.hosts, scope),
-    [quota.hosts, scope],
+    () => quotaAccounts(quota.hosts, scope, now),
+    [quota.hosts, scope, now],
   );
   return (
     <FuelBrief
@@ -104,64 +118,132 @@ function QuotaPopover(props: PluginPopoverProps) {
 function Figure({
   name,
   value,
+  extra,
   tone,
+  open,
 }: {
+  open: () => void;
   name: string;
   value: string;
+  extra?: string;
   tone: Tone;
 }) {
   const ink = useInk();
   const sizes = useSizes();
+  const stack = sizes.finger && !!extra;
+  const label =
+    [name, value].filter(Boolean).join(" ") + (extra ? " · " + extra : "");
   return (
-    <View
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={open}
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        marginRight: 8,
+        maxWidth: stack ? 186 : "70%",
+        minHeight: sizes.hit,
+        cursor: "pointer",
+        justifyContent: "center",
+        alignItems: "flex-end",
+        marginRight: 6,
       }}
     >
-      <T size={sizes.secondary} color={ink.soft}>
-        {name}
-      </T>
-      <T
-        tabular
-        bold
-        size={sizes.control}
-        color={tone === "ok" ? ink.paper : ink.fuel[tone]}
-      >
-        {value}
-      </T>
-    </View>
+      <View style={{ ...row, maxWidth: "100%", gap: 5 }}>
+        {!!name && (
+          <T size={sizes.secondary} color={ink.soft}>
+            {name}
+          </T>
+        )}
+        <T
+          lines={stack ? 1 : 2}
+          tabular
+          bold
+          size={sizes.control}
+          color={tone === "ok" ? ink.paper : ink.fuel[tone]}
+        >
+          {value}
+          {extra && !stack && (
+            <T bold tabular size={sizes.control} color={ink.trace}>
+              {" "}
+              · {extra}
+            </T>
+          )}
+        </T>
+      </View>
+      {stack && (
+        <View style={{ ...row, gap: 4 }}>
+          <Icon name="credits" color={ink.trace} />
+          <T bold tabular size={sizes.control} color={ink.trace}>
+            {extra}
+          </T>
+        </View>
+      )}
+    </Pressable>
   );
 }
 
-// The row at the foot of Paseo's sidebar: the tightest quota window of any
-// plan, wherever the user is working. Without a quota report there is no row.
+function PoolIcon() {
+  return <Icon name="credits" color={useInk().trace} role="symbol" />;
+}
+
+// Offer the plan with the largest usable reserve. Even if every login has
+// expired, keep a way to inspect the failure and refresh the report.
 export function FuelRow(props: PluginSidebarItemProps) {
   const quota = useQuota();
-  const accounts = useMemo(() => quotaAccounts(quota.hosts), [quota.hosts]);
+  const now = useNow(quota.hosts);
+  const accounts = useMemo(
+    () => quotaAccounts(quota.hosts, "", now),
+    [quota.hosts, now],
+  );
   const first = headline(accounts);
   const used = first?.window.used;
+  const available = balanceHeadline(accounts);
+  const balance = available?.balance;
+  const credits = first && creditPool(first.account);
+  const tone = first?.window.tone ?? balance?.tone ?? "warning";
+  const open = () => props.openPopover(QuotaPopover);
   const Gauge = useMemo(
     () =>
       function Gauge({ size }: { size?: number }) {
-        return <MiniGauge size={Math.max(18, (size ?? 16) + 3)} used={used} />;
+        if (used === undefined && balance) return <PoolIcon />;
+        return (
+          <MiniGauge
+            size={Math.max(18, (size ?? 16) + 3)}
+            amount={used === undefined ? undefined : fuelLeft(used)}
+            tone={tone}
+          />
+        );
       },
-    [used],
+    [used, tone, balance],
   );
-  if (!first) return null;
+  if (!accounts.length) return null;
   return (
     <Frame host={props}>
       <SidebarRow
         icon={Gauge}
-        label="额度"
-        onPress={() => props.openPopover(QuotaPopover)}
+        label="燃料"
+        onPress={open}
         trailing={
           <Figure
-            name={first.account.name + " " + first.window.name}
-            value={used === undefined ? "—" : Math.round(used) + "%"}
-            tone={first.window.tone}
+            open={open}
+            name={
+              first
+                ? shortProvider(first.account) + " " + first.window.name
+                : available
+                  ? shortProvider(available.account)
+                  : ""
+            }
+            extra={credits?.value}
+            value={
+              first
+                ? "剩余 " + remaining(used)
+                : (balance?.text ??
+                  (accounts.every((a) => a.problem)
+                    ? "暂不可用"
+                    : accounts.every((a) => a.problem || depleted(a))
+                      ? "已用尽"
+                      : "部分待更新"))
+            }
+            tone={tone}
           />
         }
       />
@@ -185,38 +267,50 @@ function SessionPopover(props: PluginComposerPillPopoverProps) {
   );
 }
 
-// The pill above a session's composer: how full this session's context is.
+// The pill shows how much context the current session still has.
 // A quota hint only describes this session's provider on this host.
 export function FuelPill(props: PluginComposerPillItemProps) {
   const provider = useAgent(props.agentId, (agent) => agent.provider);
   const reading = useUsage().get(props.host.id)?.get(props.agentId);
   const quota = useQuota();
+  const now = useNow(quota.hosts);
   const accounts = useMemo(
     () =>
-      quotaAccounts(quota.hosts, props.host.id).filter(
+      quotaAccounts(quota.hosts, props.host.id, now).filter(
         (account) => account.provider.toLowerCase() === provider?.toLowerCase(),
       ),
-    [quota.hosts, props.host.id, provider],
+    [quota.hosts, props.host.id, provider, now],
   );
   const load = contextLoad(reading);
   const first = headline(accounts);
-  const shown = load === undefined ? first?.window.used : load * 100;
+  const used = load === undefined ? first?.window.used : load * 100;
+  const shown = used === undefined ? undefined : fuelLeft(used);
+  const tone = load === undefined ? (first?.window.tone ?? "ok") : toneOf(used);
+  const credit = first
+    ? creditPool(first.account)
+    : balanceHeadline(accounts)?.balance;
   const Gauge = useMemo(
     () =>
       function Gauge({ size }: { size?: number }) {
-        return <MiniGauge size={Math.max(16, (size ?? 14) + 2)} used={shown} />;
+        if (shown === undefined) return <PoolIcon />;
+        return (
+          <MiniGauge
+            size={Math.max(16, (size ?? 14) + 2)}
+            amount={shown}
+            tone={tone}
+          />
+        );
       },
-    [shown],
+    [shown, tone],
   );
-  if (shown === undefined) return null;
+  if (shown === undefined && !credit) return null;
   const quotaLine =
     first && first.window.used !== undefined
-      ? first.account.name +
+      ? shortProvider(first.account) +
         " " +
         first.window.name +
-        "已用 " +
-        Math.round(first.window.used) +
-        "%"
+        " 剩余 " +
+        remaining(first.window.used)
       : "";
   return (
     <Frame host={props}>
@@ -224,19 +318,24 @@ export function FuelPill(props: PluginComposerPillItemProps) {
         icon={Gauge}
         label={
           load === undefined
-            ? first!.window.name + " " + Math.round(shown) + "%"
-            : "上下文 " + Math.round(load * 100) + "%"
+            ? first
+              ? first.window.name + " 燃料剩余 " + remaining(first.window.used)
+              : "燃料 " + credit?.value
+            : "上下文剩余 " + remaining(used)
         }
         title={[
           load === undefined
             ? ""
-            : "上下文已用 " +
-              Math.round(load * 100) +
-              "% · " +
-              compact(reading!.contextUsed!) +
+            : "上下文剩余 " +
+              remaining(used) +
+              " · " +
+              compact(
+                Math.max(0, reading!.contextMax! - reading!.contextUsed!),
+              ) +
               " / " +
               compact(reading!.contextMax!),
           quotaLine,
+          credit && credit.label + " " + credit.value,
         ]
           .filter(Boolean)
           .join("，")}

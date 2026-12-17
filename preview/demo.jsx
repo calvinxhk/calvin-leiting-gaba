@@ -37,7 +37,49 @@ const pills = [];
 // `?row=0` stands for the brand row being switched off in Paseo's settings.
 const brandRow = new URLSearchParams(location.search).get("row") !== "0";
 let sidebar, go;
+let voice;
 const cleanup = contribute({
+  paseo: { hosts: { list: async () => ({ self: { serverId: "mini" } }) } },
+  subscribe(_, input, receive) {
+    voice = receive;
+    return Object.assign(
+      () => {
+        voice = undefined;
+      },
+      { ready: Promise.resolve() },
+    );
+  },
+  onNotificationOpen() {
+    return () => {};
+  },
+  async rpc(contract, input) {
+    if (contract.name === "attention.remote") {
+      window.dispatchEvent(
+        new CustomEvent("sample-notification", { detail: input }),
+      );
+      if (
+        JSON.parse(localStorage.getItem("calvin-demo-attention") || "{}")
+          .voice !== false
+      )
+        voice?.({ cue: input.cue });
+    }
+    return {};
+  },
+  async playAudio({ mimeType, base64 }) {
+    // Offline tests count playback requests without making noise.
+    window.dispatchEvent(
+      new CustomEvent("sample-audio", {
+        detail: { mimeType, bytes: atob(base64).length },
+      }),
+    );
+    if (new URLSearchParams(location.search).has("silent")) return;
+    const sound = new Audio("data:" + mimeType + ";base64," + base64);
+    await sound.play();
+    await new Promise((done) => {
+      sound.onended = done;
+      sound.onerror = done;
+    });
+  },
   addSidebarHeaderItem: (item) => {
     rows.header.push(item);
     return () => {};

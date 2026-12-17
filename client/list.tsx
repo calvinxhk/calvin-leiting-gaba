@@ -51,25 +51,22 @@ export type Nav = Selection & {
   agent: (a: A) => void;
   folder: (w: Pick<W, "ref">) => void;
 };
-const emptyFocus: Record<Exclude<Focus, "all">, [string, string]> = {
-  need: ["没有待处理的会话", "需要你回答、确认或处理异常的会话会出现在这里。"],
-  running: ["没有执行中的会话", "正在执行或仍有后台工作的会话会出现在这里。"],
-  finished: ["暂无已靠港的会话", "本轮结束、已休眠和空闲的会话会在这里显示。"],
+const emptyFocus: Record<Exclude<Focus, "all">, string> = {
+  need: "暂无待应答会话",
+  running: "暂无执行中会话",
+  finished: "暂无已靠港会话",
 };
 
 function Empty({
   icon,
   title,
-  hint,
   children,
 }: {
   icon: IconName;
   title: string;
-  hint?: string;
   children?: React.ReactNode;
 }) {
   const colors = useColors();
-  const sizes = useSizes();
   return (
     <View
       style={{
@@ -97,13 +94,6 @@ function Empty({
       <T bold lines={2}>
         {title}
       </T>
-      {hint && (
-        <View style={{ maxWidth: 240 }}>
-          <T muted size={sizes.secondary} lines={4}>
-            {hint}
-          </T>
-        </View>
-      )}
       {children && (
         <View style={{ ...row, flexWrap: "wrap", paddingTop: 6 }}>
           {children}
@@ -658,8 +648,7 @@ export function Directory({
               focus !== "all" ? (
                 <Empty
                   icon={focus === "need" ? "done" : "agent"}
-                  title={emptyFocus[focus][0]}
-                  hint={emptyFocus[focus][1]}
+                  title={emptyFocus[focus]}
                 >
                   <Button small label="查看全部" on={() => setFocus("all")} />
                 </Empty>
@@ -674,15 +663,6 @@ export function Directory({
                         : hiddenCount
                           ? "已隐藏全部项目"
                           : "当前没有可见工作区"
-                  }
-                  hint={
-                    unavailable
-                      ? "恢复连接后，这里的项目会自动显示。"
-                      : !online
-                        ? "连接恢复后会自动显示项目和会话。"
-                        : hiddenCount
-                          ? undefined
-                          : "在 Paseo 中打开一个工作区，它会出现在这里。"
                   }
                 >
                   {c.hostScope && (

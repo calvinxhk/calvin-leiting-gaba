@@ -208,13 +208,31 @@ function PermissionChoice({
         onSelect={selectMode}
       />
       {warning && (
-        <T size={sizes.secondary} lines={4} color={colors.statusWarning}>
-          模型可直接修改文件、执行命令或联网。仅在可信工作区使用。
-        </T>
+        <View
+          style={{
+            ...row,
+            gap: 6,
+            padding: 8,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: colors.statusWarning,
+          }}
+        >
+          <Icon name="warn" color={colors.statusWarning} />
+          <T
+            flex
+            bold
+            size={sizes.control}
+            lines={0}
+            color={colors.statusWarning}
+          >
+            无需确认 · 修改文件、执行命令、联网
+          </T>
+        </View>
       )}
       {unavailable && (
         <T size={sizes.secondary} lines={3} color={colors.statusWarning}>
-          原权限模式已不可用，当前跟随主机。
+          原权限不可用 · 已跟随主机
         </T>
       )}
       {status === "ready" && (!!modeId || !!saved) && (
@@ -236,7 +254,7 @@ function PermissionChoice({
       {(saveError || status === "invalid" || status === "error") && (
         <View style={wrap}>
           <T size={sizes.secondary} color={colors.statusDanger} lines={3}>
-            无法读取或保存默认权限，请核对本次选择。
+            默认权限同步失败
           </T>
           <Button
             small
@@ -309,10 +327,10 @@ export function NewSession({
       .then((result) => {
         if (disposed) return;
         setCatalog(result);
-        if (!result.length) fail("这台主机没有可用模型。请检查提供方配置。");
+        if (!result.length) fail("当前主机暂无可用模型");
       })
       .catch(() => {
-        if (!disposed) fail("无法读取该主机的模型，请检查连接后重试。");
+        if (!disposed) fail("主机模型读取失败");
       });
     return () => {
       disposed = true;
@@ -369,10 +387,7 @@ export function NewSession({
       setCreated(id);
     } catch (reason) {
       sending.current = false;
-      fail(
-        "创建失败。请检查目标主机和工作区。" +
-          (reason instanceof Error ? reason.message : ""),
-      );
+      fail("创建失败" + (reason instanceof Error ? reason.message : ""));
     } finally {
       setBusy(false);
     }
@@ -411,7 +426,7 @@ export function NewSession({
         </Panel>
         {created ? (
           <Panel>
-            <T lines={3}>会话已创建，正在等待主机同步。</T>
+            <T lines={3}>已创建 · 等待主机同步</T>
             <Button
               small
               disabled={!available}
@@ -422,7 +437,7 @@ export function NewSession({
         ) : !available ? (
           <Panel>
             <T lines={4} color={colors.statusWarning}>
-              目标主机或工作区已不可用。将保留草稿，等待原主机重新连接。
+              工作区不可用 · 已保留草稿
             </T>
           </Panel>
         ) : (
@@ -476,7 +491,7 @@ export function NewSession({
                 />
                 <Input
                   multiline
-                  placeholder="首条消息（留空只创建会话）"
+                  placeholder="首条消息（选填）"
                   value={prompt}
                   set={typePrompt}
                   disabled={busy}
@@ -484,7 +499,7 @@ export function NewSession({
                 {!prompt && (
                   <View style={wrap}>
                     <T muted size={sizes.secondary}>
-                      填入模板
+                      模板
                     </T>
                     {templates.map(([name, text]) => (
                       <Button

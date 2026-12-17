@@ -1,4 +1,5 @@
 import React from "react";
+import { installAlerts } from "./client/alerts";
 import type {
   PluginClientContext,
   PluginSidebarViewProps,
@@ -54,6 +55,7 @@ export default function contribute(client: PluginClientContext) {
     );
   }
   const clean = [
+    installAlerts(client),
     client.addScreen({
       id: "space",
       title: overviewName,
@@ -78,18 +80,18 @@ export default function contribute(client: PluginClientContext) {
       description: "项目 → 会话",
       Component: Sidebar,
     }),
-    // The tightest quota window stays in reach under any sidebar view, and
-    // each session's composer shows how full that session's context is. Both
+    // The largest usable reserve stays in reach under any sidebar view, and
+    // each composer shows the context that remains. Both
     // draw nothing on a host that reports no usage, and both can be switched
     // off in Paseo's settings.
     client.addSidebarFooterItem({
       id: "fuel",
-      title: "星港 · 额度",
+      title: "星港 · 燃料",
       Component: FuelRow,
     }),
     client.addComposerPillItem({
       id: "fuel",
-      title: "星港 · 用量",
+      title: "星港 · 上下文与燃料",
       Component: FuelPill,
     }),
   ];

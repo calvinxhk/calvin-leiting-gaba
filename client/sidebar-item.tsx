@@ -479,9 +479,6 @@ export function SidebarItem({
               on={() => setChoosing(false)}
             />
           </View>
-          <T muted size={sizes.secondary} lines={3}>
-            各主机分别保存项目名称和图标，选择要修改的一台。
-          </T>
           {locations.map((location) => {
             const machine = hostLabel(hosts, location.ref.hostId);
             return (

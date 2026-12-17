@@ -5,7 +5,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export * from "./client/fuel-art"; export { chartInk } from "./client/chart-ink"; export { findSvgIconProblem } from "@getpaseo/plugin";',
+      'export * from "./client/fuel-art"; export { toneOf } from "./client/usage"; export { chartInk } from "./client/chart-ink"; export { findSvgIconProblem } from "@getpaseo/plugin";',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -18,7 +18,7 @@ const {
   cellSpan,
   angleAt,
   sweep,
-  zone,
+  toneOf,
   litCells,
   fuelFace,
   deckPlan,
@@ -34,18 +34,18 @@ const {
 test("仪表底盘是宿主接受的图形，同一外观只画一次", () => {
   for (const dark of [true, false]) {
     const ink = chartInk(dark);
-    for (const face of ["pair", "single", "mini", "tiny"]) {
+    for (const face of ["single", "mini", "tiny"]) {
       const svg = fuelFace(ink, face);
       assert.equal(findSvgIconProblem(svg), null, face);
       // The host keeps every distinct drawing, so a face never varies.
       assert.equal(fuelFace(ink, face), svg);
       assert.ok(svg.length < 16_000, face + " " + svg.length);
     }
-    assert.notEqual(fuelFace(ink, "pair"), fuelFace(ink, "single"));
+    assert.notEqual(fuelFace(ink, "tiny"), fuelFace(ink, "single"));
   }
   assert.notEqual(
-    fuelFace(chartInk(true), "pair"),
-    fuelFace(chartInk(false), "pair"),
+    fuelFace(chartInk(true), "single"),
+    fuelFace(chartInk(false), "single"),
   );
 });
 
@@ -64,10 +64,10 @@ test("分段格依次排满四分之三圈，互不重叠", () => {
   assert.equal(angleAt(0.5), 0);
 });
 
-test("读数换成亮格：用过就亮第一格，七成转黄，九成转红", () => {
+test("余量换成亮格，剩余三成转黄，一成转红", () => {
   assert.deepEqual(litCells(undefined, 40), { full: 0, part: 0 });
   assert.deepEqual(litCells(0, 40), { full: 0, part: 0 });
-  // One percent of a quota is still quota spent.
+  // A fraction of a percent left still lights a sliver.
   assert.deepEqual(litCells(0.4, 40), { full: 0, part: 0.35 });
   assert.deepEqual(litCells(50, 40), { full: 20, part: 0 });
   assert.deepEqual(litCells(100, 40), { full: 40, part: 0 });
@@ -77,7 +77,7 @@ test("读数换成亮格：用过就亮第一格，七成转黄，九成转红",
   assert.ok(Math.abs(part - 0.6) < 1e-6);
   // A sliver of the next cell is not drawn.
   assert.deepEqual(litCells(50.2, 40), { full: 20, part: 0 });
-  assert.deepEqual([0, 0.69, 0.7, 0.89, 0.9, 1].map(zone), [
+  assert.deepEqual([0, 69, 70, 89, 90, 100].map(toneOf), [
     "ok",
     "ok",
     "warning",
@@ -85,9 +85,8 @@ test("读数换成亮格：用过就亮第一格，七成转黄，九成转红",
     "danger",
     "danger",
   ]);
-  // The cell that starts at 70% is the first warning cell.
-  assert.equal(zone(28 / 40), "warning");
-  assert.equal(zone(27 / 40), "ok");
+  assert.equal(toneOf(undefined), "ok");
+  assert.deepEqual(litCells(100 - 90, 40), { full: 4, part: 0 });
 });
 
 test("燃料舱按宽度排布：放得下就并排，放不下仪表在上、遥测在下", () => {

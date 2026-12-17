@@ -449,7 +449,7 @@ function DragHandle({
       }
       ref={(node) => {
         element.current = node;
-        tooltip(label + " · 也可按上下键")(node);
+        tooltip(label)(node);
       }}
       style={{
         ...style,

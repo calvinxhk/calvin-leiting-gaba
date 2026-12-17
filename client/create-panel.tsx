@@ -82,9 +82,6 @@ export function CreatePanel({
             <T size={sizes.control} bold>
               新建工作区
             </T>
-            <T size={sizes.secondary} muted lines={3}>
-              选择主机和项目，进入 Paseo 选择目录或 Git 工作树。
-            </T>
             {locations.map((location) => {
               const name = hostLabel(hosts, location.ref.hostId);
               return (
@@ -97,7 +94,7 @@ export function CreatePanel({
                       nav.newWorkspace(location.ref);
                       close();
                     } catch {
-                      fail("无法打开新建页面，请检查主机和项目。");
+                      fail("新建页面不可用");
                     }
                   }}
                 >
@@ -137,7 +134,7 @@ export function CreatePanel({
         </View>
         {items.length === 0 && (
           <T muted size={sizes.control} lines={4}>
-            没有可用的工作区，请先检查主机连接和同步状态。
+            暂无可用工作区
           </T>
         )}
         {items.map(({ workspace, label }) => {

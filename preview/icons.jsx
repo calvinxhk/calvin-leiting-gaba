@@ -1,6 +1,14 @@
 // Preview only. The installed plugin uses the renderer supplied by Paseo.
 import React from "react";
 import {
+  GitCommitHorizontal,
+  GitPullRequest,
+  GitMerge,
+  CircleCheck,
+  Rocket,
+  Volume2,
+  VolumeX,
+  Play,
   AppWindow,
   Archive,
   Clock3,
@@ -36,7 +44,9 @@ import {
   X,
   Radar,
   Gauge,
+  Coins,
   CircleDot,
+  Hexagon,
   Orbit,
   Trash2,
   TriangleAlert,
@@ -46,6 +56,14 @@ import {
 } from "lucide-react";
 
 const glyphs = {
+  GitCommitHorizontal,
+  GitPullRequest,
+  GitMerge,
+  CircleCheck,
+  Rocket,
+  Volume2,
+  VolumeX,
+  Play,
   AppWindow,
   Archive,
   Clock3,
@@ -81,7 +99,9 @@ const glyphs = {
   X,
   Radar,
   Gauge,
+  Coins,
   CircleDot,
+  Hexagon,
   Orbit,
   Trash2,
   TriangleAlert,

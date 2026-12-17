@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Pressable, View } from "react-native";
-import { FlatList, TextInput } from "@getpaseo/plugin/client/ui";
+import { FlatList } from "@getpaseo/plugin/client/ui";
 import { projectVisible, type Config, type NodeRow } from "./model";
 import {
   setProjectCreator,
@@ -9,8 +9,17 @@ import {
   toggleEmptyProjects,
 } from "./project-preferences";
 import { Icon, Tool, tooltip } from "./icons";
-import { overviewName } from "./design";
-import { Button, T, Panel, useColors, row, wrap, useSizes } from "./ui";
+import {
+  Button,
+  Input,
+  keyboardFocus,
+  T,
+  Panel,
+  useColors,
+  row,
+  wrap,
+  useSizes,
+} from "./ui";
 
 type Editor = { key: string; name: string };
 export function ProjectSettings({
@@ -30,6 +39,7 @@ export function ProjectSettings({
   const sizes = useSizes();
   const [editor, edit] = useState<Editor>();
   const [hovered, hover] = useState("");
+  const [focused, focus] = useState("");
   const visibleCount = projects.filter((project) =>
     projectVisible(project, config),
   ).length;
@@ -65,9 +75,6 @@ export function ProjectSettings({
           on={() => void save(showAllProjects(config))}
         />
       </View>
-      <T muted size={sizes.secondary} lines={3}>
-        点眼睛显示或隐藏，点人像填写创建者。仅影响本机侧栏和{overviewName}。
-      </T>
       <FlatList
         data={projects}
         style={{ flex: 1 }}
@@ -90,6 +97,8 @@ export function ProjectSettings({
                   accessibilityLabel={"显示项目 " + name}
                   aria-checked={visible}
                   disabled={saving}
+                  onFocus={() => keyboardFocus() && focus(key)}
+                  onBlur={() => focus("")}
                   onHoverIn={() => hover(key)}
                   onHoverOut={() => hover("")}
                   onPress={() =>
@@ -103,6 +112,9 @@ export function ProjectSettings({
                     paddingHorizontal: 6,
                     paddingVertical: 4,
                     borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor:
+                      focused === key ? colors.accentText : "transparent",
                     cursor: saving ? "auto" : "pointer",
                     backgroundColor:
                       hovered === key ? colors.surface2 : undefined,
@@ -125,7 +137,7 @@ export function ProjectSettings({
                     )}
                   </View>
                   <T size={sizes.secondary} muted>
-                    {visible ? String(total) : "已隐藏"}
+                    {visible ? total + " 会话" : "已隐藏"}
                   </T>
                 </Pressable>
                 <Tool
@@ -143,28 +155,17 @@ export function ProjectSettings({
                   <T size={sizes.control} lines={2}>
                     创建者 · {name}
                   </T>
-                  <TextInput
-                    accessibilityLabel={"创建者姓名 " + name}
+                  <Input
+                    label={"创建者姓名 " + name}
                     placeholder="输入姓名或昵称"
-                    placeholderTextColor={colors.foregroundMuted}
                     value={editor.name}
                     maxLength={64}
-                    autoFocus
-                    editable={!saving}
-                    autoCorrect={false}
-                    onChangeText={(value) => edit({ key, name: value })}
-                    onSubmitEditing={() => {
-                      if (editor.name.trim()) void submit(editor);
-                    }}
-                    style={{
-                      backgroundColor: colors.surface0,
-                      color: colors.foreground,
-                      borderColor: colors.border,
-                      borderWidth: 1,
-                      borderRadius: 7,
-                      paddingHorizontal: 8,
-                      height: Math.max(34, sizes.hit),
-                      fontSize: sizes.input,
+                    focus
+                    disabled={saving}
+                    set={(value) => edit({ key, name: value })}
+                    escape={() => !saving && edit(undefined)}
+                    submit={() => {
+                      if (!saving && editor.name.trim()) void submit(editor);
                     }}
                   />
                   <View style={wrap}>

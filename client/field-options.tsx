@@ -5,12 +5,6 @@ import { Icon } from "./icons";
 import { Button, row, wrap, T, useColors, useSizes, keyboardFocus } from "./ui";
 
 const editableLevels = ["product", "agent", "folder"] as const;
-const fieldHints = {
-  product: "项目名始终显示。创建者在项目设置中标注。",
-  agent: "标题始终显示。跨主机项目会自动标出主机。",
-  folder: "多个工作区时默认分层。点击项目旁的文件夹可查看完整目录与主机。",
-};
-
 export function FieldOptions({
   level,
   selected,
@@ -29,10 +23,18 @@ export function FieldOptions({
   const available = fields[level];
   return (
     <>
-      <T muted size={sizes.secondary}>
-        已选 {available.filter((field) => selected.includes(field)).length} /{" "}
-        {available.length} 项
-      </T>
+      <View style={{ ...wrap, justifyContent: "space-between" }}>
+        <View style={{ ...row, gap: 5 }}>
+          <Icon name={level} color={colors.foregroundMuted} />
+          <T size={sizes.control} bold>
+            {levels[level]}
+          </T>
+        </View>
+        <T muted size={sizes.secondary}>
+          已选 {available.filter((field) => selected.includes(field)).length} /{" "}
+          {available.length} 项
+        </T>
+      </View>
       <View style={{ ...wrap, gap: 4 }}>
         {available.map((field) => {
           const checked = selected.includes(field);
@@ -57,6 +59,7 @@ export function FieldOptions({
               }
               style={({ pressed }) => ({
                 ...row,
+                minWidth: Math.min(sizes.control * 6 + sizes.symbol + 22, 128),
                 flexBasis: "48%",
                 flexGrow: 1,
                 gap: 5,
@@ -80,6 +83,7 @@ export function FieldOptions({
                 role="symbol"
               />
               <T
+                flex
                 size={sizes.control}
                 lines={2}
                 bold={checked}
@@ -102,7 +106,6 @@ export function FieldSettings({
   config: Config;
   save: (next: Config) => void;
 }) {
-  const sizes = useSizes();
   const [level, setLevel] = useState<(typeof editableLevels)[number]>("agent");
   return (
     <>
@@ -119,9 +122,6 @@ export function FieldSettings({
           />
         ))}
       </View>
-      <T muted size={sizes.secondary} lines={3}>
-        {fieldHints[level]}
-      </T>
       <FieldOptions
         level={level}
         selected={config.fields[level]}

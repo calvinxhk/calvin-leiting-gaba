@@ -48,6 +48,12 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     return () => rows.delete(place + ":" + item.id);
   };
   const cleanup = contribute({
+    subscribe() {
+      return Object.assign(() => {}, { ready: Promise.resolve() });
+    },
+    onNotificationOpen() {
+      return () => {};
+    },
     addSidebarHeaderItem: row("header"),
     addSidebarFooterItem: row("footer"),
     addComposerPillItem: row("composer"),
@@ -72,8 +78,8 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     [...rows].map(([place, item]) => [place, item.title]),
     [
       ["header:overview", "星港 · 塔台"],
-      ["footer:fuel", "星港 · 额度"],
-      ["composer:fuel", "星港 · 用量"],
+      ["footer:fuel", "星港 · 燃料"],
+      ["composer:fuel", "星港 · 上下文与燃料"],
     ],
   );
   for (const item of rows.values())

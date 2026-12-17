@@ -73,6 +73,18 @@ export function compactStatus(
 }
 
 export const icons = {
+  hexagon: "Hexagon",
+  circle: "CircleDot",
+  gauge: "Gauge",
+  credits: "Coins",
+  commit: "GitCommitHorizontal",
+  pull: "GitPullRequest",
+  merge: "GitMerge",
+  resolved: "CircleCheck",
+  rocket: "Rocket",
+  play: "Play",
+  sound: "Volume2",
+  mute: "VolumeX",
   overview: "Radar",
   remove: "Trash2",
   options: "SlidersHorizontal",

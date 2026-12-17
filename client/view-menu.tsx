@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { densityNames, densityOf, setDensity } from "./density";
+import { VoiceControl } from "./voice-control";
 import type { IconName } from "./design";
 import { Icon } from "./icons";
 import { appearances, type Appearance, type Config } from "./model";
@@ -118,7 +119,8 @@ export function ViewMenu({
           change={(appearance) => save({ ...config, appearance })}
           options={(Object.keys(appearances) as Appearance[]).map((value) => ({
             value,
-            label: appearances[value],
+            label:
+              value === "auto" && sizes.finger ? "跟随" : appearances[value],
           }))}
         />
       </Line>
@@ -141,6 +143,7 @@ export function ViewMenu({
           ]}
         />
       </Line>
+      <VoiceControl />
       <View style={{ height: 1, backgroundColor: colors.border }} />
       <View>
         <More
