@@ -88,6 +88,10 @@ const glyphs = {
   CheckCheck,
 };
 export function Icon({ name, icon, size, color }) {
+  // Fail dashboard charts only, leaving small sidebar gauges intact. Clear
+  // the hash without reloading to simulate a working renderer on retry.
+  if (icon?.svg && size >= 64 && globalThis.location?.hash === "#no-charts")
+    throw new Error("模拟图形渲染失败");
   if (icon?.svg)
     return (
       <span

@@ -8,6 +8,13 @@ const preview = new URL("../dist/demo.html", import.meta.url).href;
 const button = (root, name) =>
   root.getByRole("button", { name, exact: typeof name === "string" }).first();
 
+const skyFrame = (sky) =>
+  sky.evaluate((node) =>
+    [...node.querySelectorAll("*")]
+      .map((el) => el.style.transform + "|" + el.style.opacity)
+      .join(";"),
+  );
+
 async function screen(step, engine, width, height, query = "") {
   const browser = await engine.launch();
   step.after(() => browser.close());
@@ -148,6 +155,8 @@ for (const [engine, w, h] of [
         main
           .getByRole("region", { name: "先机" })
           .getByLabel(new RegExp("^" + kind + " · "));
+      const host = button(main, /^查看主机 构建机 · /);
+      await host.getByText("18", { exact: true }).waitFor();
       await press("再看 4 条");
       await lead("主机").getByText("2 台主机未连接").waitFor();
       const quota = lead("额度").first();
@@ -156,6 +165,7 @@ for (const [engine, w, h] of [
         /新会话可先交给构建机上的 Codex Pro，已用 58%/,
       );
       await button(page, "构建机离线").click();
+      await host.getByText("离线", { exact: true }).waitFor();
       await lead("主机").getByText("3 台主机未连接").waitFor();
       await main.getByText(/^3\/6 台主机在线/).waitFor();
       // The plan with room is now suggested on a host that is still online.
@@ -166,6 +176,7 @@ for (const [engine, w, h] of [
           ),
       );
       await button(page, "构建机上线").click();
+      await host.getByText("18", { exact: true }).waitFor();
       await lead("主机").getByText("2 台主机未连接").waitFor();
       // A new question joins the waiting line; answering it takes it away.
       await button(page, "模拟进度").click();
@@ -176,6 +187,54 @@ for (const [engine, w, h] of [
       await verify();
     },
   );
+}
+
+for (const [engine, w, h] of [
+  [chromium, 1440, 980],
+  [webkit, 320, 640],
+  [chromium, 812, 375],
+]) {
+  test(`${engine.name()} ${w}×${h} 图形渲染失败时其余卡片可用，星图和燃料舱可分别重试`, async (step) => {
+    const { page, main, touch, press, verify } = await screen(
+      step,
+      engine,
+      w,
+      h,
+      "#no-charts",
+    );
+    const retryMap = button(main, "重试 · 舰队星图");
+    const retryFuel = button(main, "重试 · 燃料舱");
+    await retryMap.waitFor();
+    await retryFuel.waitFor();
+    await press("再看 4 条");
+    await button(page, "构建机离线").click();
+    await main.getByLabel(/^全舰队 31 · /).waitFor();
+    await verify();
+    await page.evaluate(() => {
+      location.hash = "";
+    });
+    if (touch) await press("重试 · 舰队星图");
+    else {
+      await retryMap.focus();
+      await page.keyboard.press("Enter");
+    }
+    await main.getByLabel(/^查看主机 构建机 · 离线$/).waitFor();
+    await retryMap.waitFor({ state: "detached" });
+    const sky = main.getByRole("group", { name: "舰队星图画面" });
+    const still = await skyFrame(sky);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await sky.locator('[style*="scale("]').first().waitFor();
+    await press("重试 · 燃料舱");
+    // The gauges mount during this change. They must not interfere with
+    // the map's motion preference listener.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await retryFuel.waitFor({ state: "detached" });
+    await sky.locator('[style*="scale("]').first().waitFor({ state: "hidden" });
+    assert.equal(await skyFrame(sky), still);
+    await main.getByText("燃料舱", { exact: true }).waitFor();
+    await main.getByRole("button", { name: "收起", exact: true }).waitFor();
+    await verify();
+  });
 }
 
 test("会话少时提醒写出具体会话，没有异常就不出现异常一行", async (step) => {
@@ -317,18 +376,14 @@ test("星图的扫描、绕行和提醒光圈会动，系统减少动态效果�
       reducedMotion,
     });
     await page.goto(preview);
-    const sky = page.locator("main").getByRole("group", { name: "舰队星图画面" });
+    const sky = page
+      .locator("main")
+      .getByRole("group", { name: "舰队星图画面" });
     await sky.waitFor();
-    const frame = () =>
-      sky.evaluate((node) =>
-        [...node.querySelectorAll("*")]
-          .map((el) => el.style.transform + "|" + el.style.opacity)
-          .join(";"),
-      );
-    const before = await frame();
+    const before = await skyFrame(sky);
     await page.waitForTimeout(600);
     assert.equal(
-      (await frame()) !== before,
+      (await skyFrame(sky)) !== before,
       reducedMotion === "no-preference",
       reducedMotion,
     );

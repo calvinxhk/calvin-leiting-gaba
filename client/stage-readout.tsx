@@ -61,7 +61,7 @@ const Signal = memo(function Signal({
                 : 0.25,
               transform: motion
                 ? [{ scale: cycle([0.85, 1.28, 0.88, 1.24, 1.1, 1, 0.85]) }]
-                : undefined,
+                : [],
             }}
           />
           <View
@@ -86,7 +86,7 @@ const Signal = memo(function Signal({
               height: motion ? 13 : 13 * levels[0],
               borderRadius: 1,
               backgroundColor: color,
-              transform: motion ? [{ scaleY: cycle(levels) }] : undefined,
+              transform: motion ? [{ scaleY: cycle(levels) }] : [],
             }}
           />
         ))

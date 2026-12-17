@@ -85,7 +85,9 @@ export function T({
         fontSize,
         lineHeight: Math.ceil(fontSize * 1.45),
         fontWeight: bold ? "600" : "400",
-        fontVariant: tabular ? ["tabular-nums"] : undefined,
+        // On count → status changes, RN turns an explicit undefined into
+        // null and processFontVariant calls null.split(). Reset with [].
+        fontVariant: tabular ? ["tabular-nums"] : [],
         flex: flex ? 1 : undefined,
         flexShrink: 1,
       }}

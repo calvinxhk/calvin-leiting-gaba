@@ -21,7 +21,7 @@ import {
   type Host,
   type NodeRow,
 } from "./model";
-import { LeadList, PulseCard, useSeverity } from "./tower";
+import { CardBoundary, LeadList, PulseCard, useSeverity } from "./tower";
 import { fleetUsage, quotaAccounts, span, type QuotaAccount } from "./usage";
 import { Button, Panel, T, useColors, useInk, useSizes } from "./ui";
 
@@ -59,21 +59,27 @@ function useOutlook({
   const open = (lead: Lead) => lead.target?.a && nav.agent(lead.target.a);
   return {
     hero: (
-      <Hero
-        fleet={fleet}
-        narrow={narrow}
-        headline={brief.text}
-        color={tint(brief.severity)}
-        detail={
-          online +
-          "/" +
-          hosts.length +
-          " 台主机在线" +
-          (reset ? " · 最近一次额度重置在 " + span(reset - now) + "后" : "")
-        }
-      />
+      <CardBoundary name="塔台横幅">
+        <Hero
+          fleet={fleet}
+          narrow={narrow}
+          headline={brief.text}
+          color={tint(brief.severity)}
+          detail={
+            online +
+            "/" +
+            hosts.length +
+            " 台主机在线" +
+            (reset ? " · 最近一次额度重置在 " + span(reset - now) + "后" : "")
+          }
+        />
+      </CardBoundary>
     ),
-    list: <LeadList leads={leads} open={open} fuel={fuel} />,
+    list: (
+      <CardBoundary name="先机">
+        <LeadList leads={leads} open={open} fuel={fuel} />
+      </CardBoundary>
+    ),
   };
 }
 
@@ -192,49 +198,58 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
         place.current.deck = event.nativeEvent.layout.y;
         measured();
       }}
-      style={{
-        padding: narrow ? 12 : 16,
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: ink.edge,
-        backgroundColor: ink.background,
-      }}
     >
-      <LiveDeck
-        accounts={accounts}
-        sessions={sessions}
-        names={names}
-        now={Date.now()}
-        titled
-        loading={!reports.length && !!online}
-        failed={reports.some((report) => report.failed)}
-        refresh={quota.refresh}
-        open={(key) => {
-          const session = sessions.find((item) => item.key === key)?.a;
-          if (session) nav.agent(session);
-        }}
-      />
+      <CardBoundary name="燃料舱">
+        <View
+          style={{
+            padding: narrow ? 12 : 16,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: ink.edge,
+            backgroundColor: ink.background,
+          }}
+        >
+          <LiveDeck
+            accounts={accounts}
+            sessions={sessions}
+            names={names}
+            now={Date.now()}
+            titled
+            loading={!reports.length && !!online}
+            failed={reports.some((report) => report.failed)}
+            refresh={quota.refresh}
+            open={(key) => {
+              const session = sessions.find((item) => item.key === key)?.a;
+              if (session) nav.agent(session);
+            }}
+          />
+        </View>
+      </CardBoundary>
     </View>
   );
   const chart = (
-    <FleetChart
-      map={map}
-      hosts={hosts}
-      accounts={accounts}
-      names={names}
-      now={now}
-    />
+    <CardBoundary name="舰队星图">
+      <FleetChart
+        map={map}
+        hosts={hosts}
+        accounts={accounts}
+        names={names}
+        now={now}
+      />
+    </CardBoundary>
   );
   const projects = (
-    <PulseCard
-      rows={pulse}
-      line={pulseLine(pulse)}
-      empty={
-        !online
-          ? "暂无在线主机。"
-          : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"
-      }
-    />
+    <CardBoundary name="项目动向">
+      <PulseCard
+        rows={pulse}
+        line={pulseLine(pulse)}
+        empty={
+          !online
+            ? "暂无在线主机。"
+            : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"
+        }
+      />
+    </CardBoundary>
   );
   return (
     <ScrollView

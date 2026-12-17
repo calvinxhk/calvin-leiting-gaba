@@ -14,7 +14,7 @@ const { outputFiles } = await build({
       export * from "./client/design";
       export { panelPalette, orbitPalette } from "./client/contrast";
       export { Icon, Tool } from "./client/icons";
-      export { Colors, Metrics, Segmented } from "./client/ui";
+      export { Colors, Metrics, Segmented, T } from "./client/ui";
       export { StatusTabs } from "./client/status-tabs";
       export { TouchSheet } from "./client/touch-sheet";
       export { Modal } from "@getpaseo/plugin/client/ui";
@@ -57,6 +57,7 @@ const {
   Colors,
   Metrics,
   Segmented,
+  T,
   StatusTabs,
   TouchSheet,
   Modal,
@@ -95,6 +96,26 @@ const {
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
+
+test("会话数切换为离线文字时，原生 Text 用空数组重置等宽数字", () => {
+  // Inspect the props before React Native Web converts them to CSS. On
+  // native, an explicit undefined after tabular digits becomes null.split().
+  const variants = [];
+  function Sample(props) {
+    const text = T(props);
+    variants.push(text.props.style.fontVariant);
+    return text;
+  }
+  renderToStaticMarkup(
+    createElement(
+      Colors.Provider,
+      { value: { foreground: "#111" } },
+      createElement(Sample, { tabular: true }, 18),
+      createElement(Sample, null, "离线"),
+    ),
+  );
+  assert.deepEqual(variants, [["tabular-nums"], []]);
+});
 
 test("长 ID、目录和分支缩写时保留有辨识度的末尾", () => {
   assert.equal(
