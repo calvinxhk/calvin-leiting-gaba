@@ -33,7 +33,7 @@ function Waiting({ count }: { count: number }) {
         size={sizes.secondary}
         color={colors.dark ? "#FFBC80" : "#8B380C"}
       >
-        {count}
+        {count} 待应答
       </T>
     </View>
   );

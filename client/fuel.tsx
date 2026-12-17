@@ -1,4 +1,4 @@
-import React, { useMemo, useState, type ReactNode } from "react";
+import React, { useState, type ReactNode } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { ProviderIcon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { deckPlan } from "./fuel-art";
@@ -12,10 +12,17 @@ import {
   money,
   paceLine,
   paceOf,
-  pressing,
+  depleted,
+  hasBackupCredits,
+  limitingWindow,
+  fuelLeft,
+  planLabel,
+  remaining,
   resetLine,
-  ringWindows,
+  primaryWindows,
+  nextAccountReset,
   span,
+  type Balance,
   type FleetUsage,
   type Load,
   type QuotaAccount,
@@ -24,58 +31,17 @@ import {
   type Usage,
   promptTokens,
 } from "./usage";
-import { Button, keyboardFocus, row, T, useInk, useSizes } from "./ui";
-
-const percent = (used: number | undefined) =>
-  used === undefined ? "—" : Math.round(used) + "%";
-
-// A quota bar the height of a rule, with a notch where the clock stands.
-function Meter({
-  used,
-  elapsed,
-  tone,
-}: {
-  used: number | undefined;
-  elapsed?: number;
-  tone: Tone;
-}) {
-  const ink = useInk();
-  return (
-    <View style={{ height: 8, justifyContent: "center" }}>
-      <View
-        style={{
-          height: 4,
-          borderRadius: 4,
-          backgroundColor: ink.cell,
-          overflow: "hidden",
-        }}
-      >
-        <View
-          style={{
-            width: `${Math.min(100, used ?? 0)}%`,
-            height: 4,
-            borderRadius: 4,
-            backgroundColor: ink.fuel[tone],
-          }}
-        />
-      </View>
-      {elapsed !== undefined && (
-        <View
-          style={{
-            position: "absolute",
-            left: `${elapsed * 100}%`,
-            marginLeft: -1,
-            top: 0,
-            bottom: 0,
-            width: 2,
-            borderRadius: 1,
-            backgroundColor: ink.paper,
-          }}
-        />
-      )}
-    </View>
-  );
-}
+import { exactTime } from "./time";
+import {
+  Button,
+  Segmented,
+  keyboardFocus,
+  row,
+  wrap,
+  T,
+  useInk,
+  useSizes,
+} from "./ui";
 
 // A forecast is a warning. It turns into an alarm when the quota is gone, or
 // will be within the half hour.
@@ -98,12 +64,13 @@ function reading(window: QuotaWindow, now: number) {
   };
 }
 
+// A row always pairs a reserve with its period and next reset. On demand
+// the second line adds the exact local reset time and the usage forecast.
 function WindowRow({
   window,
   now,
   hot,
-  dense,
-  plain = false,
+  pinned,
   enter,
   leave,
   pin,
@@ -111,107 +78,109 @@ function WindowRow({
   window: QuotaWindow;
   now: number;
   hot: boolean;
-  plain?: boolean;
-  // A narrow plate has one line for the name, the reset time and the figure.
-  dense: boolean;
-  enter: () => void;
-  leave: () => void;
+  pinned: boolean;
+  enter?: () => void;
+  leave?: () => void;
   pin: () => void;
 }) {
   const ink = useInk();
   const sizes = useSizes();
   const [focused, focus] = useState(false);
-  const { pace, reset, verdict, alarm, urgent } = reading(window, now);
+  const { reset, verdict, alarm } = reading(window, now);
+  const left = remaining(window.used);
+  const absolute =
+    window.resetsAt && exactTime(new Date(window.resetsAt).toISOString());
   const label = [
     window.name,
-    window.used === undefined
-      ? "没有读数"
-      : "已用 " + Math.round(window.used) + "%",
+    window.used === undefined ? "暂无读数" : "剩余 " + left,
     reset,
     verdict,
   ]
     .filter(Boolean)
     .join("，");
-  const forecast = !!verdict && (!dense || !!alarm) && (
-    <T
-      tabular
-      bold={urgent}
-      size={sizes.secondary}
-      color={alarm ? ink.fuel[alarm] : ink.soft}
-    >
-      {verdict}
-    </T>
-  );
+  const color = window.tone === "ok" ? ink.paper : ink.fuel[window.tone];
   return (
     <Pressable
-      ref={tooltip(label)}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected: hot }}
-      // React Native Web reads the ARIA prop, native the state above.
-      aria-selected={hot}
+      accessibilityState={{ selected: pinned, expanded: pinned }}
+      aria-selected={pinned}
+      aria-expanded={pinned}
       onPress={pin}
       onHoverIn={enter}
       onHoverOut={leave}
       onFocus={() => {
         focus(keyboardFocus());
-        if (keyboardFocus()) enter();
+        if (keyboardFocus()) enter?.();
       }}
       onBlur={() => {
         focus(false);
-        leave();
+        leave?.();
       }}
-      style={{
-        gap: 2,
-        paddingVertical: plain ? 3 : 5,
-        paddingHorizontal: 8,
+      style={({ pressed }) => ({
+        minHeight: sizes.hit,
+        justifyContent: "center",
+        gap: 3,
+        paddingVertical: 5,
+        paddingHorizontal: 6,
         borderRadius: 9,
         borderWidth: 1,
         borderColor: focused ? ink.trace : "transparent",
-        backgroundColor: hot ? ink.hover : undefined,
+        backgroundColor: pressed || hot || pinned ? ink.hover : undefined,
         cursor: "pointer",
-      }}
+      })}
     >
-      <View style={{ ...row, gap: 8 }}>
-        <T flex={!dense || plain} bold size={sizes.control} color={ink.paper}>
+      <View style={{ ...row, gap: 5 }}>
+        <T flex bold lines={2} size={sizes.control} color={ink.paper}>
           {window.name}
         </T>
-        {dense && !plain && (
-          <T flex tabular size={sizes.secondary} color={ink.soft}>
-            {reset}
-          </T>
-        )}
-        <T
-          tabular
-          bold
-          size={sizes.title}
-          color={window.tone === "ok" ? ink.paper : ink.fuel[window.tone]}
-        >
-          {percent(window.used)}
+        <T tabular bold size={sizes.title} color={color}>
+          剩余 {left}
         </T>
+        <Icon name={pinned ? "down" : "right"} color={ink.soft} />
       </View>
-      <Meter used={window.used} elapsed={pace.elapsed} tone={window.tone} />
-      {plain
-        ? forecast ||
-          (!!reset && (
-            <T tabular size={sizes.secondary} color={ink.soft}>
+      <View style={{ ...row, gap: 8 }}>
+        <View
+          testID="reserve-track"
+          style={{
+            flex: 1,
+            minWidth: 24,
+            height: 6,
+            overflow: "hidden",
+            borderRadius: 3,
+            backgroundColor: ink.cell,
+          }}
+        >
+          <View
+            style={{
+              width: `${fuelLeft(window.used ?? 100)}%`,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: ink.fuel[window.tone],
+            }}
+          />
+        </View>
+        {!!reset && (
+          <View style={{ width: "56%", alignItems: "flex-end" }}>
+            <T lines={2} tabular size={sizes.secondary} color={ink.soft}>
               {reset}
             </T>
-          ))
-        : dense
-          ? forecast
-          : !!(reset || verdict) && (
-              <View
-                style={{ ...row, flexWrap: "wrap", columnGap: 8, rowGap: 0 }}
-              >
-                {!!reset && (
-                  <T tabular size={sizes.secondary} color={ink.soft}>
-                    {reset}
-                  </T>
-                )}
-                {forecast}
-              </View>
-            )}
+          </View>
+        )}
+      </View>
+      {pinned && (
+        <View style={{ ...row, gap: 4 }}>
+          <Icon name="clock" color={ink.soft} />
+          <T flex tabular size={sizes.secondary} lines={2} color={ink.soft}>
+            {absolute ? absolute + " 重置" : "重置时间未知"}
+          </T>
+        </View>
+      )}
+      {alarm && verdict && (
+        <T tabular size={sizes.secondary} color={ink.fuel[alarm]} lines={2}>
+          {verdict}
+        </T>
+      )}
     </Pressable>
   );
 }
@@ -260,7 +229,61 @@ function Plate({
   );
 }
 
-// One signed-in plan: its windows on a gauge, and each window spelled out.
+// The popover needs no dial. The tower's single dial follows a selected
+// period; its label, colour and fill always describe the same amount.
+function BalanceLine({ balance, now }: { balance: Balance; now: number }) {
+  const ink = useInk();
+  const sizes = useSizes();
+  const pool = balance.unit === "credits" && balance.id === "credits";
+  const tone =
+    balance.tone === "ok"
+      ? pool
+        ? ink.trace
+        : ink.paper
+      : ink.fuel[balance.tone];
+  return (
+    <View
+      style={{
+        gap: 3,
+        backgroundColor: pool ? ink.background : undefined,
+        borderRadius: 8,
+        paddingHorizontal: 7,
+        paddingVertical: pool ? 8 : 4,
+      }}
+    >
+      <View
+        style={{
+          ...wrap,
+          justifyContent: "space-between",
+          columnGap: 6,
+          rowGap: 1,
+        }}
+      >
+        <View style={{ ...row, gap: 4, flexShrink: 1 }}>
+          {pool && <Icon name="credits" color={tone} role="symbol" />}
+          <T lines={2} size={sizes.control} color={ink.soft}>
+            {balance.label}
+          </T>
+        </View>
+        <T
+          tabular
+          bold
+          lines={2}
+          size={pool ? sizes.title + 1 : sizes.control}
+          color={tone}
+        >
+          {pool ? balance.value : balance.text}
+        </T>
+      </View>
+      {balance.resetsAt !== undefined && (
+        <T size={sizes.secondary} color={ink.soft}>
+          {span(balance.resetsAt - now)}后重置
+        </T>
+      )}
+    </View>
+  );
+}
+
 function Account({
   account,
   names,
@@ -268,152 +291,258 @@ function Account({
   width,
   wide = false,
   brief = false,
+  byReset = false,
 }: {
   account: QuotaAccount;
   names: ReadonlyMap<string, string>;
   now: number;
   width?: number;
-  // Room for the windows beside the gauge, each with its forecast.
   wide?: boolean;
-  // A popover's version: a small gauge with one line per window.
   brief?: boolean;
+  byReset?: boolean;
 }) {
   const ink = useInk();
   const sizes = useSizes();
-  const rings = useMemo(() => ringWindows(account), [account]);
-  const order = useMemo(
-    () => [
-      ...rings,
-      ...account.windows.filter((window) => !rings.includes(window)),
-    ],
-    [account, rings],
-  );
-  // A hovered window wins over a pinned one, and with neither the gauge
-  // reads the window that is closest to its limit.
+  const primary = primaryWindows(account, byReset);
+  const other = account.windows.filter((window) => !primary.includes(window));
+  const [more, expand] = useState(false);
   const [peeked, peek] = useState<string>();
   const [pinned, pin] = useState<string>();
+  const order =
+    brief && !more && primary.length ? primary : [...primary, ...other];
   const chosen = order.find(({ id }) => id === (peeked ?? pinned));
-  const shown = chosen ?? pressing(rings) ?? pressing(order);
-  const ring = chosen ? rings.indexOf(chosen) : -1;
-  const alarm = order.some(({ tone }) => tone === "danger");
-  const inner = (width ?? 0) - 26;
-  const beside = wide || brief;
-  const size = brief
-    ? 92
-    : wide
-      ? Math.min(156, Math.max(128, Math.floor(inner * 0.43)))
-      : Math.min(136, inner - 24);
-  const gauge = !!rings.length && (
-    <FuelGauge
-      size={size}
-      readings={rings.map((window) => ({
-        used: window.used,
-        elapsed: paceOf(window, now).elapsed,
-      }))}
-      focus={ring}
-      value={shown?.used}
-      caption={shown?.name ?? ""}
-      tone={shown?.tone}
-      mark={
-        <Text
-          allowFontScaling={false}
-          style={{ color: ink.soft, fontSize: 10, letterSpacing: 1 }}
-        >
-          已用
-        </Text>
-      }
-    />
-  );
-  const windows = (
-    <View style={{ flex: beside ? 1 : undefined, minWidth: 0, gap: 1 }}>
-      {(brief ? rings : order).map((window) => (
-        <WindowRow
-          key={window.id}
-          window={window}
-          now={now}
-          hot={chosen === window}
-          dense={!wide}
-          plain={brief}
-          enter={() => peek(window.id)}
-          leave={() => peek(undefined)}
-          pin={() => pin(pinned === window.id ? undefined : window.id)}
-        />
-      ))}
-      {(brief ? [] : account.balances).map((balance) => (
-        <View
-          key={balance.id}
-          style={{
-            ...row,
-            flexWrap: "wrap",
-            justifyContent: "space-between",
-            columnGap: 8,
-            rowGap: 0,
-            paddingHorizontal: 8,
-            paddingVertical: 4,
-          }}
-        >
-          <T size={sizes.control} color={ink.soft}>
-            {balance.label}
-          </T>
-          <T
-            tabular
-            size={sizes.control}
-            color={balance.tone === "ok" ? ink.paper : ink.fuel[balance.tone]}
-          >
-            {balance.text}
-          </T>
-        </View>
-      ))}
+  const shown = chosen?.used !== undefined ? chosen : limitingWindow(account);
+  const beside = wide && !brief && (width ?? 0) >= (sizes.finger ? 415 : 355);
+  const size = beside ? 122 : 110;
+  const hosts = account.hosts.map((id) => names.get(id) ?? id).join("、");
+  const gauge = !brief && shown && (
+    <View style={{ alignItems: "center" }}>
+      <FuelGauge
+        size={size}
+        used={shown.used}
+        caption={shown.name}
+        tone={shown.tone}
+      />
     </View>
   );
   return (
-    <Plate width={width} alarm={alarm}>
-      <View
-        ref={tooltip(account.hosts.map((id) => names.get(id) ?? id).join("、"))}
-        style={{ ...row, gap: 6 }}
-      >
-        <ProviderIcon
-          provider={account.provider}
-          hostId={account.hosts[0]}
-          size={14}
-          color={ink.paper}
-        />
-        <T bold size={sizes.title} color={ink.paper}>
-          {account.name}
-        </T>
-        {!!account.plan && (
-          <View
-            style={{
-              paddingHorizontal: 6,
-              borderRadius: 6,
-              borderWidth: 1,
-              borderColor: ink.chipEdge,
-              backgroundColor: ink.chip,
-            }}
-          >
-            <T size={sizes.secondary} color={ink.paper}>
-              {account.plan}
-            </T>
-          </View>
-        )}
-        <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end" }}>
-          <T size={sizes.secondary} color={ink.soft}>
-            {hostsLine(account.hosts, names, !wide)}
+    <Plate
+      width={width}
+      alarm={shown?.tone === "danger" && !hasBackupCredits(account)}
+    >
+      <View style={{ gap: 3 }}>
+        <View style={{ ...row, gap: 6 }}>
+          <ProviderIcon
+            provider={account.provider}
+            hostId={account.hosts[0]}
+            size={16}
+            color={ink.paper}
+          />
+          <T bold flex lines={2} size={sizes.title} color={ink.paper}>
+            {account.name}
           </T>
+          {!!account.plan && (
+            <View
+              style={{
+                maxWidth: "48%",
+                paddingHorizontal: 6,
+                paddingVertical: 1,
+                borderRadius: 6,
+                borderWidth: 1,
+                borderColor: ink.chipEdge,
+                backgroundColor: ink.chip,
+              }}
+            >
+              <T lines={2} size={sizes.secondary} color={ink.paper}>
+                {planLabel(account.plan)}
+              </T>
+            </View>
+          )}
+        </View>
+        <View style={{ ...row, gap: 5 }}>
+          <Icon name="host" color={ink.soft} />
+          <T flex size={sizes.secondary} color={ink.soft} lines={2}>
+            {hosts}
+          </T>
+          {account.partial && (
+            <T size={sizes.secondary} color={ink.fuel.warning}>
+              部分待更新
+            </T>
+          )}
         </View>
       </View>
-      {beside ? (
-        <View style={{ ...row, gap: brief ? 6 : 10, alignItems: "center" }}>
-          {gauge}
-          {windows}
+      {account.balances
+        .filter((b) => b.unit === "credits")
+        .map((balance) => (
+          <BalanceLine key={balance.id} balance={balance} now={now} />
+        ))}
+      <View
+        style={{
+          flexDirection: beside ? "row" : "column",
+          alignItems: beside ? "center" : "stretch",
+          gap: beside ? 8 : 0,
+        }}
+      >
+        {gauge}
+        <View style={{ flex: beside ? 1 : undefined, minWidth: 0, gap: 1 }}>
+          {order.map((window) => (
+            <WindowRow
+              key={window.id}
+              window={window}
+              now={now}
+              hot={chosen === window}
+              pinned={pinned === window.id}
+              enter={brief ? undefined : () => peek(window.id)}
+              leave={brief ? undefined : () => peek(undefined)}
+              pin={() => pin(pinned === window.id ? undefined : window.id)}
+            />
+          ))}
+          {account.balances
+            .filter((b) => b.unit !== "credits")
+            .map((balance) => (
+              <BalanceLine key={balance.id} balance={balance} now={now} />
+            ))}
+          {brief && !!primary.length && !!other.length && (
+            <Tool
+              icon={more ? "down" : "right"}
+              label={more ? "收起其他周期" : "显示其他周期"}
+              caption={more ? "收起" : "其他周期 · " + other.length}
+              expanded={more}
+              on={() => expand(!more)}
+            />
+          )}
         </View>
-      ) : (
-        <>
-          {gauge && <View style={{ alignItems: "center" }}>{gauge}</View>}
-          {windows}
-        </>
-      )}
+      </View>
     </Plate>
+  );
+}
+
+type FocusPlan = { key: string };
+type Sort = "current" | "left" | "reset";
+
+function usePlans(accounts: QuotaAccount[], provider = "", focus?: FocusPlan) {
+  // Each jump from a lead selects its own plan. Ordinary deck visits and the
+  // sidebar always start with usable reserves, even after viewing an error.
+  const [choice, order] = useState<{ sort: Sort; focus?: FocusPlan }>();
+  const target = focus && accounts.find((account) => account.key === focus.key);
+  const current = (account: QuotaAccount) =>
+    target
+      ? account === target
+      : account.provider.toLowerCase() === provider.toLowerCase();
+  const mode = choice && choice.focus === focus ? choice.sort : "current";
+  const chosen = mode === "current" && target;
+  const tanks = accounts.filter(
+    (account) => account === chosen || (!account.problem && !depleted(account)),
+  );
+  const rest = accounts.filter(
+    (account) => account !== chosen && (account.problem || depleted(account)),
+  );
+  const scoped =
+    !!target || (!!provider && tanks.some(current) && !tanks.every(current));
+  const sort = mode === "current" && !scoped ? "left" : mode;
+  if (sort === "reset")
+    tanks.sort((a, b) => nextAccountReset(a) - nextAccountReset(b));
+  if (sort === "current")
+    tanks.sort((a, b) => Number(current(b)) - Number(current(a)));
+  const control = (tanks.length > 1 || (!!target && accounts.length > 1)) && (
+    <Segmented
+      label="燃料排序"
+      mode="buttons"
+      value={sort}
+      change={(next) => order({ sort: next, focus })}
+      options={[
+        ...(scoped
+          ? [
+              {
+                value: "current" as const,
+                label: target ? "提醒优先" : "当前优先",
+              },
+            ]
+          : []),
+        { value: "left", label: "剩余最多" },
+        { value: "reset", label: "最早重置" },
+      ]}
+    />
+  );
+  return { tanks, rest, control, byReset: sort === "reset" };
+}
+
+function Problem({
+  account,
+  names,
+}: {
+  account: QuotaAccount;
+  names: ReadonlyMap<string, string>;
+}) {
+  const ink = useInk();
+  const sizes = useSizes();
+  return (
+    <View style={{ ...row, gap: 8, padding: 8 }}>
+      <Icon name="warn" color={ink.fuel.warning} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <T bold lines={2} size={sizes.control} color={ink.paper}>
+          {[
+            account.name,
+            planLabel(account.plan),
+            hostsLine(account.hosts, names),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </T>
+        <T lines={3} size={sizes.secondary} color={ink.soft}>
+          {account.problem}
+        </T>
+      </View>
+    </View>
+  );
+}
+
+function Unavailable({
+  accounts,
+  names,
+  now,
+  only,
+}: {
+  accounts: QuotaAccount[];
+  names: ReadonlyMap<string, string>;
+  now: number;
+  only: boolean;
+}) {
+  const ink = useInk();
+  const sizes = useSizes();
+  const [show, toggle] = useState(false);
+  if (!accounts.length) return null;
+  const label = "已用尽或不可用 · " + accounts.length;
+  return (
+    <View style={{ gap: 6 }}>
+      {only ? (
+        <T bold color={ink.soft} size={sizes.control}>
+          {label}
+        </T>
+      ) : (
+        <Tool
+          icon={show ? "down" : "right"}
+          label={label}
+          caption={label}
+          expanded={show}
+          on={() => toggle(!show)}
+        />
+      )}
+      {(only || show) &&
+        accounts.map((account) => {
+          if (!account.problem)
+            return (
+              <Account
+                brief
+                key={account.key}
+                account={account}
+                names={names}
+                now={now}
+              />
+            );
+          return <Problem key={account.key} account={account} names={names} />;
+        })}
+    </View>
   );
 }
 
@@ -426,12 +555,17 @@ function loadTone(load: number): Tone {
 }
 
 function loadLine({ load, used, max }: Load) {
-  return Math.round(load * 100) + "% · " + compact(used) + " / " + compact(max);
+  return (
+    remaining(load * 100) +
+    " · " +
+    compact(Math.max(0, max - used)) +
+    " / " +
+    compact(max)
+  );
 }
 
-// Every session with a context reading as one bar, fullest first. The two
-// rules mark where a session starts to fill up and where it is about to
-// compact its history.
+// Put the least free context first. The lines mark 40% and 20% left.
+// On touch, the detail rows replace narrow bars as session targets.
 function ContextBay({
   loads,
   open,
@@ -444,7 +578,9 @@ function ContextBay({
   const [width, measure] = useState(0);
   const [hot, heat] = useState<string>();
   const [focused, focus] = useState<string>();
-  const room = Math.max(1, Math.floor((width - 26 + 3) / barPitch));
+  const [list, expand] = useState(false);
+  const [limit, more] = useState(10);
+  const room = Math.max(1, Math.floor((width - 38 + 3) / barPitch));
   const bars = loads.slice(0, room);
   const rest = loads.length - bars.length;
   const full = loads.filter(({ load }) => load >= crowded).length;
@@ -456,7 +592,7 @@ function ContextBay({
     >
       <View style={{ ...row, gap: 8 }}>
         <T bold size={sizes.title} color={ink.paper}>
-          上下文
+          上下文剩余
         </T>
         <T
           flex
@@ -468,8 +604,21 @@ function ContextBay({
             ? ""
             : full
               ? full + " 个会话逼近上限"
-              : loads.length + " 个会话有读数"}
+              : loads.length + " 个会话"}
         </T>
+        {!!loads.length && (
+          <Tool
+            icon={list ? "down" : "right"}
+            caption={list ? "收起明细" : "明细"}
+            expanded={list}
+            label={
+              list
+                ? "收起上下文明细"
+                : "上下文明细 · " + loads.length + " 个会话"
+            }
+            on={() => expand(!list)}
+          />
+        )}
       </View>
       {loads.length ? (
         <>
@@ -482,7 +631,7 @@ function ContextBay({
                   position: "absolute",
                   left: 0,
                   right: 0,
-                  bottom: level * bayHeight,
+                  bottom: (1 - level) * bayHeight,
                   ...row,
                   gap: 4,
                 }}
@@ -506,7 +655,7 @@ function ContextBay({
                     fontVariant: ["tabular-nums"],
                   }}
                 >
-                  {level * 100}%
+                  {remaining(level * 100)}
                 </Text>
               </View>
             ))}
@@ -522,10 +671,24 @@ function ContextBay({
                 const label =
                   "打开会话 " +
                   item.name +
-                  " · 上下文 " +
-                  Math.round(item.load * 100) +
-                  "%";
+                  " · 上下文剩余 " +
+                  remaining(item.load * 100);
                 const lit = hot === item.key;
+                const bar = (
+                  <View
+                    style={{
+                      width: barWidth,
+                      height: (fuelLeft(item.load * 100) / 100) * bayHeight,
+                      borderRadius: 2.5,
+                      borderWidth: focused === item.key ? 1 : 0,
+                      borderColor: ink.paper,
+                      backgroundColor: ink.fuel[loadTone(item.load)],
+                      opacity: lit ? 1 : hot ? 0.45 : 0.82,
+                    }}
+                  />
+                );
+                if (sizes.finger || list)
+                  return <React.Fragment key={item.key}>{bar}</React.Fragment>;
                 return (
                   <Pressable
                     key={item.key}
@@ -553,16 +716,7 @@ function ContextBay({
                       backgroundColor: lit ? ink.hover : undefined,
                     }}
                   >
-                    <View
-                      style={{
-                        height: Math.max(3, item.load * bayHeight),
-                        borderRadius: 2.5,
-                        borderWidth: focused === item.key ? 1 : 0,
-                        borderColor: ink.paper,
-                        backgroundColor: ink.fuel[loadTone(item.load)],
-                        opacity: lit ? 1 : hot ? 0.45 : 0.82,
-                      }}
-                    />
+                    {bar}
                   </Pressable>
                 );
               })}
@@ -573,27 +727,85 @@ function ContextBay({
               )}
             </View>
           </View>
-          <View style={{ ...row, gap: 8 }}>
-            <T flex size={sizes.control} color={ink.paper}>
-              {chosen.name}
-            </T>
-            <T
-              tabular
-              bold
-              size={sizes.control}
-              color={
-                loadTone(chosen.load) === "ok"
-                  ? ink.paper
-                  : ink.fuel[loadTone(chosen.load)]
-              }
-            >
-              {loadLine(chosen)}
-            </T>
-          </View>
+          {list ? (
+            <>
+              {loads.slice(0, limit).map((item) => (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    "打开会话 " + item.name + " · 上下文剩余 " + loadLine(item)
+                  }
+                  onPress={() => open(item.key)}
+                  onFocus={() => keyboardFocus() && focus(item.key)}
+                  onBlur={() => focus(undefined)}
+                  onHoverIn={() => heat(item.key)}
+                  onHoverOut={() => heat(undefined)}
+                  style={({ pressed }) => ({
+                    ...row,
+                    minHeight: Math.max(44, sizes.hit),
+                    gap: 8,
+                    paddingHorizontal: 6,
+                    paddingVertical: 4,
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    borderWidth: 1,
+                    borderColor:
+                      focused === item.key ? ink.trace : "transparent",
+                    backgroundColor:
+                      pressed || hot === item.key ? ink.hover : ink.background,
+                  })}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <T bold lines={2} size={sizes.control} color={ink.paper}>
+                      {item.name}
+                    </T>
+                    <T
+                      tabular
+                      size={sizes.secondary}
+                      color={
+                        loadTone(item.load) === "ok"
+                          ? ink.soft
+                          : ink.fuel[loadTone(item.load)]
+                      }
+                    >
+                      {loadLine(item)}
+                    </T>
+                  </View>
+                  <Icon name="open" color={ink.soft} />
+                </Pressable>
+              ))}
+              {loads.length > limit && (
+                <Button
+                  small
+                  label={"更多会话 · 还有 " + (loads.length - limit) + " 个"}
+                  on={() => more(limit + 10)}
+                />
+              )}
+            </>
+          ) : (
+            <View style={{ ...wrap, gap: 8 }}>
+              <T flex lines={2} size={sizes.control} color={ink.paper}>
+                {chosen.name}
+              </T>
+              <T
+                tabular
+                bold
+                size={sizes.control}
+                color={
+                  loadTone(chosen.load) === "ok"
+                    ? ink.paper
+                    : ink.fuel[loadTone(chosen.load)]
+                }
+              >
+                {loadLine(chosen)}
+              </T>
+            </View>
+          )}
         </>
       ) : (
         <T lines={2} size={sizes.control} color={ink.soft}>
-          这些会话还没有上下文读数，下一轮回复后出现。
+          暂无上下文读数
         </T>
       )}
     </View>
@@ -705,13 +917,10 @@ function TokenMix({ fleet }: { fleet: FleetUsage }) {
               <Part key={part.name} {...part} />
             ))}
           </View>
-          <T lines={2} size={sizes.secondary} color={ink.soft}>
-            每个会话最后一次回复的用量，不是累计。
-          </T>
         </>
       ) : (
         <T lines={2} size={sizes.control} color={ink.soft}>
-          这些会话还没有 token 读数，下一轮回复后出现。
+          暂无 token 读数
         </T>
       )}
     </View>
@@ -719,6 +928,7 @@ function TokenMix({ fleet }: { fleet: FleetUsage }) {
 }
 
 export type Deck = {
+  focus?: FocusPlan;
   accounts: QuotaAccount[];
   fleet: FleetUsage;
   names: ReadonlyMap<string, string>;
@@ -739,6 +949,7 @@ function updated(accounts: QuotaAccount[], now: number) {
 }
 
 export function FuelDeck({
+  focus,
   accounts,
   fleet,
   names,
@@ -752,22 +963,31 @@ export function FuelDeck({
   const ink = useInk();
   const sizes = useSizes();
   const [width, measure] = useState(0);
-  const tanks = accounts.filter((item) => !item.problem);
-  const faults = accounts.filter((item) => item.problem);
+  const { tanks, rest, control, byReset } = usePlans(accounts, "", focus);
   const plan = deckPlan(width, tanks.length);
   const cluster = !!tanks.length && (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-      {tanks.map((account) => (
-        <Account
-          key={account.key}
-          account={account}
-          names={names}
-          now={now}
-          width={plan.module}
-          wide={plan.wide}
-        />
-      ))}
+      {tanks.map((account) =>
+        account.problem ? (
+          <Plate key={account.key} width={plan.module}>
+            <Problem account={account} names={names} />
+          </Plate>
+        ) : (
+          <Account
+            key={account.key}
+            account={account}
+            names={names}
+            now={now}
+            width={plan.module}
+            wide={plan.wide}
+            byReset={byReset}
+          />
+        ),
+      )}
     </View>
+  );
+  const inactive = (
+    <Unavailable accounts={rest} names={names} now={now} only={!tanks.length} />
   );
   const split = plan.beside || width < 560;
   const telemetry = (
@@ -789,6 +1009,8 @@ export function FuelDeck({
   );
   return (
     <View
+      role="region"
+      aria-label="燃料舱"
       onLayout={(event) => measure(event.nativeEvent.layout.width)}
       style={{ gap: 12 }}
     >
@@ -799,18 +1021,24 @@ export function FuelDeck({
           </T>
         )}
         <T flex tabular size={sizes.secondary} color={ink.soft}>
-          {["额度与用量", updated(tanks, now)].filter(Boolean).join(" · ")}
+          {["剩余燃料", updated(tanks, now)].filter(Boolean).join(" · ")}
         </T>
-        <Tool icon="rotateRight" label="刷新额度" on={refresh} />
+        {width >= 540 && control}
+        <Tool icon="rotateRight" label="刷新燃料" on={refresh} />
       </View>
-      {!tanks.length && (
+      {width < 540 && control && (
+        <View style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
+          {control}
+        </View>
+      )}
+      {!accounts.length && (
         <Plate>
           <T lines={3} size={sizes.control} color={ink.soft}>
             {loading
-              ? "正在读取各主机的额度…"
+              ? "正在读取燃料…"
               : failed
-                ? "这些主机没有上报额度。读取额度需要主机运行 Paseo 0.21 或更新的版本。"
-                : "这些主机上还没有带额度的提供方登录。"}
+                ? "燃料读取失败"
+                : "暂无燃料读数"}
           </T>
         </Plate>
       )}
@@ -823,40 +1051,16 @@ export function FuelDeck({
         ) : (
           <>
             {cluster}
+            {inactive}
             {telemetry}
           </>
         ))}
-      {faults.map((account) => (
-        <View key={account.key} style={{ ...row, gap: 6, paddingLeft: 2 }}>
-          <Icon name="warn" color={ink.fuel.warning} />
-          <T flex lines={2} size={sizes.control} color={ink.soft}>
-            {account.name +
-              " · " +
-              hostsLine(account.hosts, names) +
-              "：" +
-              account.problem}
-          </T>
-        </View>
-      ))}
+      {plan.beside && inactive}
     </View>
   );
 }
 
-// The reading to put first: among the plans, the window closest to its limit.
-export function headline(accounts: QuotaAccount[]) {
-  let found: { account: QuotaAccount; window: QuotaWindow } | undefined;
-  for (const account of accounts) {
-    if (account.problem) continue;
-    const window = pressing(ringWindows(account));
-    if (!window) continue;
-    if (!found || pressing([found.window, window]) !== found.window)
-      found = { account, window };
-  }
-  return found;
-}
-
-// One session's own reading: how full its context is, and what its latest
-// turn was made of.
+// The session’s free context and the token mix of its latest turn.
 function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
   const ink = useInk();
   const sizes = useSizes();
@@ -869,7 +1073,7 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
     <Plate alarm={tone === "danger"}>
       <View style={{ ...row, gap: 8 }}>
         <T flex bold size={sizes.title} color={ink.paper}>
-          本会话上下文
+          本会话上下文剩余
         </T>
         <T
           tabular
@@ -877,7 +1081,7 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
           size={sizes.title}
           color={tone === "ok" ? ink.paper : ink.fuel[tone]}
         >
-          {load === undefined ? "—" : Math.round(load * 100) + "%"}
+          {load === undefined ? "—" : remaining(load * 100)}
         </T>
       </View>
       {load !== undefined && (
@@ -893,7 +1097,7 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
             >
               <View
                 style={{
-                  width: `${load * 100}%`,
+                  width: `${fuelLeft(load * 100)}%`,
                   height: 6,
                   borderRadius: 6,
                   backgroundColor: ink.fuel[tone],
@@ -905,7 +1109,7 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
                 key={level}
                 style={{
                   position: "absolute",
-                  left: `${level * 100}%`,
+                  left: `${fuelLeft(level * 100)}%`,
                   top: 0,
                   bottom: 0,
                   width: 1,
@@ -915,14 +1119,9 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
             ))}
           </View>
           <T tabular size={sizes.secondary} color={ink.soft} lines={2}>
-            {compact(usage.contextUsed!) +
+            {compact(Math.max(0, usage.contextMax! - usage.contextUsed!)) +
               " / " +
-              compact(usage.contextMax!) +
-              (load >= crowded
-                ? " · 即将压缩历史，适合收尾或另开会话"
-                : load >= filling
-                  ? " · 过了六成，留意剩余空间"
-                  : "")}
+              compact(usage.contextMax!)}
           </T>
         </>
       )}
@@ -976,8 +1175,7 @@ export function FuelBrief({
 }) {
   const ink = useInk();
   const sizes = useSizes();
-  const tanks = accounts.filter((item) => !item.problem);
-  const faults = accounts.filter((item) => item.problem);
+  const { tanks, rest, control, byReset } = usePlans(accounts, provider);
   // Paseo caps the entire desktop surface at 440, including its own
   // padding. On a short screen leave room for the anchor and sheet header.
   const { height } = useWindowDimensions();
@@ -1000,6 +1198,7 @@ export function FuelBrief({
         contentContainerStyle={{ gap: 10, paddingBottom: 2 }}
       >
         {session && <SessionCard usage={session} provider={provider} />}
+        {control}
         {tanks.map((account) => (
           <Account
             key={account.key}
@@ -1007,31 +1206,24 @@ export function FuelBrief({
             names={names}
             now={now}
             brief
+            byReset={byReset}
           />
         ))}
-        {!tanks.length && (
+        {!accounts.length && (
           <T lines={3} size={sizes.control} color={ink.soft}>
-            {loading
-              ? "正在读取额度…"
-              : "主机没有上报额度。读取额度需要主机运行 Paseo 0.21 或更新的版本，并登录带额度的提供方。"}
+            {loading ? "正在读取燃料…" : "暂无燃料读数"}
           </T>
         )}
-        {faults.map((account) => (
-          <View key={account.key} style={{ ...row, gap: 6 }}>
-            <Icon name="warn" color={ink.fuel.warning} />
-            <T flex lines={2} size={sizes.secondary} color={ink.soft}>
-              {account.name +
-                " · " +
-                hostsLine(account.hosts, names) +
-                "：" +
-                account.problem}
-            </T>
-          </View>
-        ))}
+        <Unavailable
+          accounts={rest}
+          names={names}
+          now={now}
+          only={!tanks.length}
+        />
       </ScrollView>
       <View testID="quota-actions" style={{ ...row, gap: 8, flexShrink: 0 }}>
         <Button fill small label="在塔台查看燃料舱" on={tower} />
-        <Tool icon="rotateRight" label="刷新额度" on={refresh} />
+        <Tool icon="rotateRight" label="刷新燃料" on={refresh} />
         <T tabular size={sizes.secondary} color={ink.soft}>
           {updated(tanks, now)}
         </T>

@@ -1,5 +1,6 @@
 import {
   useMemo,
+  useRef,
   useCallback,
   useEffect,
   useState,
@@ -7,6 +8,7 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import { sessionSnapshot, workspaceSnapshot } from "./snapshots";
+import { relayAttention } from "./alerts";
 import { createActivityStore } from "./activity";
 import { createQuotaStore } from "./usage";
 import {
@@ -118,7 +120,7 @@ const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
     cwd,
   }),
 );
-const activity = createActivityStore(getPaseoClient);
+const activity = createActivityStore(getPaseoClient, relayAttention);
 const quota = createQuotaStore(getPaseoClient);
 
 // The IDs of the hosts that can answer right now, as one stable string.
@@ -261,16 +263,36 @@ export function useData() {
     () => JSON.stringify(activityGaps(ws, snapshots)),
     [ws, snapshots],
   );
+  // A newly waiting workspace may be the only live signal on a remote host.
+  // Only announce a confirmed request after a transition observed on this
+  // connection. Reopening a surface with pending work stays quiet.
+  const seen = useRef(new Map<string, boolean>());
   useEffect(() => {
+    const previous = seen.current;
     let active = true;
     const current = () => active;
     const missing: ReturnType<typeof activityGaps> = JSON.parse(gaps);
-    for (const [host, id, workspace] of missing)
-      void activity.checkActivity(host, id, workspace, current);
+    for (const [host, id, workspace, signal] of missing) {
+      const announce =
+        signal === "needs_input" &&
+        previous.get(JSON.stringify([host, workspace])) === false;
+      void activity.checkActivity(host, id, workspace, current, announce);
+    }
     return () => {
       active = false;
     };
   }, [gaps, online]);
+  useEffect(() => {
+    const connected = new Set<string>(JSON.parse(online));
+    seen.current = new Map(
+      ws
+        .filter((w) => connected.has(w.ref.hostId))
+        .map((w) => [
+          JSON.stringify([w.ref.hostId, w.ref.id]),
+          w.status === "needs_input" || w.indicator === "needs_input",
+        ]),
+    );
+  }, [ws, online]);
   const config = prefs.status === "ready" ? prefs.values : null;
   const directory = useMemo(
     () => hostDirectory(hosts, config?.hostProfiles),

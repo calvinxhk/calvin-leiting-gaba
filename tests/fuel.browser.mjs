@@ -17,6 +17,7 @@ async function open(browser, options = {}, query = "") {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(5000);
+  await page.context().setOffline(true);
   await page.goto(preview + query);
   return { page, errors };
 }
@@ -44,33 +45,29 @@ for (const engine of [chromium, webkit]) {
       // Two hosts share the Team plan and two the Codex plan: one gauge each.
       for (const plan of ["Max 20x", "Team 5x", "Pro"])
         assert.equal(await main.getByText(plan, { exact: true }).count(), 1);
+      assert.equal(
+        await main.getByText("登录已过期", { exact: true }).count(),
+        0,
+      );
+      await button(main, "已用尽或不可用 · 1").click();
       await main
-        .getByText(
-          "Codex · Mac mini · office：登录已过期，请在这台主机上重新登录",
-        )
+        .getByText("Codex · Mac mini · office", { exact: true })
         .waitFor();
+      await main.getByText("登录已过期", { exact: true }).waitFor();
       await main.getByText("额外用量", { exact: true }).waitFor();
-      await main.getByText("已用 $18.40 / $50.00", { exact: true }).waitFor();
+      await main.getByText("剩余 $31.60 / $50.00", { exact: true }).waitFor();
       // The gauge reads the window closest to its limit until another one
       // is pointed at.
-      const session = button(
-        main,
-        /^5 小时，已用 96%，.*照此速度 9 分钟后用完$/,
-      );
-      const weekly = button(main, /^每周，已用 72%，.*勉强撑到重置$/);
+      const session = button(main, /^5 小时，剩余 4%，.*预计 9 分钟后用尽$/);
+      const weekly = button(main, /^每周，剩余 28%，.*预计接近上限$/);
       const readout = (name) => main.getByText(name, { exact: true }).count();
       await session.waitFor();
-      // The window's own row and the gauge both read 96%.
-      assert.equal(await readout("96%"), 2);
-      assert.equal(await readout("72%"), 1);
+      assert.equal(await readout("4%"), 1);
+      assert.equal(await readout("剩余 4%"), 1);
+      assert.equal(await readout("28%"), 0);
       await weekly.hover();
-      await page.waitForFunction(
-        () =>
-          [...document.querySelectorAll("main *")].filter(
-            (node) => node.textContent === "72%" && node.children.length < 2,
-          ).length === 2,
-      );
-      assert.equal(await readout("96%"), 1);
+      await main.getByText("28%", { exact: true }).waitFor();
+      assert.equal(await readout("4%"), 0);
       await page.mouse.move(2, 2);
       // A press keeps the window on the gauge after the pointer leaves.
       await weekly.click();
@@ -80,13 +77,13 @@ for (const engine of [chromium, webkit]) {
       await page.mouse.move(2, 2);
       assert.equal(await weekly.getAttribute("aria-selected"), "false");
       // A bar in the context bay opens its session.
-      const bar = button(main, /^打开会话 .+ · 上下文 93%$/);
+      const bar = button(main, /^打开会话 .+ · 上下文剩余 7%$/);
       await bar.hover();
-      await main.getByText(/^93% · 186k \/ 200k$/).waitFor();
+      await main.getByText(/^7% · 14\.0k \/ 200k$/).waitFor();
       await bar.click();
       assert.match(await page.locator("#target").innerText(), /agentId/);
-      await button(main, "刷新额度").click();
-      await main.getByText(/额度与用量 · 刚刚更新/).waitFor();
+      await button(main, "刷新燃料").click();
+      await main.getByText(/剩余燃料 · 刚刚更新/).waitFor();
       // The quota line among the leads jumps down to the same deck.
       await page.mouse.wheel(0, -5000);
       await button(main, /^看燃料舱 · Claude Max 20x/).click();
@@ -96,20 +93,23 @@ for (const engine of [chromium, webkit]) {
   );
 }
 
-test("侧栏底部的额度行和输入框上方的用量胶囊都能打开读数，并通往塔台", async (step) => {
+test("侧栏底部的燃料行和输入框上方的用量胶囊都能打开读数，并通往塔台", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const { page, errors } = await open(browser);
   await page.getByText("侧边栏", { exact: true }).click();
-  const row = page.getByRole("button", { name: "额度", exact: true });
+  const row = page.getByRole("button", { name: "燃料", exact: true });
   await row.waitFor();
-  await page.locator(".native").getByText("Claude 5 小时").waitFor();
+  await page.locator(".native").getByText("Codex 每周").waitFor();
   await row.click();
   const popover = page.locator("#popover");
-  await button(popover, /^5 小时，已用 79%/).waitFor();
-  // A popover lists the two windows on each gauge and nothing else.
+  await button(popover, /^5 小时，剩余 21%/).waitFor();
+  // The brief opens on primary periods, with model details one tap away.
   assert.equal(await popover.getByText("每周 · Fable").count(), 0);
-  assert.equal(await popover.getByText("本会话上下文").count(), 0);
+  assert.equal(await popover.getByText("本会话上下文剩余").count(), 0);
+  await button(popover, "显示其他周期").click();
+  await popover.getByText("每周 · Fable").waitFor();
+  await button(popover, "收起其他周期").click();
   await button(popover, "在塔台查看燃料舱").click();
   await page.locator("main").getByText("塔台", { exact: true }).waitFor();
   await inView(page, page.locator("main").getByText("燃料舱", { exact: true }));
@@ -122,11 +122,11 @@ test("侧栏底部的额度行和输入框上方的用量胶囊都能打开读�
   const label = await pill.getAttribute("aria-label");
   assert.match(
     label,
-    /^上下文已用 \d+% · [\d.]+k \/ 200k，Claude 5 小时已用 79%$/,
+    /^上下文剩余 \d+% · [\d.]+k \/ 200k，Claude 5 小时 剩余 21%$/,
   );
-  assert.match(await pill.innerText(), /^上下文 \d+%$/);
+  assert.match(await pill.innerText(), /^上下文剩余 \d+%$/);
   await pill.click();
-  await popover.getByText("本会话上下文").waitFor();
+  await popover.getByText("本会话上下文剩余").waitFor();
   await popover.getByText("最近一轮").waitFor();
   // Only this session's own host is listed.
   assert.equal(await popover.getByText("Max 20x").count(), 0);
@@ -134,16 +134,12 @@ test("侧栏底部的额度行和输入框上方的用量胶囊都能打开读�
   assert.deepEqual(errors, []);
 });
 
-test("主机不上报额度时不占底部一行，燃料舱说明原因，上下文照常读取", async (step) => {
+test("主机不上报燃料时不占底部一行，燃料舱说明原因，上下文照常读取", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const { page, errors } = await open(browser, {}, "?quota=0");
   const main = page.locator("main");
-  await main
-    .getByText(
-      "这些主机没有上报额度。读取额度需要主机运行 Paseo 0.21 或更新的版本。",
-    )
-    .waitFor();
+  await main.getByText("燃料读取失败").waitFor();
   await main.getByText("最近一轮 token").waitFor();
   // Nothing to forecast about plans that report nothing.
   const leads = await main
@@ -152,15 +148,15 @@ test("主机不上报额度时不占底部一行，燃料舱说明原因，上�
     .evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute("aria-label").split(" · ")[0]),
     );
-  assert.ok(!leads.includes("额度") && leads.includes("上下文"), String(leads));
+  assert.ok(!leads.includes("燃料") && leads.includes("上下文"), String(leads));
   // The session's own reading still has its pill.
   await page.getByText("侧边栏", { exact: true }).click();
   assert.match(
     await page.locator(".composer button").getAttribute("aria-label"),
-    /^上下文已用 \d+% · [\d.]+k \/ 200k$/,
+    /^上下文剩余 \d+% · [\d.]+k \/ 200k$/,
   );
   assert.equal(
-    await page.getByRole("button", { name: "额度", exact: true }).count(),
+    await page.getByRole("button", { name: "燃料", exact: true }).count(),
     0,
   );
   assert.deepEqual(errors, []);
@@ -182,8 +178,8 @@ test("手机上燃料舱排在提醒下方，从提醒跳过去后仪表可点�
   await jump.tap();
   const title = main.getByText("燃料舱", { exact: true });
   await inView(page, title);
-  await main.getByText("额度与用量 · 刚刚更新").waitFor();
-  const weekly = button(main, /^每周，已用 72%/);
+  await main.getByText("剩余燃料 · 刚刚更新").waitFor();
+  const weekly = button(main, /^每周，剩余 28%/);
   await weekly.scrollIntoViewIfNeeded();
   await weekly.tap();
   assert.equal(await weekly.getAttribute("aria-selected"), "true");
@@ -197,7 +193,7 @@ test("手机上燃料舱排在提醒下方，从提醒跳过去后仪表可点�
   assert.deepEqual(errors, []);
 });
 
-test("同一主机切换 Codex 和 Claude 时，胶囊只提示当前提供方的额度", async (step) => {
+test("同一主机切换 Codex 和 Claude 时，胶囊只提示当前提供方的燃料", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const { page, errors } = await open(browser, {}, "?fleet=small");
@@ -206,10 +202,13 @@ test("同一主机切换 Codex 和 Claude 时，胶囊只提示当前提供方�
   const composer = page.locator(".composer");
   await aside.getByRole("tab", { name: /^航行中/ }).click();
   await button(aside, /^会话 看一下 PR/).click();
-  await button(composer, /^上下文已用 .+，Codex 每周已用 58%$/).waitFor();
+  await button(
+    composer,
+    /^上下文剩余 .+，Codex 每周 剩余 42%，点数余额 38,640 点$/,
+  ).waitFor();
   await aside.getByRole("tab", { name: /^已靠港/ }).click();
   await button(aside, /^会话 侧栏视觉优化/).click();
-  await button(composer, /^上下文已用 .+，Claude 5 小时已用 79%$/).waitFor();
+  await button(composer, /^上下文剩余 .+，Claude 5 小时 剩余 21%$/).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -226,7 +225,7 @@ for (const [engine, width, height, touch] of [
       width +
       "×" +
       height +
-      " 额度弹窗能滚到底，刷新与塔台入口始终可点",
+      " 燃料弹窗能滚到底，刷新与塔台入口始终可点",
     async (step) => {
       const browser = await engine.launch();
       step.after(() => browser.close());
@@ -236,12 +235,15 @@ for (const [engine, width, height, touch] of [
         isMobile: touch,
       });
       await page.getByText("侧边栏", { exact: true }).click();
-      await button(page, "额度").click();
+      await button(page, "燃料").click();
       const pop = page.locator("#popover");
       const list = pop.getByTestId("quota-list");
       const actions = pop.getByTestId("quota-actions");
-      const refresh = button(pop, "刷新额度");
+      const refresh = button(pop, "刷新燃料");
       const jump = button(pop, "在塔台查看燃料舱");
+      const expired = button(pop, "已用尽或不可用 · 1");
+      if (touch) await expired.tap();
+      else await expired.click();
       await pop.getByText(/登录已过期/).waitFor({ state: "attached" });
       const fixed = await actions.boundingBox();
       const bounds = await pop.boundingBox();
@@ -286,6 +288,186 @@ for (const [engine, width, height, touch] of [
         const box = title?.getBoundingClientRect();
         return box && box.top >= 0 && box.bottom <= innerHeight;
       });
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
+for (const [engine, width, height] of [
+  [chromium, 1280, 870],
+  [webkit, 320, 625],
+  [chromium, 812, 375],
+]) {
+  test(
+    engine.name() +
+      " " +
+      width +
+      " 混合套餐、数字周期、余量与重置排序、触控上下文明细",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const touch = width < 1000;
+      const { page, errors } = await open(
+        browser,
+        { viewport: { width, height }, hasTouch: touch, isMobile: touch },
+        "?quota=mixed",
+      );
+      const hit = async (element) => {
+        await element.waitFor();
+        await element.scrollIntoViewIfNeeded();
+        if (!touch) return element.press("Enter");
+        const box = await element.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        await element.tap();
+      };
+      await button(page, "侧边栏").click();
+      const footer = page.locator("aside");
+      await hit(button(footer, "Codex 每周 剩余 42% · 38,640 点"));
+      const pop = page.locator("#popover");
+      const first = () =>
+        pop
+          .getByRole("button", { name: /，剩余 / })
+          .first()
+          .getAttribute("aria-label");
+      await pop.getByText("Pro", { exact: true }).waitFor();
+      assert.match(await first(), /^5 小时，剩余 66%/);
+      assert.equal(await pop.getByText("登录已过期").count(), 0);
+      assert.equal(await pop.getByText("旧周期").count(), 0);
+      assert.equal(await pop.getByText("10", { exact: true }).count(), 0);
+      assert.equal(await pop.getByText("套餐 10", { exact: true }).count(), 1);
+      await pop.getByText("剩余 30 次 / 80 次").waitFor();
+      await hit(button(pop, "最早重置"));
+      assert.match(await first(), /^周期 10，剩余 10%/);
+      const numeric = button(pop, /^周期 10，剩余 10%/);
+      await hit(numeric);
+      assert.equal(await numeric.getAttribute("aria-expanded"), "true");
+      assert.equal(await numeric.getByText(/已用/).count(), 0);
+      assert.equal(await numeric.getByText(/重置$/).count(), 2);
+      await numeric.getByText(/重置$/).last().waitFor();
+      await hit(button(pop, "剩余最多"));
+      assert.match(await first(), /^5 小时，剩余 66%/);
+      await hit(button(pop, "已用尽或不可用 · 3"));
+      await pop.getByText("登录已过期").waitFor();
+      await pop.getByText("重置后待更新").waitFor();
+      await button(pop, /^每周，剩余 0%/).waitFor();
+      await hit(button(pop, "在塔台查看燃料舱"));
+      const main = page.locator("main");
+      await main.getByText("燃料舱", { exact: true }).waitFor();
+      await hit(button(main, /^上下文明细 · /));
+      await hit(button(main, /^更多会话 · 还有/));
+      const targets = main.getByRole("button", {
+        name: /^打开会话 .+ · 上下文剩余 \d+% · /,
+      });
+      assert.equal(await targets.count(), 20);
+      await hit(targets.last());
+      assert.match(await page.locator("#target").innerText(), /agentId/);
+      await button(page, /^模拟跳转/).click();
+      await hit(button(main, "收起上下文明细"));
+      assert.equal(await targets.count(), 0);
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+      );
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
+test("全部失效时直接列出原因和刷新，有余额时底栏优先显示实际单位", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const { page, errors } = await open(browser, {}, "?quota=expired");
+  await button(page, "侧边栏").click();
+  await button(page.locator("aside"), "已用尽").click();
+  const pop = page.locator("#popover");
+  await pop.getByText("登录已过期").waitFor();
+  await pop.getByText("重置后待更新").waitFor();
+  await button(pop, "刷新燃料").click();
+  assert.equal(await button(pop, "剩余最多").count(), 0);
+  await page.goto(preview + "?quota=balance");
+  await button(page, "侧边栏").click();
+  await button(page.locator("aside"), "Codex 剩余 30 次 / 80 次").click();
+  await pop.getByText("按次付费").waitFor();
+  assert.deepEqual(errors, []);
+});
+
+for (const [engine, width, height] of [
+  [chromium, 1440, 920],
+  [webkit, 320, 620],
+  [chromium, 812, 375],
+]) {
+  test(
+    engine.name() +
+      " " +
+      width +
+      " Codex 周燃料与点数同时可读，周额度用尽仍可查点数",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const touch = width < 1000;
+      const { page, errors } = await open(
+        browser,
+        { viewport: { width, height }, hasTouch: touch, isMobile: touch },
+        "?quota=weekly",
+      );
+      const hit = async (locator) =>
+        touch ? locator.tap() : locator.press("Enter");
+      const main = page.locator("main");
+      const aside = page.locator("aside");
+      const pop = page.locator("#popover");
+      for (const left of [10, 0]) {
+        if (!left) await page.goto(preview + "?quota=extra");
+        await hit(button(page, "侧边栏"));
+        const amount = button(
+          aside,
+          left ? "Codex 每周 剩余 10% · 38,640 点" : "Codex 剩余 38,640 点",
+        );
+        await amount.waitFor();
+        const rect = await amount.boundingBox();
+        assert.ok(
+          rect.x + rect.width <= width &&
+            rect.width >= 44 &&
+            (!touch || rect.height >= 44),
+        );
+        assert.ok(
+          await amount.evaluate(
+            (el) =>
+              el.scrollWidth <= el.clientWidth + 1 &&
+              [...el.querySelectorAll("*")].every(
+                (child) =>
+                  !child.clientWidth ||
+                  child.scrollWidth <= child.clientWidth + 1,
+              ),
+          ),
+        );
+        if (touch)
+          assert.ok(
+            (await button(aside, "燃料").boundingBox()).height <= 46,
+            "侧栏燃料入口保持单行",
+          );
+        await hit(amount);
+        await pop.getByText("点数余额", { exact: true }).waitFor();
+        await pop.getByText("38,640 点", { exact: true }).waitFor();
+        const period = button(pop, new RegExp("^每周，剩余 " + left + "%"));
+        const track = period.getByTestId("reserve-track");
+        const ratio = await track.evaluate(
+          (el) =>
+            el.firstElementChild.getBoundingClientRect().width /
+            el.getBoundingClientRect().width,
+        );
+        assert.ok(Math.abs(ratio - left / 100) < 0.01, String(ratio));
+        assert.equal(await pop.getByText(/已用尽或不可用/).count(), 0);
+        await hit(button(pop, "在塔台查看燃料舱"));
+        const gauge = main.getByRole("progressbar", { name: "每周剩余燃料" });
+        await gauge.waitFor();
+        assert.equal(await gauge.getAttribute("aria-valuenow"), String(left));
+        assert.equal(
+          await main.getByText("点数余额", { exact: true }).count(),
+          1,
+        );
+        await main.getByText("38,640 点", { exact: true }).first().waitFor();
+      }
       assert.deepEqual(errors, []);
     },
   );

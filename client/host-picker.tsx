@@ -31,6 +31,15 @@ function EditMachine({
   const [alias, rename] = useState(machine.alias);
   const [note, annotate] = useState(machine.note);
   const [pinned, pin] = useState(machine.pinned);
+  async function submit() {
+    if (
+      !saving &&
+      (await save(
+        setHostProfile(config, machine.serverId, { alias, note, pinned }),
+      ))
+    )
+      close();
+  }
   return (
     <Panel>
       <T bold size={sizes.control} lines={2}>
@@ -39,14 +48,34 @@ function EditMachine({
       <T selectable muted size={sizes.secondary} lines={3}>
         {machine.serverId}
       </T>
+      <View style={{ ...row, justifyContent: "space-between" }}>
+        <T muted size={sizes.secondary}>
+          本机别名
+        </T>
+        {!!alias && (
+          <Button
+            small
+            quiet
+            label="恢复原名"
+            disabled={saving}
+            on={() => rename("")}
+          />
+        )}
+      </View>
       <Input
-        placeholder="别名，如随身本"
+        placeholder="主机别名"
+        disabled={saving}
+        escape={close}
+        submit={() => void submit()}
         value={alias}
         set={rename}
         maxLength={28}
       />
       <Input
-        placeholder="用途或位置，如办公室构建机"
+        placeholder="用途或位置"
+        disabled={saving}
+        escape={close}
+        submit={() => void submit()}
         value={note}
         set={annotate}
         maxLength={64}
@@ -66,23 +95,9 @@ function EditMachine({
           selected
           disabled={saving}
           label="保存"
-          on={async () => {
-            if (
-              await save(
-                setHostProfile(config, machine.serverId, {
-                  alias,
-                  note,
-                  pinned,
-                }),
-              )
-            )
-              close();
-          }}
+          on={() => void submit()}
         />
       </View>
-      <T muted size={sizes.secondary} lines={3}>
-        仅在本设备显示。清空别名可恢复原名。
-      </T>
     </Panel>
   );
 }
@@ -271,14 +286,11 @@ export function HostPicker({
             </View>
           );
         })}
-        <View style={{ padding: 6 }}>
-          <T muted size={sizes.secondary} lines={4}>
-            {hosts.length
-              ? "点在线主机只看这一台。用铅笔设置别名、用途和置顶。"
-              : "没有已配置的主机。"}
-            添加或重连请到 Paseo 的「主机」。
+        {!hosts.length && (
+          <T muted size={sizes.control}>
+            暂无主机
           </T>
-        </View>
+        )}
       </Body>
     </View>
   );

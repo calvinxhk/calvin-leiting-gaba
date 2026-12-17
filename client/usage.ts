@@ -168,6 +168,12 @@ export type Balance = {
   id: string;
   label: string;
   text: string;
+  // Keep a separate, unabridged count for balances which have no known cap.
+  value: string;
+  unit: "usd" | "credits" | "requests" | "tokens";
+  left: number;
+  exhausted: boolean;
+  resetsAt?: number;
   tone: Tone;
 };
 export type QuotaAccount = {
@@ -177,7 +183,8 @@ export type QuotaAccount = {
   plan: string;
   windows: QuotaWindow[];
   balances: Balance[];
-  // Why there is nothing to show, in the provider's own words.
+  // A headline period is stale or lacks a usable reading.
+  partial?: boolean;
   problem?: string;
   hosts: string[];
   fetchedAt?: number;
@@ -193,12 +200,26 @@ const spans: [number, string][] = [
 // Hosts label their windows in English. Name the common ones by their length
 // and keep a model or tier the host appended to the label.
 function windowName({ id, label, durationSeconds }: SourceWindow) {
+  if (id === "individual_limit") return "个人支出上限";
   const span = spans.find(([seconds]) => seconds === durationSeconds)?.[1];
   const detail = label.includes(" · ")
     ? label.slice(label.indexOf(" · ") + 3)
     : "";
   if (span) return detail ? span + " · " + detail : span;
-  return label || id;
+  if (durationSeconds && durationSeconds > 0) {
+    const hours = durationSeconds / 3600;
+    const name =
+      hours % 24 === 0
+        ? hours / 24 + " 天"
+        : hours >= 1
+          ? hours + " 小时"
+          : Math.ceil(durationSeconds / 60) + " 分钟";
+    return detail ? name + " · " + detail : name;
+  }
+  const name = label.trim() || id;
+  if (name === "Primary limit") return "主要周期";
+  if (name === "Secondary limit") return "次要周期";
+  return /^\d+$/.test(name) ? "周期 " + name : name;
 }
 
 export function toneOf(used: number | undefined): Tone {
@@ -210,12 +231,11 @@ export function toneOf(used: number | undefined): Tone {
 }
 
 function windowOf(source: SourceWindow): QuotaWindow {
-  const used =
-    amount(source.usedPct) ??
-    (amount(source.remainingPct) === undefined
-      ? undefined
-      : 100 - source.remainingPct!);
-  const bounded = used === undefined ? undefined : Math.min(100, used);
+  // Prefer the host's explicit remaining figure when both are available.
+  const reserve = amount(source.remainingPct);
+  const used = reserve === undefined ? amount(source.usedPct) : 100 - reserve;
+  const bounded =
+    used === undefined ? undefined : Math.min(100, Math.max(0, used));
   return {
     id: source.id,
     name: windowName(source),
@@ -234,25 +254,58 @@ function windowOf(source: SourceWindow): QuotaWindow {
 }
 
 const units = { tokens: " tokens", credits: " 点", requests: " 次", usd: "" };
-function balanceOf(source: NonNullable<Source["balances"]>[number]): Balance {
-  const show = (value: number) =>
-    source.unit === "usd" ? money(value) : compact(value) + units[source.unit];
-  const remaining = amount(source.remaining);
+// Credits are spendable units, not token telemetry. "38.6k" obscures the
+// actual balance, and a balance with no cap cannot be made into a percentage.
+function balanceOf(
+  source: NonNullable<Source["balances"]>[number],
+): Balance | undefined {
+  const show = (value: number) => {
+    if (source.unit === "usd")
+      return value > 0 && value < 0.01
+        ? "<$0.01"
+        : "$" +
+            value.toLocaleString("en-US", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            });
+    return (
+      (value > 0 && value < 0.01
+        ? "<0.01"
+        : value.toLocaleString("en-US", { maximumFractionDigits: 2 })) +
+      units[source.unit]
+    );
+  };
   const used = amount(source.used);
   const limit = amount(source.limit);
+  const left =
+    amount(source.remaining) ??
+    (limit !== undefined && used !== undefined
+      ? Math.max(0, limit - used)
+      : undefined);
+  if (left === undefined) return;
+  const value = show(left);
   return {
     id: source.id,
-    label: source.label,
-    text:
-      remaining !== undefined
-        ? "剩 " + show(remaining) + (limit ? " / " + show(limit) : "")
-        : used !== undefined
-          ? "已用 " + show(used) + (limit ? " / " + show(limit) : "")
-          : "—",
+    unit: source.unit,
+    left,
+    value,
+    label:
+      source.id === "credits" || source.label.toLowerCase() === "credits"
+        ? "点数余额"
+        : source.id.startsWith("individual_limit_")
+          ? "支出限额"
+          : source.label,
+    resetsAt: moment(source.resetsAt),
+    exhausted: left === 0,
+    text: "剩余 " + value + (limit ? " / " + show(limit) : ""),
     tone:
-      source.tone === "danger" || source.tone === "warning"
-        ? source.tone
-        : "ok",
+      left === 0
+        ? "danger"
+        : source.tone === "danger" || source.tone === "warning"
+          ? source.tone
+          : limit
+            ? toneOf(100 - (100 * left) / limit)
+            : "ok",
   };
 }
 
@@ -284,9 +337,12 @@ function sameTank(left: Tank, right: Tank) {
   // Nothing to tell the two apart by time: the figures have to agree.
   return (
     left.balances.every(
-      ({ id, text }, index) =>
+      ({ id, text, unit }, index) =>
         id === right.balances[index]!.id &&
-        (anchored || text === right.balances[index]!.text),
+        unit === right.balances[index]!.unit &&
+        // Independent credit pools can have exactly the same weekly reset.
+        ((anchored && unit !== "credits") ||
+          text === right.balances[index]!.text),
     ) &&
     (anchored ||
       left.windows.every(
@@ -297,44 +353,194 @@ function sameTank(left: Tank, right: Tank) {
   );
 }
 
-// The same account is often signed in on several hosts. Show it once, with
-// the freshest reading, and name the hosts that share it.
+// Model-specific caps can be exhausted independently of a general plan.
+// Only the provider's headline windows constrain which plan goes first.
+export function limitingWindow(account: QuotaAccount) {
+  const measured = account.windows.filter(
+    (window) => window.used !== undefined,
+  );
+  const summary = measured.filter((window) => window.summary);
+  return (summary.length ? summary : measured).reduce<QuotaWindow | undefined>(
+    (most, window) => (!most || window.used! > most.used! ? window : most),
+    undefined,
+  );
+}
+
+// Codex may report a personal spending cap in credits alongside a real
+// credit balance. A cap is not a second pool of money.
+export function creditPool(account: QuotaAccount) {
+  return account.balances.find(
+    (b) => b.unit === "credits" && b.id === "credits",
+  );
+}
+
+export function hasBackupCredits(account: QuotaAccount) {
+  const credits = creditPool(account);
+  return (
+    !!credits &&
+    !credits.exhausted &&
+    !account.windows.some(
+      (w) => w.id === "individual_limit" && w.used === 100,
+    ) &&
+    !account.balances.some(
+      (b) => b.id.startsWith("individual_limit_") && b.exhausted,
+    )
+  );
+}
+
+export function depleted(account: QuotaAccount) {
+  const window = limitingWindow(account);
+  if (window) return window.used! >= 100 && !hasBackupCredits(account);
+  return (
+    !!account.balances.length &&
+    account.balances.every((balance) => balance.exhausted)
+  );
+}
+
+export function balanceHeadline(accounts: readonly QuotaAccount[]) {
+  for (const account of accounts) {
+    if (account.problem || depleted(account)) continue;
+    const balance = hasBackupCredits(account)
+      ? creditPool(account)
+      : account.balances.find(
+          (b) =>
+            !b.exhausted &&
+            !b.id.startsWith("individual_limit_") &&
+            b.id !== "credits",
+        );
+    if (balance) return { account, balance };
+  }
+}
+
+export function shortProvider(account: QuotaAccount) {
+  switch (account.provider.toLowerCase()) {
+    case "codex":
+      return "Codex";
+    case "claude":
+      return "Claude";
+    default:
+      return account.name;
+  }
+}
+
+export function planLabel(plan: string) {
+  return /^\d+$/.test(plan) ? "套餐 " + plan : plan;
+}
+
+export function nextAccountReset(account: QuotaAccount) {
+  const upcoming = [
+    ...account.windows.filter((w) => w.used !== undefined),
+    ...account.balances,
+  ].map((item) => item.resetsAt ?? Infinity);
+  return Math.min(...upcoming);
+}
+
+// The provider reports consumption. Every gauge, bar and percentage displays
+// fuel left; keep the inversion here so a different surface can't invert twice.
+export function fuelLeft(used: number) {
+  return Math.min(100, Math.max(0, 100 - used));
+}
+
+export function remaining(used?: number) {
+  if (used === undefined) return "—";
+  const left = fuelLeft(used);
+  if (left > 0 && left < 1) return "<1%";
+  if (left > 99 && left < 100) return ">99%";
+  return Math.round(left) + "%";
+}
+
+// Legacy host errors can include shell commands and arbitrary response
+// bodies. Only show the state, never forward those messages into the UI.
+function reportProblem(source: Source) {
+  if (source.status !== "error" && source.status !== "unavailable") return;
+  const message = source.error?.trim() ?? "";
+  if (/login expired|登录(已)?(过期|失效)/i.test(message)) return "登录已过期";
+  if (/login rejected|unauthori[sz]ed|登录被拒绝|HTTP 40[13]/i.test(message))
+    return "登录被拒绝";
+  if (/timed? ?out|超时/i.test(message)) return "读取超时";
+  if (/no quota/i.test(message)) return "暂无读数";
+  return source.status === "error" ? "读取失败" : "不可用";
+}
+
+// A failed refresh can leave old providers in the store. Never offer their
+// cached values, or carry a previous period's consumption across a reset.
 export function quotaAccounts(
   hosts: ReadonlyMap<string, HostQuota>,
   scope = "",
+  now = Date.now(),
 ): QuotaAccount[] {
   const accounts: QuotaAccount[] = [];
-  for (const [hostId, { providers, fetchedAt }] of hosts) {
+  for (const [hostId, { providers, fetchedAt, failed }] of hosts) {
     if (scope && scope !== hostId) continue;
     for (const source of providers) {
-      const windows = source.windows.map(windowOf);
-      const balances = (source.balances ?? []).map(balanceOf);
-      const problem =
-        source.status === "error"
-          ? source.error?.trim() || "读取额度失败"
-          : undefined;
-      // A provider nobody signed in to has nothing to say.
-      if (!problem && !windows.length && !balances.length) continue;
-      const plan = source.planLabel ?? "";
+      const name = source.displayName?.trim() || source.providerId;
+      const plan = source.planLabel?.trim() || "";
       const read = moment(source.fetchedAt) ?? fetchedAt;
+      let problem = failed ? "刷新失败" : reportProblem(source);
+      // An unconfigured provider reports no login and no problem.
+      if (
+        source.status === "unavailable" &&
+        !source.error &&
+        !source.windows.length &&
+        !source.balances?.length
+      )
+        continue;
+      const active = (item: { resetsAt?: string | null }) => {
+        const reset = moment(item.resetsAt);
+        return !item.resetsAt || (reset !== undefined && reset > now);
+      };
+      const windows = problem
+        ? []
+        : source.windows.filter(active).map(windowOf);
+      const balances = problem
+        ? []
+        : (source.balances ?? [])
+            .filter(active)
+            .map(balanceOf)
+            .filter((balance): balance is Balance => balance !== undefined);
+      const partial =
+        !problem &&
+        source.windows.some(
+          (w) =>
+            w.summary &&
+            (!active(w) ||
+              (amount(w.usedPct) === undefined &&
+                amount(w.remainingPct) === undefined)),
+        );
+      if (
+        !problem &&
+        !windows.some((w) => w.used !== undefined) &&
+        !balances.length
+      ) {
+        if (!source.windows.length && !source.balances?.length) continue;
+        problem =
+          source.windows.some((w) => !active(w)) ||
+          source.balances?.some((b) => !active(b))
+            ? "重置后待更新"
+            : "暂无读数";
+      }
       const known =
         !problem &&
         accounts.find(
           (item) =>
             !item.problem &&
+            !item.hosts.includes(hostId) &&
             item.provider === source.providerId &&
             item.plan === plan &&
+            item.name === name &&
+            item.partial === partial &&
             sameTank(item, { windows, balances }),
         );
       if (!known) {
         accounts.push({
           key: "",
           provider: source.providerId,
-          name: source.displayName || source.providerId,
+          name,
           plan,
           windows,
           balances,
           problem,
+          partial,
           hosts: [hostId],
           fetchedAt: read,
         });
@@ -342,15 +548,14 @@ export function quotaAccounts(
       }
       known.hosts.push(hostId);
       if ((read ?? 0) > (known.fetchedAt ?? 0))
-        Object.assign(known, { windows, balances, fetchedAt: read });
+        Object.assign(known, { windows, balances, partial, fetchedAt: read });
     }
   }
-  // A key that outlives a changing reading, so a gauge on screen keeps its
-  // place and its pinned window when the numbers move.
   const taken = new Map<string, number>();
   for (const account of accounts) {
     const base = JSON.stringify([
       account.provider,
+      account.name,
       account.plan,
       !!account.problem,
       [...account.hosts].sort()[0],
@@ -359,44 +564,48 @@ export function quotaAccounts(
     taken.set(base, seen + 1);
     account.key = seen ? base + "#" + seen : base;
   }
+  const tier = (account: QuotaAccount) =>
+    account.problem
+      ? 4
+      : depleted(account)
+        ? 3
+        : account.partial
+          ? 2
+          : (limitingWindow(account)?.used ?? 100) < 100
+            ? 0
+            : 1;
   return accounts.sort(
     (left, right) =>
-      Number(!!left.problem) - Number(!!right.problem) ||
+      tier(left) - tier(right) ||
+      (limitingWindow(left)?.used ?? 0) - (limitingWindow(right)?.used ?? 0) ||
       left.name.localeCompare(right.name) ||
       left.plan.localeCompare(right.plan) ||
       left.key.localeCompare(right.key),
   );
 }
 
-// The two windows drawn as rings: the provider's own headline pair, shortest
-// first so the inner ring is the one that resets soonest.
-export function ringWindows(account: QuotaAccount) {
-  const measured = account.windows.filter(({ used }) => used !== undefined);
-  const headline = measured.filter(({ summary }) => summary);
-  return (headline.length ? headline : measured)
-    .slice(0, 2)
-    .sort(
-      (left, right) =>
-        (left.duration ?? Infinity) - (right.duration ?? Infinity),
-    );
+// Data worth offering at a glance. A balance-only account has no percentage.
+export function headline(accounts: readonly QuotaAccount[]) {
+  for (const account of accounts) {
+    if (account.problem || account.partial || depleted(account)) continue;
+    const window = limitingWindow(account);
+    if (window && window.used! < 100) return { account, window };
+  }
 }
 
-const rank: Record<Tone, number> = { ok: 0, warning: 1, danger: 2 };
-
-// The window to read first: the most pressing tone, then the fullest.
-export function pressing<Item extends { tone: Tone; used?: number }>(
-  windows: Item[],
-) {
-  let chosen: Item | undefined;
-  for (const item of windows)
-    if (
-      !chosen ||
-      rank[item.tone] > rank[chosen.tone] ||
-      (rank[item.tone] === rank[chosen.tone] &&
-        (item.used ?? -1) > (chosen.used ?? -1))
+// In the compact popover, prefer the provider's two headline periods.
+export function primaryWindows(account: QuotaAccount, byReset = false) {
+  const measured = account.windows.filter(({ used }) => used !== undefined);
+  const summary = measured.filter(({ summary }) => summary);
+  const candidates = !byReset && summary.length ? summary : measured;
+  return candidates
+    .sort(
+      (a, b) =>
+        (byReset ? (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity) : 0) ||
+        (a.duration ?? Infinity) - (b.duration ?? Infinity) ||
+        (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity),
     )
-      chosen = item;
-  return chosen;
+    .slice(0, 2);
 }
 
 export type Pace = {
@@ -414,10 +623,13 @@ export function paceOf(window: QuotaWindow, now: number): Pace {
     resetsAt !== undefined && duration
       ? Math.min(1, Math.max(0, (now - (resetsAt - duration)) / duration))
       : undefined;
-  if (used === undefined) return { elapsed, verdict: "unknown" };
+  if (used === undefined || (resetsAt !== undefined && resetsAt <= now))
+    return { elapsed, verdict: "unknown" };
   if (used >= 100) return { elapsed, verdict: "empty" };
   if (window.runsOutAt !== undefined && window.runsOutAt > now)
-    return { elapsed, verdict: "over", runsOutAt: window.runsOutAt };
+    return resetsAt !== undefined && window.runsOutAt >= resetsAt
+      ? { elapsed, verdict: "spare" }
+      : { elapsed, verdict: "over", runsOutAt: window.runsOutAt };
   // The first minutes of a window say little about the rest of it.
   if (elapsed === undefined || elapsed < 0.04 || !used)
     return { elapsed, verdict: used ? "unknown" : "spare" };
@@ -463,16 +675,16 @@ export function span(milliseconds: number) {
 export function resetLine(window: QuotaWindow, now: number) {
   if (window.resetsAt === undefined) return "";
   return window.resetsAt <= now
-    ? "即将重置"
+    ? "重置后待更新"
     : span(window.resetsAt - now) + "后重置";
 }
 
 export function paceLine(pace: Pace, now: number) {
-  if (pace.verdict === "empty") return "额度已用完";
+  if (pace.verdict === "empty") return "已用尽";
   if (pace.verdict === "over" && pace.runsOutAt !== undefined)
-    return "照此速度 " + span(pace.runsOutAt - now) + "后用完";
-  if (pace.verdict === "tight") return "勉强撑到重置";
-  if (pace.verdict === "spare") return "可撑到重置";
+    return "预计 " + span(pace.runsOutAt - now) + "后用尽";
+  if (pace.verdict === "tight") return "预计接近上限";
+  if (pace.verdict === "spare") return "预计有余量";
   return "";
 }
 
@@ -521,7 +733,18 @@ export function createQuotaStore(
           failed: true,
         });
       }
-      if (!closed && turn === round) timer = setTimeout(load, interval);
+      if (!closed && turn === round) {
+        const now = Date.now();
+        const wait = state.get(hostId)?.providers.reduce((delay, source) => {
+          for (const item of [...source.windows, ...(source.balances ?? [])]) {
+            const reset = moment(item.resetsAt);
+            if (reset && reset > now)
+              delay = Math.min(delay, reset - now + 100);
+          }
+          return delay;
+        }, interval);
+        timer = setTimeout(load, wait);
+      }
     }
     void load();
     return {

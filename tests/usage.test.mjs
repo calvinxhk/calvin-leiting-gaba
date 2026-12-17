@@ -19,9 +19,18 @@ const {
   contextLoad,
   promptTokens,
   fleetUsage,
-  quotaAccounts,
-  ringWindows,
-  pressing,
+  quotaAccounts: readAccounts,
+  headline,
+  remaining,
+  depleted,
+  balanceHeadline,
+  creditPool,
+  hasBackupCredits,
+  fuelLeft,
+  primaryWindows,
+  limitingWindow,
+  nextAccountReset,
+  planLabel,
   paceOf,
   paceLine,
   resetLine,
@@ -35,6 +44,7 @@ const {
     Buffer.from(outputFiles[0].text).toString("base64")
 );
 
+const quotaAccounts = (hosts, scope = "") => readAccounts(hosts, scope, now);
 const hour = 3600_000;
 const now = Date.parse("2026-12-15T04:00:00Z");
 
@@ -213,12 +223,12 @@ test("额度窗口按时长命名，同一账号在多台主机只出现一次",
       problem,
     ]),
     [
-      ["Claude", "Max", ["studio"], undefined],
       ["Claude", "Team 5x", ["mini", "linux"], undefined],
+      ["Claude", "Max", ["studio"], undefined],
       ["Codex", "", ["studio"], "登录已过期"],
     ],
   );
-  const [max, team] = accounts;
+  const [team, max] = accounts;
   assert.deepEqual(
     team.windows.map(({ name, used, tone }) => [name, used, tone]),
     [
@@ -227,12 +237,12 @@ test("额度窗口按时长命名，同一账号在多台主机只出现一次",
       ["每周 · Fable", 21, "ok"],
     ],
   );
-  // Rings run from the window that resets soonest to the longest.
+  // The popover prioritizes summary periods in ascending order of duration.
   assert.deepEqual(
-    ringWindows(team).map(({ id }) => id),
+    primaryWindows(team).map(({ id }) => id),
     ["five_hour", "weekly"],
   );
-  assert.equal(pressing(team.windows).id, "five_hour");
+  assert.equal(limitingWindow(team).id, "five_hour");
   assert.deepEqual([max.windows[0].used, max.windows[0].tone], [100, "danger"]);
 
   // Two hosts read the same account a minute apart: one plate, the fresher
@@ -340,9 +350,9 @@ test("用量快于时间就会在重置前用完，并给出还能撑多久", ()
   assert.equal(over.verdict, "over");
   // 90% in four hours is 100% after four hours and 27 minutes.
   assert.equal(Math.round((over.runsOutAt - now) / 60000), 27);
-  assert.equal(paceLine(over, now), "照此速度 27 分钟后用完");
-  assert.equal(paceLine(paceOf(window(100), now), now), "额度已用完");
-  assert.equal(paceLine(paceOf(window(40), now), now), "可撑到重置");
+  assert.equal(paceLine(over, now), "预计 27 分钟后用尽");
+  assert.equal(paceLine(paceOf(window(100), now), now), "已用尽");
+  assert.equal(paceLine(paceOf(window(40), now), now), "预计有余量");
   // The host's own forecast wins. A fresh window is not judged.
   assert.equal(
     paceOf(window(10, { runsOutAt: now + 600_000 }), now).runsOutAt,
@@ -354,7 +364,10 @@ test("用量快于时间就会在重置前用完，并给出还能撑多久", ()
   );
   assert.equal(paceOf(window(undefined), now).verdict, "unknown");
   assert.equal(resetLine(window(40), now), "1 小时后重置");
-  assert.equal(resetLine(window(40, { resetsAt: now - 1 }), now), "即将重置");
+  assert.equal(
+    resetLine(window(40, { resetsAt: now - 1 }), now),
+    "重置后待更新",
+  );
   assert.equal(resetLine(window(40, { resetsAt: undefined }), now), "");
 });
 
@@ -512,4 +525,223 @@ test("用量读数单独发布，不惊动会话状态", async () => {
   assert.deepEqual([kept.input, kept.contextUsed], [10, 60_000]);
   stop();
   assert.equal(store.readUsage().size, 0);
+});
+
+test("可用套餐按最紧的主周期剩余量排序，模型专属上限不遮住主账户", () => {
+  const period = (usedPct, id = "main", summary = true) => ({
+    id,
+    label: id,
+    usedPct,
+    summary,
+    resetsAt: new Date(now + hour).toISOString(),
+  });
+  const plan = (planLabel, ...windows) => claude({ planLabel, windows });
+  const reports = new Map([
+    [
+      "desk",
+      host(
+        plan("用尽", period(100)),
+        plan("10", period(0), period(90, "10")),
+        claude({
+          planLabel: "余额",
+          windows: [],
+          balances: [
+            {
+              id: "calls",
+              label: "次数",
+              remaining: 7,
+              unit: "requests",
+              resetsAt: new Date(now + hour * 2).toISOString(),
+            },
+          ],
+        }),
+        plan(
+          "最宽裕",
+          period(19),
+          period(40, "week"),
+          period(100, "model", false),
+        ),
+        plan("不足百分之一", period(99.98)),
+        plan("接近全量", period(0.1)),
+        plan("无读数", period(Number.NaN)),
+      ),
+    ],
+  ]);
+  const accounts = quotaAccounts(reports);
+  assert.deepEqual(
+    accounts.map((a) => a.plan),
+    ["接近全量", "最宽裕", "10", "不足百分之一", "余额", "用尽", "无读数"],
+  );
+  assert.deepEqual(
+    accounts.map((a) => remaining(limitingWindow(a)?.used)),
+    [">99%", "60%", "10%", "<1%", "—", "0%", "—"],
+  );
+  assert.equal(planLabel(accounts[2].plan), "套餐 10");
+  assert.equal(limitingWindow(accounts[2]).name, "周期 10");
+  assert.equal(accounts[4].balances[0].text, "剩余 7 次");
+  assert.equal(nextAccountReset(accounts[4]), now + 2 * hour);
+  assert.equal(headline(accounts).account.plan, "接近全量");
+  assert.equal(depleted(accounts[1]), false);
+  assert.equal(depleted(accounts[5]), true);
+  assert.equal(headline(accounts.slice(4)), undefined);
+});
+test("失效、重置时间过期或不合法、上次刷新失败的缓存均不占用额度首位", () => {
+  const stale = {
+    ...claude().windows[0],
+    usedPct: 1,
+    resetsAt: new Date(now).toISOString(),
+  };
+  const partial = claude({
+    planLabel: "部分",
+    windows: [stale, claude().windows[1]],
+  });
+  const hosts = new Map([
+    ["old", host(claude({ windows: [stale] }))],
+    ["bad", host(claude({ windows: [{ ...stale, resetsAt: "invalid" }] }))],
+    ["error", host(claude({ status: "error", error: "登录失效" }))],
+    ["disabled", host(claude({ status: "unavailable" }))],
+    ["failed", { ...host(claude()), failed: true }],
+    ["partial", host(partial)],
+    ["current", host(claude())],
+  ]);
+  const accounts = quotaAccounts(hosts);
+  assert.deepEqual(
+    accounts.slice(0, 2).map((a) => a.hosts[0]),
+    ["current", "partial"],
+  );
+  assert.equal(accounts[1].partial, true);
+  assert.equal(accounts[1].windows.length, 1);
+  assert.equal(headline(accounts.slice(1)), undefined);
+  assert.ok(accounts.slice(2).every((a) => a.problem && !a.windows.length));
+  assert.deepEqual(
+    quotaAccounts(hosts, "current").map((a) => a.hosts),
+    [["current"]],
+  );
+  assert.equal(quotaAccounts(hosts, "failed")[0].problem, "刷新失败");
+  assert.equal(quotaAccounts(hosts, "old")[0].problem, "重置后待更新");
+});
+test("定时器在额度重置后主动更新，旧请求晚到不能覆盖刷新结果", async (step) => {
+  step.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const pending = [];
+  const store = createQuotaStore(() => ({
+    providers: {
+      listUsage: () => new Promise((resolve) => pending.push(resolve)),
+    },
+  }));
+  const stop = store.subscribe(["desk"], () => {});
+  const finish = async (index, planLabel) => {
+    pending[index]({
+      providers: [
+        claude({
+          planLabel,
+          windows: [
+            {
+              id: "d",
+              label: "daily",
+              summary: true,
+              usedPct: 17,
+              resetsAt: new Date(now + 3000).toISOString(),
+            },
+          ],
+        }),
+      ],
+    });
+    await flush();
+  };
+  store.refresh();
+  await finish(1, "新");
+  await finish(0, "旧");
+  step.mock.timers.tick(2900);
+  assert.equal(pending.length, 2);
+  step.mock.timers.tick(210);
+  assert.equal(pending.length, 3);
+  assert.equal(headline(readAccounts(store.read())), undefined);
+  stop();
+  await finish(2, "退出");
+  assert.equal(store.read().size, 0);
+});
+
+test("Codex 单独保留精确点数，周额度、个人支出上限、不同主机的点数池互不混算", () => {
+  const credits = (remaining) => ({
+    id: "credits",
+    label: "Credits",
+    unit: "credits",
+    remaining,
+  });
+  const cap = {
+    id: "individual_limit_credits",
+    label: "Spend credits",
+    unit: "credits",
+    limit: 3000,
+    used: 750,
+  };
+  const codex = (usedPct, ...balances) => ({
+    providerId: "codex",
+    displayName: "Codex",
+    status: "available",
+    planLabel: "Pro",
+    windows: [{ ...claude().windows[0], usedPct, remainingPct: undefined }],
+    balances,
+  });
+  const accounts = quotaAccounts(
+    new Map([
+      ["desktop", host(codex(90, cap, credits(38640)))],
+      ["notebook", host(codex(90, cap, credits(38640)))],
+      ["second", host(codex(90, cap, credits(1942.5)))],
+    ]),
+  );
+  assert.equal(accounts.length, 2);
+  assert.deepEqual(accounts[0].hosts, ["desktop", "notebook"]);
+  assert.equal(remaining(headline(accounts).window.used), "10%");
+  assert.equal(fuelLeft(headline(accounts).window.used), 10);
+  assert.deepEqual(
+    accounts.map((item) => creditPool(item).value),
+    ["38,640 点", "1,942.5 点"],
+  );
+  assert.equal(accounts[0].balances[0].text, "剩余 2,250 点 / 3,000 点");
+  const single = (...balances) =>
+    quotaAccounts(new Map([["desk", host(codex(100, ...balances))]]));
+  const backup = single(cap, credits(38640));
+  assert.equal(headline(backup), undefined);
+  assert.equal(hasBackupCredits(backup[0]), true);
+  assert.equal(depleted(backup[0]), false);
+  assert.equal(balanceHeadline(backup).balance.text, "剩余 38,640 点");
+  for (const unknown of [
+    single(cap),
+    single(credits(0)),
+    single({ ...cap, used: 3000 }, credits(38640)),
+    single({ ...credits(undefined), used: 5 }),
+  ]) {
+    assert.equal(depleted(unknown[0]), true);
+    assert.equal(balanceHeadline(unknown), undefined);
+  }
+  const active = quotaAccounts(new Map([["desk", host(codex(0, credits(0)))]]));
+  assert.equal(depleted(active[0]), false);
+  assert.equal(remaining(headline(active).window.used), "100%");
+  assert.equal(creditPool(active[0]).value, "0 点");
+  const explicit = codex(82);
+  explicit.windows[0].remainingPct = 10;
+  assert.equal(
+    remaining(
+      headline(quotaAccounts(new Map([["desk", host(explicit)]]))).window.used,
+    ),
+    "10%",
+  );
+});
+
+test("登录过期、被拒绝和超时只显示状态，不把主机诊断或操作提示传到页面", () => {
+  const problem = (error) =>
+    quotaAccounts(
+      new Map([["desk", host(claude({ error, status: "unavailable" }))]]),
+    )[0].problem;
+  assert.equal(
+    problem("Login expired 2d ago. Run example to refresh it."),
+    "登录已过期",
+  );
+  assert.equal(
+    problem("Login rejected (HTTP 401). Sign in again."),
+    "登录被拒绝",
+  );
+  assert.equal(problem("Usage fetch timed out"), "读取超时");
+  assert.equal(problem("Unexpected response. Try again."), "不可用");
 });

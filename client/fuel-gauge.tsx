@@ -2,43 +2,36 @@ import React, { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
 import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import {
-  angleAt,
   bands,
   cellSpan,
   fuelFace,
-  hubs,
   litCells,
   spot,
-  zone,
   type Band,
 } from "./fuel-art";
-import type { Tone } from "./usage";
+import { fuelLeft, remaining, type Tone } from "./usage";
 import { useInk, useMotion } from "./ui";
 
 const layer = { position: "absolute", top: 0, left: 0 } as const;
-
-// What one band shows: how much of the window's quota is spent, and how much
-// of the window's time has passed.
-export type Reading = { used?: number; elapsed?: number };
 
 // Lit cells are plain views over the drawn track. A reading can then move
 // without a new drawing, and the cells light one after another when the gauge
 // first appears.
 function Cells({
   band,
-  reading,
+  amount,
+  tone,
   size,
   progress,
-  dim,
 }: {
   band: Band;
-  reading: Reading;
+  amount?: number;
+  tone: Tone;
   size: number;
   progress?: Animated.Value;
-  dim: boolean;
 }) {
   const ink = useInk();
-  const { full, part } = litCells(reading.used, band.cells);
+  const { full, part } = litCells(amount, band.cells);
   const count = full + (part ? 1 : 0);
   const unit = size / 200;
   const depth = (band.outer - band.inner) * unit;
@@ -49,7 +42,7 @@ function Cells({
     const width = 2 * band.outer * Math.sin((to - from) / 2) * unit;
     const { x, y } = spot(middle, radius);
     const lead = index === Math.max(0, full - 1);
-    const color = ink.fuel[zone(index / band.cells)];
+    const color = ink.fuel[tone];
     // The fill brightens toward its leading edge, like a burn along a fuse.
     const strength =
       index < full ? 0.58 + (0.42 * (index + 1)) / full : Math.max(0.4, part);
@@ -79,42 +72,7 @@ function Cells({
       />,
     );
   }
-  const { elapsed } = reading;
-  const hand = elapsed === undefined ? undefined : angleAt(elapsed);
-  // The clock bug rides the band's free edge: outside the outer band, on the
-  // scale, and inside the inner one. Cells lit past it are quota spent ahead
-  // of time.
-  const reach = 6.5;
-  const bug =
-    hand === undefined
-      ? undefined
-      : spot(
-          hand,
-          band === bands.inner
-            ? band.inner - 1.5 - reach / 2
-            : band.outer + 1.5 + reach / 2,
-        );
-  return (
-    <View
-      style={{ ...layer, width: size, height: size, opacity: dim ? 0.3 : 1 }}
-    >
-      {cells}
-      {bug && (
-        <View
-          style={{
-            position: "absolute",
-            left: bug.x * unit - Math.max(1.25, 1.5 * unit),
-            top: bug.y * unit - (reach * unit) / 2,
-            width: Math.max(2.5, 3 * unit),
-            height: reach * unit,
-            borderRadius: 2,
-            backgroundColor: ink.paper,
-            transform: [{ rotate: hand + "rad" }],
-          }}
-        />
-      )}
-    </View>
-  );
+  return <View style={{ ...layer, width: size, height: size }}>{cells}</View>;
 }
 
 // Share the motion subscription with the map. Re-reading the media query
@@ -140,35 +98,27 @@ function useIgnition() {
 
 export function FuelGauge({
   size,
-  readings,
-  focus,
-  value,
+  used,
   caption,
   tone = "ok",
-  mark,
 }: {
   size: number;
-  // The shorter window first. It takes the inner band.
-  readings: Reading[];
-  // The band the readout was asked for, if any. The other one steps back.
-  focus: number;
-  value: number | undefined;
+  used?: number;
   caption: string;
   tone?: Tone;
-  mark?: ReactNode;
 }) {
   const ink = useInk();
-  const pair = readings.length > 1;
-  const face = useMemo(
-    () => ({ svg: fuelFace(ink, pair ? "pair" : "single") }),
-    [ink, pair],
-  );
+  const face = useMemo(() => ({ svg: fuelFace(ink, "single") }), [ink]);
   const progress = useIgnition();
-  const hub = ((pair ? hubs.pair : hubs.single) * size) / 100;
-  const figure = Math.round(size * (pair ? 0.21 : 0.25));
   return (
     <View
-      accessible={false}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={caption + "剩余燃料"}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={used === undefined ? undefined : fuelLeft(used)}
+      aria-valuetext={remaining(used)}
       pointerEvents="none"
       style={{
         width: size,
@@ -180,81 +130,44 @@ export function FuelGauge({
       <View style={layer}>
         <Graphic icon={face} size={size} color={ink.tick} />
       </View>
-      {pair ? (
-        <>
-          <Cells
-            band={bands.inner}
-            reading={readings[0]}
-            size={size}
-            progress={progress}
-            dim={focus === 1}
-          />
-          <Cells
-            band={bands.outer}
-            reading={readings[1]}
-            size={size}
-            progress={progress}
-            dim={focus === 0}
-          />
-        </>
-      ) : (
-        <Cells
-          band={bands.outer}
-          reading={readings[0] ?? {}}
-          size={size}
-          progress={progress}
-          dim={false}
-        />
-      )}
-      <View
+      <Cells
+        band={bands.outer}
+        size={size}
+        amount={used === undefined ? undefined : fuelLeft(used)}
+        tone={tone}
+        progress={progress}
+      />
+      <Text
+        allowFontScaling={false}
+        style={{ color: ink.soft, fontSize: 11, fontWeight: "600" }}
+      >
+        剩余燃料
+      </Text>
+      <Text
+        numberOfLines={1}
+        allowFontScaling={false}
         style={{
-          width: hub,
-          height: hub,
-          alignItems: "center",
-          justifyContent: "center",
+          color: tone === "ok" ? ink.paper : ink.fuel[tone],
+          fontSize: Math.round(size * 0.19),
+          fontWeight: "800",
+          fontVariant: ["tabular-nums"],
         }}
       >
-        <Text
-          numberOfLines={1}
-          allowFontScaling={false}
-          style={{
-            color: tone === "ok" ? ink.paper : ink.fuel[tone],
-            fontSize: figure,
-            lineHeight: Math.round(figure * 1.12),
-            fontWeight: "800",
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {value === undefined ? "—" : Math.round(value)}
-          {value !== undefined && (
-            <Text style={{ fontSize: Math.round(figure * 0.5) }}>%</Text>
-          )}
-        </Text>
-        <Text
-          numberOfLines={1}
-          allowFontScaling={false}
-          style={{
-            color: ink.soft,
-            fontSize: size < 130 ? 10 : 11,
-            maxWidth: hub - 8,
-          }}
-        >
-          {caption}
-        </Text>
-      </View>
-      {mark && (
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: size * 0.045,
-            alignItems: "center",
-          }}
-        >
-          {mark}
-        </View>
-      )}
+        {remaining(used)}
+      </Text>
+      <Text
+        numberOfLines={1}
+        allowFontScaling={false}
+        style={{
+          color: ink.soft,
+          fontSize: 11,
+          maxWidth: size * 0.68,
+          position: "absolute",
+          bottom: 0,
+        }}
+      >
+        {caption}
+      </Text>
     </View>
   );
 }
@@ -262,10 +175,12 @@ export function FuelGauge({
 // The same gauge at the size of a line of text, for rows and the sidebar.
 export function MiniGauge({
   size,
-  used,
+  amount,
+  tone,
 }: {
   size: number;
-  used: number | undefined;
+  amount: number | undefined;
+  tone: Tone;
 }) {
   const ink = useInk();
   const kind = size < 24 ? "tiny" : "mini";
@@ -279,7 +194,7 @@ export function MiniGauge({
       <View style={layer}>
         <Graphic icon={face} size={size} color={ink.tick} />
       </View>
-      <Cells band={bands[kind]} reading={{ used }} size={size} dim={false} />
+      <Cells band={bands[kind]} amount={amount} tone={tone} size={size} />
     </View>
   );
 }

@@ -1,7 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Platform, Pressable, View, useWindowDimensions } from "react-native";
 import { StageReadout } from "./stage-readout";
-import { tooltip } from "./icons";
 import { stageCounts, type NodeRow } from "./model";
 import { descriptions, focuses, stageLabels, type Focus } from "./stages";
 import { keyboardFocus, useColors, useSizes } from "./ui";
@@ -97,7 +96,6 @@ export function StatusTabs({
             {...keyboard(key)}
             ref={(node) => {
               controls.current[key] = node;
-              tooltip(label + " " + count + " · " + hint)(node);
             }}
             accessibilityRole="tab"
             accessibilityLabel={label + " " + count}

@@ -1,17 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
+import { Voyage } from "./voyage";
 import { Hero } from "./brand";
 import { useData, useQuota, useUsage } from "./data";
 import { FleetChart } from "./fleet-chart";
 import { fleetMap } from "./fleet-map";
-import {
-  briefLine,
-  foresight,
-  nextReset,
-  projectPulse,
-  pulseLine,
-  type Lead,
-} from "./foresight";
+import { briefLine, foresight, projectPulse, type Lead } from "./foresight";
 import { FuelDeck } from "./fuel";
 import type { Nav } from "./list";
 import {
@@ -22,7 +16,7 @@ import {
   type NodeRow,
 } from "./model";
 import { CardBoundary, LeadList, PulseCard, useSeverity } from "./tower";
-import { fleetUsage, quotaAccounts, span, type QuotaAccount } from "./usage";
+import { fleetUsage, quotaAccounts, type QuotaAccount } from "./usage";
 import { Button, Panel, T, useColors, useInk, useSizes } from "./ui";
 
 // Context readings move while replies stream. Only the parts that read them
@@ -36,6 +30,7 @@ function useOutlook({
   narrow,
   nav,
   fuel,
+  alerts,
   fleet,
 }: {
   fleet: ReturnType<typeof stageCounts>;
@@ -46,7 +41,8 @@ function useOutlook({
   now: number;
   narrow: boolean;
   nav: Nav;
-  fuel: () => void;
+  fuel: (account?: string) => void;
+  alerts: () => void;
 }) {
   const usage = useUsage();
   const tint = useSeverity();
@@ -55,7 +51,6 @@ function useOutlook({
     [projects, usage, accounts, hosts, now],
   );
   const brief = briefLine(leads, online);
-  const reset = nextReset(accounts, now);
   const open = (lead: Lead) => lead.target?.a && nav.agent(lead.target.a);
   return {
     hero: (
@@ -64,14 +59,12 @@ function useOutlook({
           fleet={fleet}
           narrow={narrow}
           headline={brief.text}
+          openLeads={alerts}
+          openFuel={() => fuel()}
+          accounts={accounts}
+          now={now}
           color={tint(brief.severity)}
-          detail={
-            online +
-            "/" +
-            hosts.length +
-            " 台主机在线" +
-            (reset ? " · 最近一次额度重置在 " + span(reset - now) + "后" : "")
-          }
+          online={online + "/" + hosts.length + " 台在线"}
         />
       </CardBoundary>
     ),
@@ -129,26 +122,37 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     return () => clearInterval(timer);
   }, []);
   const column = useRef<ScrollView>(null);
+  const [focus, showPlan] = useState<{ key: string }>();
   // Where the deck sits in the scrolled column, and whether a jump to it is
   // still owed to the sidebar's quota row or the composer's pill. The map
   // above it measures itself after the first layout, so a jump keeps
   // following the deck for a moment while the column settles.
-  const place = useRef({ body: -1, deck: -1, owed: false, until: 0 });
+  const place = useRef({
+    body: -1,
+    deck: -1,
+    alerts: -1,
+    target: "deck" as "deck" | "alerts",
+    owed: false,
+    until: 0,
+  });
   const narrow = width < 750;
   const wide = width >= 1080 * Math.max(1, fontScale);
-  function toDeck() {
+  function jump(target: "deck" | "alerts", account?: string) {
+    if (target === "deck") showPlan(account ? { key: account } : undefined);
+    place.current.target = target;
     place.current.until = Date.now() + 1500;
     follow();
   }
   function follow() {
-    const { body, deck } = place.current;
-    if (body < 0 || deck < 0) {
+    const { body, target } = place.current;
+    const offset = place.current[target];
+    if (body < 0 || offset < 0) {
       place.current.owed = true;
       return;
     }
     place.current.owed = false;
     column.current?.scrollTo({
-      y: Math.max(0, body + deck - 8),
+      y: Math.max(0, body + offset - 8),
       animated: false,
     });
   }
@@ -159,7 +163,7 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
   useEffect(() => {
     if (lastEntry.current === fuelEntry) return;
     lastEntry.current = fuelEntry;
-    if (fuelEntry) toDeck();
+    if (fuelEntry) jump("deck");
   }, [fuelEntry]);
   const cfg = prefs.status === "ready" ? prefs.values : null;
   // The tower always looks across every online host. Narrowing to one host
@@ -169,7 +173,10 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     [view, cfg],
   );
   const now = useMemo(() => Date.now(), [minute, root, quota.hosts]);
-  const accounts = useMemo(() => quotaAccounts(quota.hosts), [quota.hosts]);
+  const accounts = useMemo(
+    () => quotaAccounts(quota.hosts, "", now),
+    [quota.hosts, now],
+  );
   const sessions = useMemo(() => (root ? tasks(root) : []), [root]);
   const pulse = useMemo(
     () => (root ? projectPulse(root.children, now) : []),
@@ -210,10 +217,11 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
           }}
         >
           <LiveDeck
+            focus={focus}
             accounts={accounts}
             sessions={sessions}
             names={names}
-            now={Date.now()}
+            now={now}
             titled
             loading={!reports.length && !!online}
             failed={reports.some((report) => report.failed)}
@@ -242,12 +250,7 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     <CardBoundary name="项目动向">
       <PulseCard
         rows={pulse}
-        line={pulseLine(pulse)}
-        empty={
-          !online
-            ? "暂无在线主机。"
-            : "没有可见项目。可在侧栏「视图设置 → 项目显隐」中恢复项目。"
-        }
+        empty={online ? "暂无可见项目" : "暂无在线主机"}
       />
     </CardBoundary>
   );
@@ -272,11 +275,15 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
           fleet={stageCounts(root)}
           narrow={narrow || (sizes.finger && width < 860)}
           nav={nav}
-          fuel={toDeck}
+          fuel={(key) => jump("deck", key)}
+          alerts={() => jump("alerts")}
         >
           {({ hero, list }) => (
             <>
               {hero}
+              <CardBoundary name="GitHub 成果">
+                <Voyage />
+              </CardBoundary>
               <View
                 onLayout={(event) => {
                   place.current.body = event.nativeEvent.layout.y;
@@ -287,20 +294,30 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
                 {/* Phones put what needs a hand first; wider screens lead
                     with the whole fleet. */}
                 {!narrow && chart}
-                {wide ? (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      gap: 14,
-                      alignItems: "flex-start",
-                    }}
-                  >
-                    <View style={{ flex: 1, minWidth: 0 }}>{list}</View>
-                    <View style={{ flex: 1, minWidth: 0 }}>{projects}</View>
-                  </View>
-                ) : (
-                  list
-                )}
+                <View
+                  onLayout={(event) => {
+                    place.current.alerts = event.nativeEvent.layout.y;
+                    measured();
+                  }}
+                  style={
+                    wide
+                      ? {
+                          flexDirection: "row",
+                          gap: 14,
+                          alignItems: "flex-start",
+                        }
+                      : undefined
+                  }
+                >
+                  {wide ? (
+                    <>
+                      <View style={{ flex: 1, minWidth: 0 }}>{list}</View>
+                      <View style={{ flex: 1, minWidth: 0 }}>{projects}</View>
+                    </>
+                  ) : (
+                    list
+                  )}
+                </View>
                 {narrow && chart}
                 {deck}
                 {!wide && projects}

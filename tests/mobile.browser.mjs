@@ -58,7 +58,7 @@ async function checkTower(page) {
   const main = page.locator("main");
   const foresight = main.getByRole("region", { name: "先机" });
   const projects = main.getByRole("region", { name: "项目动向" });
-  await main.getByText("2 件事需要马上处理", { exact: true }).waitFor();
+  await main.getByText("2 项紧急", { exact: true }).waitFor();
   // The sidebar already counts sessions by stage and lists them. The tower
   // repeats neither, and has no pages of its own.
   assert.equal(
@@ -76,7 +76,7 @@ async function checkTower(page) {
       .evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute("aria-label").split(" · ")[0]),
       );
-  assert.deepEqual(await kinds(), ["异常", "额度", "等你", "上下文", "停滞"]);
+  assert.deepEqual(await kinds(), ["异常", "燃料", "等你", "上下文", "停滞"]);
   const error = button(main, /^打开会话 · 5 个会话报异常/);
   const quota = button(main, /^看燃料舱 · Claude Max 20x/);
   for (const target of [error, quota, button(main, "再看 4 条")])
@@ -85,17 +85,17 @@ async function checkTower(page) {
   // A second plan runs out later than the first, so it waits its turn.
   assert.deepEqual(await kinds(), [
     "异常",
-    "额度",
+    "燃料",
     "等你",
     "上下文",
     "停滞",
+    "燃料",
     "登录",
-    "额度",
     "主机",
     "沉寂",
   ]);
   await foresight
-    .getByLabel(/^主机 · 2 台主机未连接 · 测试机（连接中）、归档机（离线）上的会话/)
+    .getByLabel(/^主机 · 2 台主机未连接 · 测试机 · 连接中\s+归档机 · 离线/)
     .waitFor();
   await tap(main, "收起");
   // A line opens the one session behind it.
@@ -115,10 +115,10 @@ async function checkTower(page) {
   await end.scrollIntoViewIfNeeded();
   await inView(page, end);
   await tap(page, "构建机离线");
-  await main.getByText(/^3\/6 台主机在线/).waitFor();
+  await main.getByText(/^3\/6 台在线/).waitFor();
   await towerTotals(page, { total: 31 });
   await tap(page, "构建机上线");
-  await main.getByText(/^4\/6 台主机在线/).waitFor();
+  await main.getByText(/^4\/6 台在线/).waitFor();
   await towerTotals(page, { total: 49 });
 }
 
@@ -207,7 +207,7 @@ async function checkSidebar(page) {
   await tap(dialog, "保存");
   await tap(sidebar, /^工作区操作 设计系统/);
   await tap(dialog, /^归档工作区 设计系统/);
-  await dialog.getByText(/这是 Paseo 建的 worktree/).waitFor();
+  await dialog.getByText("可能删除工作树目录及未提交的改动").waitFor();
   await tap(dialog, "取消");
   await tap(sidebar, /^更多操作 导出进度/);
   await tap(dialog, "归档 导出进度");
@@ -1216,7 +1216,7 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   await open();
   await choose(initial);
   await choose("选择 完全访问");
-  await aside.getByText(/仅在可信工作区使用/).waitFor();
+  await aside.getByText("无需确认 · 修改文件、执行命令、联网").waitFor();
   await choose("设为默认权限");
   await aside.getByText(/本设备默认 · 设计工作站/).waitFor();
   await choose("取消");

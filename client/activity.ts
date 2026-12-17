@@ -1,3 +1,5 @@
+import { requestKind as kindOf } from "../shared/request";
+import type { Cue } from "../shared/attention";
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import { usageOf, type Usage } from "./usage";
 
@@ -26,18 +28,15 @@ export function predates(time?: string, other?: string) {
   );
 }
 
-type Request = Snapshot["pendingPermissions"][number];
 type Kind = NonNullable<Activity["request"]>;
+type Notify = (agentId: string, eventId: string, cue: Cue) => void;
 
-function kindOf({ kind, name }: Request): Kind {
-  if (
-    kind === "question" ||
-    name === "request_user_input_async" ||
-    name === "request_user_input" ||
-    name === "AskUserQuestion"
-  )
-    return "question";
-  return kind === "tool" ? "tool" : "confirm";
+function fault(row?: Activity) {
+  return (
+    !row?.request &&
+    (row?.status === "error" ||
+      (row?.requiresAttention && row.attentionReason === "error"))
+  );
 }
 
 function priority(kinds: Iterable<Kind>) {
@@ -95,6 +94,9 @@ function requestBook() {
 
   return {
     remove,
+    fresh(id: string, key: string) {
+      return !pending.get(id)?.has(key) && changes.get(id)?.get(key) !== null;
+    },
     clear() {
       pending.clear();
       changes.clear();
@@ -167,6 +169,7 @@ function observe(
   client: Client,
   publish: (rows: HostActivity) => void,
   report: (readings: HostUsage) => void,
+  notify: Notify,
 ) {
   const directory = client.agents;
   let closed = false;
@@ -179,9 +182,18 @@ function observe(
   let generation = 0;
   let changedDuringPage: Set<string> | undefined;
   const requests = requestBook();
+  const hidden = new Set<string>();
+  function remember(agent: Snapshot) {
+    if (agent.background || agent.archivedAt) hidden.add(agent.id);
+    else hidden.delete(agent.id);
+  }
+  function requestNotice(id: string, key: string, kind: Kind) {
+    if (!hidden.has(id) && requests.fresh(id, key))
+      notify(id, key, kind === "question" ? "question" : "confirm");
+  }
   const checking = new Map<
     string,
-    { workspaceId: string; views: Set<() => boolean> }
+    { workspaceId: string; views: Set<() => boolean>; announce: boolean }
   >();
   // One workspace can contain many sessions. Bound metadata reads per host
   // and recheck the signal before starting any queued work.
@@ -194,6 +206,7 @@ function observe(
     id: string,
     workspaceId: string,
     current: () => boolean,
+    announce = false,
   ) {
     // On first mount, give the shared directory a chance to supply the answer.
     if (!generation) await connected;
@@ -204,9 +217,10 @@ function observe(
       [...existing.views].some((active) => active())
     ) {
       existing.views.add(current);
+      existing.announce ||= announce;
       return;
     }
-    const check = { workspaceId, views: new Set([current]) };
+    const check = { workspaceId, views: new Set([current]), announce };
     checking.set(id, check);
     const relevant = () =>
       !closed &&
@@ -238,13 +252,16 @@ function observe(
         // the read. A still-unanswered prompt can fill a gap independently.
         if (agent.status === "closed" || !agent.pendingPermissions?.length)
           return;
+        if (check.announce)
+          for (const item of agent.pendingPermissions)
+            requestNotice(id, item.id, kindOf(item));
         const { request } = requests.snapshot(agent);
         if (!request) return;
         changedDuringPage?.add(id);
         rows = new Map(rows).set(id, { ...latest, request });
         publishRows();
       } else if (agent.status || agent.pendingPermissions?.length)
-        upsert(agent);
+        upsert(agent, check.announce && !!agent.pendingPermissions?.length);
     } catch {
       // The workspace signal alone is not enough to mark a session.
     } finally {
@@ -257,6 +274,7 @@ function observe(
 
   function permission(id: string, key: string, kind: Kind | null) {
     checking.delete(id);
+    if (kind) requestNotice(id, key, kind);
     const request = requests.event(id, key, kind);
     const previous = rows.get(id);
     if ((previous?.request ?? null) === request) return;
@@ -358,7 +376,7 @@ function observe(
     return true;
   }
 
-  function upsert(agent: Snapshot) {
+  function upsert(agent: Snapshot, live = false) {
     const { id } = agent;
     const previous = rows.get(id);
     if (predates(agent.updatedAt, previous?.updatedAt)) return;
@@ -368,7 +386,14 @@ function observe(
     const cleared = agent.status === "closed" && children.delete(id);
     const metered = new Map(readings);
     if (meter(agent, metered)) report((readings = metered));
+    remember(agent);
+    const visibleChange = live && !hidden.has(id);
+    if (visibleChange && agent.status !== "closed")
+      for (const item of agent.pendingPermissions ?? [])
+        requestNotice(id, item.id, kindOf(item));
     const next = requests.snapshot(agent);
+    if (visibleChange && fault(next) && !fault(previous))
+      notify(id, agent.updatedAt || "failed", "error");
     if (
       !cleared &&
       previous &&
@@ -458,6 +483,7 @@ function observe(
           if (agent.status === "closed" || agent.pendingPermissions?.length)
             checking.delete(agent.id);
           if (agent.status === "closed") children.delete(agent.id);
+          remember(agent);
           next.set(agent.id, requests.snapshot(agent));
           moved = meter(agent, metered) || moved;
         }
@@ -502,6 +528,7 @@ function observe(
     generation++;
     changedDuringPage = undefined;
     requests.clear();
+    hidden.clear();
     checking.clear();
     children.clear();
     rows = new Map();
@@ -539,11 +566,12 @@ function observe(
       update(message) {
         if (release !== close || message.type !== "agent_update") return;
         const update = message.payload;
-        if (update.kind === "upsert") return upsert(update.agent);
+        if (update.kind === "upsert") return upsert(update.agent, true);
         const id = update.agentId;
         changedDuringPage?.add(id);
         checking.delete(id);
         requests.remove(id);
+        hidden.delete(id);
         const cleared = children.delete(id);
         if (readings.has(id)) {
           readings = new Map(readings);
@@ -573,7 +601,10 @@ function observe(
 
 // Header, sidebar and radar are separate React trees. Share the subscriptions
 // per online host and release them with the last consumer.
-export function createActivityStore(clientForHost: ClientForHost) {
+export function createActivityStore(
+  clientForHost: ClientForHost,
+  notice?: (hostId: string, ...args: Parameters<Notify>) => void,
+) {
   let state = new Map<string, HostActivity>();
   let usage: ReadonlyMap<string, HostUsage> = new Map();
   const live = new Map<
@@ -591,8 +622,11 @@ export function createActivityStore(clientForHost: ClientForHost) {
       id: string,
       workspaceId: string,
       current: () => boolean,
+      announce = false,
     ) {
-      return live.get(hostId)?.checkActivity(id, workspaceId, current);
+      return live
+        .get(hostId)
+        ?.checkActivity(id, workspaceId, current, announce);
     },
     subscribe(hosts: string[], listener: () => void) {
       for (const hostId of hosts) {
@@ -613,6 +647,7 @@ export function createActivityStore(clientForHost: ClientForHost) {
               usage = new Map(usage).set(hostId, readings);
               listeners.forEach((notify) => notify());
             },
+            (...args) => notice?.(hostId, ...args),
           );
           live.set(hostId, { listeners, ...observation });
         } catch {

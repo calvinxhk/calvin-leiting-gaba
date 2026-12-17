@@ -1,29 +1,19 @@
 import type { Ink } from "./chart-ink";
-import type { Tone } from "./usage";
 
 // A fuel gauge sweeps three quarters of a turn and opens at the bottom, where
-// the provider's mark sits. Angles run clockwise from the top, in a 200 box.
+// the selected period sits. Angles run clockwise from the top, in a 200 box.
 export const sweep = 1.5 * Math.PI;
 const start = -0.75 * Math.PI;
 
 export type Band = { inner: number; outer: number; cells: number };
-// The outer band holds the longer window. A gauge with one window uses the
-// outer band alone, and a row's small gauge is a single thick band.
+// The tower meter and the two compact context/quarter-circle meters.
 export const bands = {
   outer: { inner: 75, outer: 90, cells: 40 },
-  inner: { inner: 56, outer: 68, cells: 40 },
   mini: { inner: 56, outer: 96, cells: 16 },
   // Beside a line of text there is room for eight cells and no more.
   tiny: { inner: 46, outer: 98, cells: 8 },
 } satisfies Record<string, Band>;
-export const hubs = { pair: 47, single: 64 };
-
-// Where the reserve starts to run low, and where it is nearly spent.
-export const low = 0.7;
-export const spent = 0.9;
-export function zone(fraction: number): Tone {
-  return fraction < low ? "ok" : fraction < spent ? "warning" : "danger";
-}
+const hubRadius = 64;
 
 const round = (value: number) => Math.round(value * 100) / 100;
 export const angleAt = (fraction: number) => start + sweep * fraction;
@@ -70,31 +60,13 @@ function wedge(band: Band, index: number) {
   );
 }
 
-function arc(from: number, to: number, radius: number) {
-  const first = angleAt(from),
-    last = angleAt(to);
-  return (
-    "M" +
-    point(first, radius) +
-    "A" +
-    radius +
-    " " +
-    radius +
-    " 0 " +
-    Number(last - first > Math.PI) +
-    " 1 " +
-    point(last, radius)
-  );
-}
-
 function track(band: Band, fill: string) {
   let cells = "";
   for (let index = 0; index < band.cells; index++) cells += wedge(band, index);
   return '<path d="' + cells + '" fill="' + fill + '"/>';
 }
 
-// The scale outside the bands: a mark every quarter, and the stretch where
-// the reserve runs low painted in the colours the cells take there.
+// Quarter marks around the selected period.
 function scale(ink: Ink) {
   let ticks = "";
   for (let index = 0; index <= 20; index++) {
@@ -107,17 +79,7 @@ function scale(ink: Ink) {
     ticks +
     '" stroke="' +
     ink.tick +
-    '" stroke-opacity=".5" stroke-width="1"/>' +
-    '<path d="' +
-    arc(low, spent, 95.2) +
-    '" stroke="' +
-    ink.fuel.warning +
-    '" stroke-opacity=".85" stroke-width="2" fill="none"/>' +
-    '<path d="' +
-    arc(spent, 1, 95.2) +
-    '" stroke="' +
-    ink.fuel.danger +
-    '" stroke-width="2" fill="none"/>'
+    '" stroke-opacity=".5" stroke-width="1"/>'
   );
 }
 
@@ -133,7 +95,7 @@ function hub(radius: number, ink: Ink) {
   );
 }
 
-export type Face = "pair" | "single" | "mini" | "tiny";
+export type Face = "single" | "mini" | "tiny";
 // One drawing per face and appearance. The host keeps every distinct SVG it
 // is handed, so nothing that changes with a reading is drawn here.
 const faces = new WeakMap<Ink, Partial<Record<Face, string>>>();
@@ -146,18 +108,15 @@ export function fuelFace(ink: Ink, face: Face) {
       ? // A small gauge sits on the host's own surfaces, where the cell
         // colour of the chart cards would disappear.
         track(bands[face], ink.edge)
-      : scale(ink) +
-        track(bands.outer, ink.cell) +
-        (face === "pair" ? track(bands.inner, ink.cell) : "") +
-        hub(hubs[face], ink)) +
+      : scale(ink) + track(bands.outer, ink.cell) + hub(hubRadius, ink)) +
     "</svg>");
 }
 
-// How many cells a reading lights, and how bright the last one is. A reserve
-// that has been touched at all shows in the first cell.
-export function litCells(used: number | undefined, cells: number) {
-  if (!used || used <= 0) return { full: 0, part: 0 };
-  const exact = (Math.min(100, used) / 100) * cells;
+// How many cells a reading lights, and how bright the last one is. Even a
+// tiny positive reserve lights part of the first cell.
+export function litCells(amount: number | undefined, cells: number) {
+  if (!amount || amount <= 0) return { full: 0, part: 0 };
+  const exact = (Math.min(100, amount) / 100) * cells;
   const full = Math.floor(exact + 1e-6);
   const part = exact - full;
   if (!full && part < 0.35) return { full: 0, part: 0.35 };

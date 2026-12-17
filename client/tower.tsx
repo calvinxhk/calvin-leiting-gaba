@@ -1,6 +1,12 @@
 import React, { useState, type ReactNode } from "react";
 import { View } from "react-native";
-import type { Lead, Pulse, Severity } from "./foresight";
+import {
+  busiestProject,
+  type Lead,
+  type Pulse,
+  type Severity,
+} from "./foresight";
+import { Icon } from "./icons";
 import { signals } from "./signals";
 import { span } from "./usage";
 import { Button, T, row, wrap, useInk, useSizes } from "./ui";
@@ -33,30 +39,20 @@ export function Card({
 
 export function Heading({
   name,
-  note,
   children,
 }: {
   name: string;
-  note?: string;
   children?: ReactNode;
 }) {
-  const sizes = useSizes();
   const ink = useInk();
   return (
-    <View style={{ gap: 4 }}>
-      <View style={wrap}>
-        <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 104 }}>
-          <T bold size={17} lines={2} color={ink.paper}>
-            {name}
-          </T>
-        </View>
-        {children}
-      </View>
-      {!!note && (
-        <T size={sizes.control} lines={4} color={ink.soft}>
-          {note}
+    <View style={{ ...wrap, gap: 6 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 80 }}>
+        <T bold size={17} lines={2} color={ink.paper}>
+          {name}
         </T>
-      )}
+      </View>
+      {children}
     </View>
   );
 }
@@ -78,7 +74,7 @@ export class CardBoundary extends React.Component<
     if (!this.state.failed) return children;
     return (
       <Card label={name}>
-        <Heading name={name} note="暂时无法显示，请重试。" />
+        <Heading name={name} />
         <View style={row}>
           <Button
             small
@@ -113,7 +109,7 @@ export function LeadList({
 }: {
   leads: Lead[];
   open: (lead: Lead) => void;
-  fuel?: () => void;
+  fuel?: (account?: string) => void;
 }) {
   const ink = useInk();
   const sizes = useSizes();
@@ -122,15 +118,29 @@ export function LeadList({
   const visible = all ? leads : leads.slice(0, shown);
   return (
     <Card label="先机">
-      <Heading
-        name="先机"
-        note="提前看到会卡住你的事：额度、上下文、长时间等待和停滞。同类会话合成一条，额度按套餐分列。"
-      />
-      {!leads.length && (
-        <T lines={3} size={sizes.control} color={ink.soft}>
-          暂无提醒。额度、上下文、等待和执行进度都在正常范围内。
-        </T>
-      )}
+      <Heading name="先机">
+        {leads.length ? (
+          <View style={{ ...wrap, gap: 10 }}>
+            {(["danger", "warning", "info"] as const).map((level, index) => {
+              const count = leads.filter(
+                (lead) => lead.severity === level,
+              ).length;
+              return count ? (
+                <T key={level} tabular size={sizes.control} color={tint(level)}>
+                  {["紧急", "预警", "动态"][index]} {count}
+                </T>
+              ) : null;
+            })}
+          </View>
+        ) : (
+          <View style={{ ...row, gap: 4 }}>
+            <Icon name="resolved" color={ink.fuel.ok} />
+            <T size={sizes.control} color={ink.soft}>
+              一切正常
+            </T>
+          </View>
+        )}
+      </Heading>
       {visible.map((lead) => {
         const color = tint(lead.severity);
         const action = lead.target
@@ -142,7 +152,14 @@ export function LeadList({
           <View
             key={lead.key}
             role="group"
-            aria-label={lead.kind + " · " + lead.title + " · " + lead.detail}
+            aria-label={[
+              lead.kind,
+              lead.title,
+              lead.detail,
+              lead.alternate && "可用 · " + lead.alternate,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             style={{
               ...wrap,
               gap: 10,
@@ -168,9 +185,17 @@ export function LeadList({
                 </T>
               </View>
               {!!lead.detail && (
-                <T lines={5} size={sizes.control} color={ink.soft}>
+                <T lines={3} size={sizes.control} color={ink.soft}>
                   {lead.detail}
                 </T>
+              )}
+              {lead.alternate && (
+                <View style={{ ...row, gap: 5 }}>
+                  <Icon name="resolved" color={ink.fuel.ok} />
+                  <T flex size={sizes.control} color={ink.trace} lines={3}>
+                    {lead.alternate}
+                  </T>
+                </View>
               )}
             </View>
             {!!action && (
@@ -178,7 +203,7 @@ export function LeadList({
                 small
                 label={action}
                 help={action + " · " + lead.title}
-                on={() => (lead.target ? open(lead) : fuel?.())}
+                on={() => (lead.target ? open(lead) : fuel?.(lead.fuel))}
               />
             )}
           </View>
@@ -198,7 +223,13 @@ export function LeadList({
   );
 }
 
-export function Mix({ parts, total }: { parts: Pulse["parts"]; total: number }) {
+export function Mix({
+  parts,
+  total,
+}: {
+  parts: Pulse["parts"];
+  total: number;
+}) {
   const ink = useInk();
   return (
     <View
@@ -235,27 +266,21 @@ function since(age: number | undefined) {
 
 // The only per-project view in the tower: what each project is made of now,
 // and how fresh its activity is.
-export function PulseCard({
-  rows,
-  line,
-  empty,
-}: {
-  rows: Pulse[];
-  line: string;
-  empty: string;
-}) {
+export function PulseCard({ rows, empty }: { rows: Pulse[]; empty: string }) {
   const ink = useInk();
   const sizes = useSizes();
   const [all, expand] = useState(false);
   const [width, measure] = useState(0);
   const single = width >= 560;
   const visible = all ? rows : rows.slice(0, projectsShown);
+  const busiest = busiestProject(rows);
   return (
     <Card label="项目动向">
-      <Heading
-        name="项目动向"
-        note={line || "需要你处理的项目在前，其次是最近活跃的。"}
-      />
+      <Heading name="项目动向">
+        <T tabular size={sizes.control} color={ink.trace}>
+          {rows.length} 个项目
+        </T>
+      </Heading>
       {!rows.length && (
         <T lines={3} size={sizes.control} color={ink.soft}>
           {empty}
@@ -285,6 +310,11 @@ export function PulseCard({
               <T bold flex lines={1} color={ink.paper}>
                 {item.name}
               </T>
+              {item === busiest && (
+                <T size={sizes.secondary} color={ink.trace}>
+                  最活跃
+                </T>
+              )}
               {item.quiet && (
                 <T size={sizes.secondary} color={ink.soft}>
                   沉寂
@@ -293,7 +323,7 @@ export function PulseCard({
             </View>
           );
           const facts = (
-            <View style={{ ...row, gap: 10 }}>
+            <View style={{ ...wrap, columnGap: 10, rowGap: 3 }}>
               {!!item.need && (
                 <T tabular bold size={sizes.control} color={ink.fuel.warning}>
                   等你 {item.need}
@@ -307,7 +337,7 @@ export function PulseCard({
               <T tabular size={sizes.control} color={ink.soft}>
                 近 1 小时 {item.hour} · 共 {item.total}
               </T>
-              <T flex={!single} tabular size={sizes.secondary} color={ink.soft}>
+              <T tabular size={sizes.secondary} color={ink.soft}>
                 {since(item.latest)}
               </T>
             </View>

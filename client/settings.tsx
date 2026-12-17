@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Pressable } from "react-native";
+import { View, Pressable, ScrollView } from "react-native";
 import {
   levels,
   sessionSorts,
@@ -12,7 +12,17 @@ import {
 } from "./model";
 import { Icon } from "./icons";
 import { FieldSettings } from "./field-options";
-import { Button, Input, T, Panel, row, wrap, useColors, useSizes } from "./ui";
+import {
+  Button,
+  keyboardFocus,
+  Input,
+  T,
+  Panel,
+  row,
+  wrap,
+  useColors,
+  useSizes,
+} from "./ui";
 export const tabs = ["项目", "排序", "字段", "归组"] as const;
 export type Tab = (typeof tabs)[number];
 function toggle<T>(arr: T[], item: T) {
@@ -39,12 +49,14 @@ export function Settings({
   const sizes = useSizes();
   const [group, mode] = useState(false);
   const [hovered, setHovered] = useState("");
+  const [focused, focus] = useState("");
   const key = group ? "collections" : "mapping";
   const options = group
     ? Object.values(c.collections)
     : ws.map((w) => product(w, c));
   const [limit, more] = useState(40);
   function assign(reset = false) {
+    if (!selected.length || (!reset && !name.trim())) return;
     const mapping = { ...c[key] };
     for (const key of selected) {
       if (reset) delete mapping[key];
@@ -84,48 +96,45 @@ export function Settings({
               />
             ))}
           </View>
-          {group ? (
-            <T muted size={sizes.control} lines={6}>
-              给同一主机、同一项目下的工作区加上集合名。每个工作区保留各自的目录、会话和入口。
+          <View style={{ ...row, gap: 6 }}>
+            <Icon
+              name={group ? "folder" : "product"}
+              color={colors.accentText}
+            />
+            <T flex bold size={sizes.control}>
+              {group ? "目标集合" : "目标项目"}
             </T>
-          ) : (
-            <T muted size={sizes.control} lines={4}>
-              默认按项目显示名合并。勾选任意主机上的工作区，指定同一项目名即可合并，使用不同名称可拆分。不会移动文件。
+            <T muted size={sizes.secondary}>
+              已选 {selected.length} / {ws.length}
             </T>
-          )}
+          </View>
           <Input
             placeholder={group ? "输入工作区集合名" : "输入项目名"}
             value={name}
             set={setName}
+            escape={close}
+            submit={() => assign()}
           />
-          <View style={wrap}>
-            {Array.from(new Set(options))
-              .sort()
-              .map((p) => (
-                <Button
-                  key={p}
-                  label={p}
-                  selected={name === p}
-                  small
-                  on={() => setName(p)}
-                />
-              ))}
-          </View>
-          <View style={wrap}>
-            <Button
-              small
-              label={"全选工作区 · " + ws.length}
-              help="全选工作区"
-              on={() =>
-                select(
-                  Array.from(
-                    new Set([...selected, ...ws.map((w) => w.ref.key)]),
-                  ),
-                )
-              }
-            />
-            <Button small label="取消选择" on={() => select([])} />
-          </View>
+          {!!options.length && (
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 5, paddingBottom: 3 }}
+              style={{ flexGrow: 0, flexShrink: 0 }}
+            >
+              {Array.from(new Set(options))
+                .sort()
+                .map((p) => (
+                  <Button
+                    key={p}
+                    label={p}
+                    selected={name === p}
+                    small
+                    on={() => setName(p)}
+                  />
+                ))}
+            </ScrollView>
+          )}
           <View style={wrap}>
             <Button
               small
@@ -141,6 +150,35 @@ export function Settings({
               on={() => assign(true)}
             />
           </View>
+          <View
+            style={{
+              ...wrap,
+              borderTopWidth: 1,
+              borderColor: colors.border,
+              paddingTop: 6,
+            }}
+          >
+            <Button
+              small
+              quiet
+              label={"全选工作区 · " + ws.length}
+              help="全选工作区"
+              on={() =>
+                select(
+                  Array.from(
+                    new Set([...selected, ...ws.map((w) => w.ref.key)]),
+                  ),
+                )
+              }
+            />
+            <Button
+              small
+              quiet
+              label="取消选择"
+              disabled={!selected.length}
+              on={() => select([])}
+            />
+          </View>
           {ws.slice(0, limit).map((w) => {
             const active = selected.includes(w.ref.key),
               h = hosts.find((h) => h.serverId === w.ref.hostId);
@@ -149,13 +187,20 @@ export function Settings({
                 key={w.ref.key}
                 accessibilityRole="checkbox"
                 aria-checked={active}
+                onFocus={() => keyboardFocus() && focus(w.ref.key)}
+                onBlur={() => focus("")}
                 onHoverIn={() => setHovered(w.ref.key)}
                 onHoverOut={() => setHovered("")}
                 onPress={() => select(toggle(selected, w.ref.key))}
                 style={{
                   cursor: "pointer",
+                  minHeight: sizes.hit,
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor:
+                    focused === w.ref.key ? colors.accentText : "transparent",
                   backgroundColor: active
-                    ? colors.surface2
+                    ? colors.selection
                     : hovered === w.ref.key
                       ? colors.surface0
                       : undefined,
@@ -178,7 +223,7 @@ export function Settings({
                   </T>
                 </View>
                 <T size={sizes.secondary} muted lines={3}>
-                  {h?.label} · {w.ref.hostId} · {w.directory}
+                  {h?.label || w.ref.hostId} · {w.directory}
                 </T>
               </Pressable>
             );
@@ -194,12 +239,6 @@ export function Settings({
         <FieldSettings config={c} save={save} />
       ) : (
         <>
-          <T muted size={sizes.control} lines={6}>
-            {sizes.finger
-              ? "按住项目的舷窗或会话的状态灯再拖动"
-              : "拖动项目的舷窗或会话的状态灯"}
-            ，或点「调整顺序」逐项移动。移动后该层切换为自定义。会话默认按创建时间排列，新会话在最上面，状态变化不会改变顺序。
-          </T>
           {(
             [
               "product",
@@ -207,16 +246,32 @@ export function Settings({
               "agent",
             ] as const
           ).map((k) => (
-            <View key={k} style={{ gap: 5 }}>
-              <T bold size={sizes.control}>
-                {levels[k]}
-              </T>
+            <View key={k} style={{ gap: 6, paddingVertical: 6 }}>
+              <View style={{ ...row, gap: 6 }}>
+                <Icon name={k} color={colors.accentText} />
+                <T flex bold size={sizes.control}>
+                  {levels[k]}
+                </T>
+                <Icon
+                  name={
+                    c.sort[k] === "自定义"
+                      ? "grip"
+                      : c.sort[k] === "名称"
+                        ? "up"
+                        : "lower"
+                  }
+                  color={colors.foregroundMuted}
+                />
+                <T size={sizes.secondary} muted>
+                  {c.sort[k] === "创建时间" ? "新建在前" : c.sort[k]}
+                </T>
+              </View>
               <View style={wrap}>
                 {(k === "agent" ? sessionSorts : sorts).map((s) => (
                   <Button
                     key={s}
                     small
-                    label={s}
+                    label={s === "名称" ? "名称升序" : s}
                     selected={c.sort[k] === s}
                     on={() => save({ ...c, sort: { ...c.sort, [k]: s } })}
                   />

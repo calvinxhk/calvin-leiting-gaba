@@ -179,6 +179,7 @@ export function Button({
 }
 export function Input({
   placeholder,
+  label,
   value,
   set,
   maxLength,
@@ -190,6 +191,7 @@ export function Input({
   bare = false,
 }: {
   placeholder: string;
+  label?: string;
   value: string;
   set: (v: string) => void;
   maxLength?: number;
@@ -212,10 +214,15 @@ export function Input({
       onFocus={() => focus(keyboardFocus())}
       onBlur={() => focus(false)}
       onKeyPress={(event) => {
-        if (event.nativeEvent.key === "Escape") escape?.();
+        if (escape && event.nativeEvent.key === "Escape") {
+          // Cancel the inline editor before Esc can also dismiss the outer sheet.
+          event.preventDefault();
+          event.stopPropagation();
+          escape();
+        }
       }}
       onSubmitEditing={submit}
-      accessibilityLabel={placeholder}
+      accessibilityLabel={label ?? placeholder}
       autoCapitalize="none"
       autoCorrect={false}
       placeholder={placeholder}
@@ -443,10 +450,12 @@ export function Segmented<Value extends string>({
   options,
   value,
   change,
+  mode = "tabs",
   disabled = false,
 }: {
   label: string;
   options: readonly Segment<Value>[];
+  mode?: "tabs" | "buttons";
   value: Value | undefined;
   change: (next: Value) => void;
   disabled?: boolean;
@@ -458,7 +467,8 @@ export function Segmented<Value extends string>({
   const [focused, focus] = React.useState<Value>();
   return (
     <View
-      accessibilityRole="tablist"
+      accessibilityRole={mode === "tabs" ? "tablist" : undefined}
+      role={mode === "buttons" ? "group" : undefined}
       accessibilityLabel={label}
       style={{
         flexDirection: "row",
@@ -475,11 +485,12 @@ export function Segmented<Value extends string>({
         return (
           <Pressable
             key={option.value}
-            accessibilityRole="tab"
+            accessibilityRole={mode === "tabs" ? "tab" : "button"}
             accessibilityLabel={option.label}
             accessibilityState={{ selected, disabled }}
             // React Native Web reads the ARIA prop, native the state above.
-            aria-selected={selected}
+            aria-selected={mode === "tabs" ? selected : undefined}
+            aria-pressed={mode === "buttons" ? selected : undefined}
             disabled={disabled}
             onHoverIn={() => hover(option.value)}
             onHoverOut={() => hover(undefined)}

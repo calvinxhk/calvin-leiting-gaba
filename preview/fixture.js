@@ -541,6 +541,15 @@ const plans = {
     displayName: "Codex",
     status: "available",
     planLabel: "Pro",
+    balances: [
+      {
+        id: "credits",
+        label: "Credits",
+        remaining: 38640,
+        unit: "credits",
+        tone: "ok",
+      },
+    ],
     windows: [
       quotaWindow("five_hour", "Session", 34, 1.9 * hour, 18000),
       quotaWindow("weekly", "Weekly", 58, 52 * hour, 604800),
@@ -552,7 +561,7 @@ const plans = {
     status: "error",
     planLabel: null,
     windows: [],
-    error: "登录已过期，请在这台主机上重新登录",
+    error: "登录已过期",
   },
   absent: {
     providerId: "claude",
@@ -569,9 +578,71 @@ const quotas = {
   srv_office: [plans.team, plans.expired],
   laptop: [plans.team, plans.codex],
 };
-// `?quota=0` stands for hosts that predate the usage report.
-const metered =
-  new URLSearchParams(globalThis.location?.search).get("quota") !== "0";
+const quotaCase = new URLSearchParams(globalThis.location?.search).get("quota");
+const metered = quotaCase !== "0";
+const stale = {
+  ...plans.codex,
+  planLabel: "旧周期",
+  balances: [],
+  windows: [quotaWindow("stale", "Session", 1, -hour, 18000)],
+};
+const empty = {
+  ...plans.team,
+  planLabel: "已用尽套餐",
+  windows: [quotaWindow("full", "Weekly", 100, hour, 604800)],
+};
+const mix = {
+  ...plans.codex,
+  planLabel: "10",
+  balances: [],
+  windows: [
+    quotaWindow("10", "10", 90, 0.5 * hour, undefined),
+    quotaWindow("week", "Weekly", 20, 25 * hour, 604800),
+  ],
+};
+const credit = {
+  ...plans.codex,
+  planLabel: "按次付费",
+  windows: [],
+  balances: [
+    {
+      id: "calls",
+      label: "可用次数",
+      remaining: 30,
+      limit: 80,
+      unit: "requests",
+      resetsAt: at(4 * hour),
+    },
+  ],
+};
+function samplePlans(id) {
+  if (quotaCase === "mixed")
+    return id === "mini"
+      ? [plans.expired, stale, empty, mix, credit, plans.team, plans.codex]
+      : [];
+  if (quotaCase === "weekly" || quotaCase === "extra")
+    return id === "mini"
+      ? [
+          {
+            ...plans.codex,
+            windows: [
+              quotaWindow(
+                "weekly",
+                "Weekly",
+                quotaCase === "weekly" ? 90 : 100,
+                52 * hour,
+                604800,
+              ),
+            ],
+          },
+        ]
+      : [];
+  if (quotaCase === "expired")
+    return id === "mini" ? [plans.expired, stale, empty] : [];
+  if (quotaCase === "balance")
+    return id === "mini" ? [plans.expired, credit] : [];
+  return quotas[id] ?? [];
+}
 
 // Keep demo mutations in memory and match the host as well as the session ID.
 export function getPaseoClient(hostId) {
@@ -642,7 +713,7 @@ export function getPaseoClient(hostId) {
         if (!metered) throw Error("unsupported");
         return {
           fetchedAt: new Date().toISOString(),
-          providers: (quotas[hostId] ?? []).map((plan) => ({
+          providers: samplePlans(hostId).map((plan) => ({
             ...plan,
             fetchedAt: new Date().toISOString(),
           })),
@@ -785,4 +856,35 @@ export function getPaseoClient(hostId) {
       },
     },
   };
+}
+
+// Fictional totals only. Never query a GitHub account from the offline UI.
+let attempts = 0;
+const sampleOutcomes = async ({ days }) => {
+  const mode = new URLSearchParams(location.search).get("outcomes");
+  if (mode === "retry" && !attempts++) return { status: "failed" };
+  if (["missing", "failed", "login"].includes(mode)) return { status: mode };
+  if (mode === "slow")
+    await new Promise((done) => setTimeout(done, days === "7" ? 500 : 50));
+  const [commits, opened, merged, completed] =
+    mode === "zero"
+      ? [0, 0, 0, 0]
+      : mode === "large"
+        ? [123456, 16293, 14750, 5962]
+        : { 7: [38, 12, 9, 6], 30: [146, 48, 42, 27], 90: [395, 117, 108, 79] }[
+            days
+          ];
+  return {
+    status: "ready",
+    login: "orbit-pilot",
+    asOf: Date.now(),
+    commits,
+    opened,
+    merged,
+    completed,
+  };
+};
+export function useRpc(contract) {
+  if (contract.name !== "github.outcomes") throw Error("unknown preview RPC");
+  return sampleOutcomes;
 }

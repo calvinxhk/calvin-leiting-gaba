@@ -21,7 +21,7 @@ const {
   briefLine,
   nextReset,
   projectPulse,
-  pulseLine,
+  busiestProject,
   quotaForecast,
   fleetItems,
   skew,
@@ -191,7 +191,7 @@ test("每类问题只给一条，按紧急程度和发生时间排序，并指�
       ["quota:max", "danger"],
       ["waiting", "warning"],
       ["stalled", "warning"],
-      ["login:gemini", "warning"],
+      ["login:gemini", "info"],
       ["hosts", "info"],
       ["quiet", "info"],
     ],
@@ -200,52 +200,38 @@ test("每类问题只给一条，按紧急程度和发生时间排序，并指�
 
   assert.equal(
     lead["quota:max"].title,
-    "Claude Max 5 小时 额度约 8 分钟后用完",
+    "Claude Max 5 小时 · 预计 8 分钟后用尽",
   );
   // The roomiest plan goes to its host with the least work running.
-  assert.equal(
-    lead["quota:max"].detail,
-    "已用 96%，比重置早 1 小时 53 分。新会话可先交给工作站上的 Codex Pro，已用 40%",
-  );
+  assert.equal(lead["quota:max"].detail, "剩余 4% · 2 小时后重置");
+  assert.equal(lead["quota:max"].alternate, "工作站 · Codex Pro · 剩余 60%");
   assert.equal(Math.round((lead["quota:max"].due - now) / 1000), 450);
   assert.ok(lead["quota:max"].fuel && !lead["quota:max"].target);
-  assert.equal(lead["quota:team"].title, "Claude Team 5 小时 额度已用完");
-  assert.match(
-    lead["quota:team"].detail,
-    /^2 小时后重置。新会话可先交给.+上的 Codex Pro/,
-  );
+  assert.equal(lead["quota:team"].title, "Claude Team 5 小时 已用尽");
+  assert.match(lead["quota:team"].alternate, /^.+ · Codex Pro · 剩余 60%$/);
 
   // Both errors sit on the host that holds half the fleet.
   assert.equal(lead.error.title, "2 个会话报异常");
-  assert.equal(
-    lead.error.detail,
-    "集中在 工作站（2/2），可能是这台主机的环境问题",
-  );
+  assert.equal(lead.error.detail, "工作站 · 2/2 异常");
   assert.equal(lead.error.target.name, "任务4");
 
   assert.equal(lead.waiting.title, "2 个会话在等你回答或确认");
-  assert.equal(
-    lead.waiting.detail,
-    "最久的「任务5」停了 5 小时，2 个集中在 工具",
-  );
+  assert.equal(lead.waiting.detail, "任务5 · 最长等待 5 小时 · 工具 · 2 个");
   assert.equal(lead.waiting.target.name, "任务5");
 
   assert.equal(lead.context.title, "2 个会话上下文逼近上限");
-  assert.equal(
-    lead.context.detail,
-    "最满的「任务9」97%，继续前先整理结论，或开新会话接手",
-  );
+  assert.equal(lead.context.detail, "任务9 · 剩余 3% · 本轮结束");
   assert.equal(lead.context.target.name, "任务9");
 
   // The session kept busy by a leftover shell is not a stalled turn.
-  assert.equal(lead.stalled.title, "「任务1」执行中，2 小时没有新动静");
+  assert.equal(lead.stalled.title, "「任务1」已停滞 2 小时");
   assert.equal(lead.stalled.target.name, "任务1");
 
-  assert.equal(lead["login:gemini"].title, "构建机 上的 Gemini 读不到额度");
+  assert.equal(lead["login:gemini"].title, "Gemini · 构建机");
   assert.equal(lead["login:gemini"].detail, "登录已过期，请重新登录");
   assert.equal(lead.hosts.title, "归档机离线");
-  assert.equal(lead.quiet.title, "2 个会话超过 7 天没有动静");
-  assert.match(lead.quiet.detail, /^2 个在 工具，/);
+  assert.equal(lead.quiet.title, "2 个会话沉寂超过 7 天");
+  assert.match(lead.quiet.detail, /^工具 · 2 个$/);
 
   // The waiting line agrees with the sidebar's count of what needs you.
   const counts = stageCounts(root);
@@ -258,7 +244,7 @@ test("每类问题只给一条，按紧急程度和发生时间排序，并指�
   );
 });
 
-test("单个会话写出名字，正在执行的会话提示即将压缩，一切正常时没有提醒", () => {
+test("单个会话写出名字，显示上下文最高的会话状态，一切正常时没有提醒", () => {
   const single = fleet([
     [0, 5, "running", null, "Codex"],
     [1, 40, "error", "error", "Claude"],
@@ -272,10 +258,10 @@ test("单个会话写出名字，正在执行的会话提示即将压缩，一�
   });
   const lead = Object.fromEntries(leads.map((item) => [item.key, item]));
   assert.equal(lead.error.title, "「任务1」报异常");
-  assert.equal(lead.error.detail, "所在项目：网站");
-  assert.equal(lead.context.title, "「任务0」上下文 90%");
+  assert.equal(lead.error.detail, "网站");
+  assert.equal(lead.context.title, "「任务0」上下文 剩余 10%");
   assert.equal(lead.context.severity, "warning");
-  assert.equal(lead.context.detail, "正在执行，可能很快自动压缩");
+  assert.equal(lead.context.detail, "网站 · 执行中");
 
   const calm = fleet([[0, 5, "running", null, "Codex"]]);
   assert.deepEqual(
@@ -316,22 +302,22 @@ test("额度按用完、提前用完、接近上限和勉强撑到重置分级�
     (({ severity, text, note }) => ({ severity, text, note }))(
       forecast(window(100)),
     ),
-    { severity: "danger", text: "5 小时 额度已用完", note: "2 小时后重置" },
+    { severity: "danger", text: "5 小时 已用尽", note: "2 小时后重置" },
   );
   // 70% after three of five hours ends before the reset, not within the hour.
   const later = forecast(window(70));
   assert.equal(later.severity, "warning");
-  assert.equal(later.text, "5 小时 额度约 1 小时 18 分后用完");
-  assert.equal(later.note, "已用 70%，比重置早 43 分钟");
+  assert.equal(later.text, "5 小时 · 预计 1 小时 18 分后用尽");
+  assert.equal(later.note, "剩余 30% · 2 小时后重置");
   // A host forecast that lands after the reset is no warning of running out.
   const host = forecast(window(92, { runsOutAt: now + 3 * hour }));
   assert.equal(host.severity, "warning");
-  assert.equal(host.text, "5 小时 额度已用 92%");
+  assert.equal(host.text, "5 小时 · 剩余 8%");
   assert.equal(host.note, "2 小时后重置");
   // Four of five hours gone and 75% spent: it just about lasts.
   const tight = forecast(window(75, { resetsAt: now + hour }));
   assert.equal(tight.severity, "info");
-  assert.equal(tight.text, "5 小时 额度已用 75%，勉强撑到重置");
+  assert.equal(tight.text, "5 小时 · 剩余 25%");
   // The worst of several windows speaks for the plan.
   assert.equal(
     forecast(window(75, { resetsAt: now + hour }), window(100, { id: "w" }))
@@ -348,14 +334,11 @@ test("横幅只数需要处理的件数，不重复第一条提醒", () => {
     briefLine([lead("danger"), lead("danger"), lead("warning")], 2),
     {
       severity: "danger",
-      text: "2 件事需要马上处理",
+      text: "2 项紧急",
     },
   );
-  assert.equal(
-    briefLine([lead("warning"), lead("info")], 2).text,
-    "1 件事值得提前留意",
-  );
-  assert.equal(briefLine([lead("info")], 2).text, "暂无可预见的风险");
+  assert.equal(briefLine([lead("warning"), lead("info")], 2).text, "1 项预警");
+  assert.equal(briefLine([lead("info")], 2).text, "航行正常");
   assert.equal(briefLine([lead("danger")], 0).text, "暂无在线主机");
 });
 
@@ -390,7 +373,7 @@ test("项目动向与侧栏计数一致，需要你的项目在前，其次是�
     本轮结束: 1,
     "空闲 / 休眠": 0,
   });
-  assert.equal(pulseLine(rows), "最忙：网站（近 1 小时 4 个）");
+  assert.equal(busiestProject(rows).name, "网站");
   const quiet = projectPulse(
     fleet([
       [0, 5, "running", null, "Codex"],
@@ -405,5 +388,24 @@ test("项目动向与侧栏计数一致，需要你的项目在前，其次是�
       ["工具", true],
     ],
   );
-  assert.equal(pulseLine(quiet), "最忙：网站（近 1 小时 1 个） · 沉寂：工具");
+  assert.equal(busiestProject(quiet).hour, 1);
+});
+
+test("周额度用尽而另有点数时只作记录，不把整个 Codex 账户列为紧急", () => {
+  const plan = account(
+    "extra",
+    "Codex",
+    "Pro",
+    ["a"],
+    [window(100, { name: "每周", id: "weekly" })],
+  );
+  plan.balances = [
+    { id: "credits", unit: "credits", exhausted: false, value: "38,640 点" },
+  ];
+  const credit = quotaForecast(plan, now);
+  assert.equal(credit.severity, "info");
+  assert.equal(credit.text, "每周 已用尽");
+  assert.equal(credit.note, "点数余额 38,640 点 · 2 小时后重置");
+  plan.balances[0].exhausted = true;
+  assert.equal(quotaForecast(plan, now).severity, "danger");
 });

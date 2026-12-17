@@ -124,10 +124,7 @@ export function SessionActions({
         toast.show("已归档「" + name + "」", { variant: "success" });
       }
     } catch (error) {
-      fail(
-        "归档失败，请检查主机连接。" +
-          (error instanceof Error ? error.message : ""),
-      );
+      fail("归档失败" + (error instanceof Error ? error.message : ""));
     }
   }
   const state = classify(agent);
@@ -215,7 +212,7 @@ export function SessionActions({
                     lines={0}
                     size={sizes.secondary}
                   >
-                    仍有任务或请求待处理，归档可能中断工作。
+                    仍有待处理任务或请求 · 归档可能中断工作
                   </T>
                 )}
                 {!!error && (

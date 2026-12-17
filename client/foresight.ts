@@ -4,6 +4,12 @@ import { tasks, turnActive, type Host, type NodeRow } from "./model";
 import { lastActive, signal, signals, type Signal } from "./signals";
 import {
   contextLoad,
+  limitingWindow,
+  depleted,
+  creditPool,
+  hasBackupCredits,
+  planLabel,
+  remaining,
   crowded,
   paceOf,
   span,
@@ -15,7 +21,7 @@ import {
 // session only appears as the one to open for a reason worth acting on.
 export type Severity = "danger" | "warning" | "info";
 export const kinds = [
-  "额度",
+  "燃料",
   "异常",
   "等你",
   "上下文",
@@ -31,11 +37,12 @@ export type Lead = {
   severity: Severity;
   title: string;
   detail: string;
+  alternate?: string;
   // When it happens. Problems already on the table are due now.
   due: number;
   target?: NodeRow;
   // The reading behind it lives in the fuel deck.
-  fuel?: boolean;
+  fuel?: string;
 };
 
 export const stallAfter = 3_600_000;
@@ -118,7 +125,7 @@ function oldest(items: readonly Item[]) {
 }
 
 export function accountName(account: QuotaAccount) {
-  return account.name + (account.plan ? " " + account.plan : "");
+  return account.name + (account.plan ? " " + planLabel(account.plan) : "");
 }
 
 type Forecast = {
@@ -135,26 +142,32 @@ export function quotaForecast(
   account: QuotaAccount,
   now: number,
 ): Forecast | undefined {
+  if (account.problem) return;
+  const backup = hasBackupCredits(account) ? creditPool(account) : undefined;
   let found: Forecast | undefined;
   const rank = { danger: 0, warning: 1, info: 2 };
   for (const window of account.windows) {
-    if (window.used === undefined) continue;
+    if (
+      window.used === undefined ||
+      (window.resetsAt !== undefined && window.resetsAt <= now)
+    )
+      continue;
     const pace = paceOf(window, now);
-    const used = Math.round(window.used) + "%";
+    const reserve = "剩余 " + remaining(window.used);
     const reset =
       window.resetsAt === undefined
         ? ""
-        : window.resetsAt <= now
-          ? "即将重置"
-          : span(window.resetsAt - now) + "后重置";
+        : span(window.resetsAt - now) + "后重置";
     let next: Forecast | undefined;
     if (pace.verdict === "empty")
       next = {
-        severity: "danger",
+        severity: backup ? "info" : "danger",
         due: now,
         window,
-        text: window.name + " 额度已用完",
-        note: reset || "没有重置时间",
+        text: window.name + " 已用尽",
+        note: [backup && "点数余额 " + backup.value, reset]
+          .filter(Boolean)
+          .join(" · "),
       };
     else if (
       pace.verdict === "over" &&
@@ -165,20 +178,15 @@ export function quotaForecast(
         severity: pace.runsOutAt - now <= soon ? "danger" : "warning",
         due: pace.runsOutAt,
         window,
-        text: window.name + " 额度约 " + span(pace.runsOutAt - now) + "后用完",
-        note:
-          "已用 " +
-          used +
-          (window.resetsAt === undefined
-            ? ""
-            : "，比重置早 " + span(window.resetsAt - pace.runsOutAt)),
+        text: window.name + " · 预计 " + span(pace.runsOutAt - now) + "后用尽",
+        note: [reserve, reset].filter(Boolean).join(" · "),
       };
     else if (window.tone === "danger")
       next = {
         severity: "warning",
         due: window.resetsAt ?? now,
         window,
-        text: window.name + " 额度已用 " + used,
+        text: window.name + " · " + reserve,
         note: reset,
       };
     else if (pace.verdict === "tight" && window.tone === "warning")
@@ -186,7 +194,7 @@ export function quotaForecast(
         severity: "info",
         due: window.resetsAt ?? now,
         window,
-        text: window.name + " 额度已用 " + used + "，勉强撑到重置",
+        text: window.name + " · " + reserve,
         note: reset,
       };
     if (
@@ -211,11 +219,12 @@ export function roomiest(
 ) {
   let found: { account: QuotaAccount; host: string; used: number } | undefined;
   for (const account of accounts) {
-    if (account === except || account.problem) continue;
+    if (account === except || account.problem || account.partial) continue;
     if (quotaForecast(account, now)) continue;
-    const measured = account.windows.filter((w) => w.used !== undefined);
-    if (!measured.length) continue;
-    const used = Math.max(...measured.map((w) => w.used!));
+    const window = limitingWindow(account);
+    if (!window || (window.resetsAt !== undefined && window.resetsAt <= now))
+      continue;
+    const used = window.used!;
     const hosts = account.hosts.filter((id) => online.has(id));
     if (!hosts.length) continue;
     const busy = (id: string) =>
@@ -253,49 +262,44 @@ export function foresight({
     hosts.filter((host) => host.status === "online").map((h) => h.serverId),
   );
 
+  const usable = accounts.some(
+    (account) => !account.problem && !account.partial && !depleted(account),
+  );
   for (const account of accounts) {
     if (account.problem) {
       leads.push({
         key: "login:" + account.key,
-        kind: "登录",
-        severity: "warning",
-        title:
-          account.hosts.map(label).join("、") +
-          " 上的 " +
-          accountName(account) +
-          " 读不到额度",
+        kind: account.problem.startsWith("登录") ? "登录" : "燃料",
+        severity: usable ? "info" : "warning",
+        title: [accountName(account), account.hosts.map(label).join("、")].join(
+          " · ",
+        ),
         detail: account.problem,
         due: now,
-        fuel: true,
+        fuel: account.key,
       });
       continue;
     }
     const forecast = quotaForecast(account, now);
     if (!forecast) continue;
-    let detail = forecast.note;
-    if (forecast.severity !== "info") {
-      const spare = roomiest(accounts, items, online, now, account);
-      if (spare)
-        detail +=
-          (detail ? "。" : "") +
-          // No bracket right after the Latin plan name: WebKit can clip the
-          // character after one when the line wraps there.
-          "新会话可先交给" +
-          label(spare.host) +
-          "上的 " +
-          accountName(spare.account) +
-          "，已用 " +
-          Math.round(spare.used) +
-          "%";
-    }
+    const spare =
+      forecast.severity !== "info" &&
+      roomiest(accounts, items, online, now, account);
     leads.push({
       key: "quota:" + account.key,
-      kind: "额度",
+      kind: "燃料",
       severity: forecast.severity,
       title: accountName(account) + " " + forecast.text,
-      detail,
+      detail: forecast.note,
+      alternate: spare
+        ? [
+            label(spare.host),
+            accountName(spare.account),
+            "剩余 " + remaining(spare.used),
+          ].join(" · ")
+        : undefined,
       due: forecast.due,
-      fuel: true,
+      fuel: account.key,
     });
   }
 
@@ -305,7 +309,7 @@ export function foresight({
       (item.age ?? Infinity) < (best.age ?? Infinity) ? item : best,
     );
     const host = skew(errors, items, (item) => item.host);
-    const provider = !host && skew(errors, items, (item) => item.provider);
+    const cluster = host ?? skew(errors, items, (item) => item.provider);
     leads.push({
       key: "error",
       kind: "异常",
@@ -314,25 +318,16 @@ export function foresight({
         errors.length === 1
           ? quoted(latest.row) + "报异常"
           : errors.length + " 个会话报异常",
-      detail: host
-        ? "集中在 " +
-          label(host.value) +
-          "（" +
-          host.count +
+      detail: cluster
+        ? (host ? label(host.value) : cluster.value) +
+          " · " +
+          cluster.count +
           "/" +
           errors.length +
-          "），可能是这台主机的环境问题"
-        : provider
-          ? "集中在 " +
-            provider.value +
-            "（" +
-            provider.count +
-            "/" +
-            errors.length +
-            "），可能是提供方的问题"
-          : errors.length === 1
-            ? "所在项目：" + latest.project
-            : "最近一条是" + quoted(latest.row) + "（" + latest.project + "）",
+          " 异常"
+        : errors.length === 1
+          ? latest.project
+          : latest.project + " · " + latest.row.name,
       due: now,
       target: latest.row,
     });
@@ -345,12 +340,11 @@ export function foresight({
     const first = oldest(waiting) ?? waiting[0];
     const project = skew(waiting, items, (item) => item.project);
     const parts = [
+      waiting.length > 1 ? first.row.name : "",
       first.age === undefined
         ? ""
-        : (waiting.length === 1 ? "已" : "最久的" + quoted(first.row)) +
-          "停了 " +
-          span(first.age),
-      project ? project.count + " 个集中在 " + project.value : "",
+        : (waiting.length === 1 ? "已等 " : "最长等待 ") + span(first.age),
+      project ? project.value + " · " + project.count + " 个" : "",
     ].filter(Boolean);
     leads.push({
       key: "waiting",
@@ -361,7 +355,7 @@ export function foresight({
           ? quoted(first.row) +
             (first.kind === "待确认" ? "等你确认" : "等你回答")
           : waiting.length + " 个会话在等你回答或确认",
-      detail: parts.join("，"),
+      detail: parts.join(" · "),
       due: now,
       target: first.row,
     });
@@ -380,7 +374,7 @@ export function foresight({
     .sort((left, right) => right.load! - left.load!);
   if (full.length) {
     const { item, load } = full[0];
-    const percent = Math.round(load! * 100) + "%";
+    const percent = "剩余 " + remaining(load! * 100);
     leads.push({
       key: "context",
       kind: "上下文",
@@ -390,12 +384,9 @@ export function foresight({
           ? quoted(item.row) + "上下文 " + percent
           : full.length + " 个会话上下文逼近上限",
       detail:
-        (full.length === 1
-          ? ""
-          : "最满的" + quoted(item.row) + percent + "，") +
-        (item.kind === "执行中"
-          ? "正在执行，可能很快自动压缩"
-          : "继续前先整理结论，或开新会话接手"),
+        (full.length === 1 ? item.project : item.row.name + " · " + percent) +
+        " · " +
+        item.kind,
       due: now,
       target: item.row,
     });
@@ -418,13 +409,12 @@ export function foresight({
       severity: "warning",
       title:
         stalled.length === 1
-          ? quoted(first.row) + "执行中，" + span(first.age!) + "没有新动静"
-          : stalled.length + " 个会话执行中但超过 1 小时没有新动静",
+          ? quoted(first.row) + "已停滞 " + span(first.age!)
+          : stalled.length + " 个会话停滞超过 1 小时",
       detail:
-        (stalled.length === 1
-          ? ""
-          : "最久的" + quoted(first.row) + span(first.age!) + "，") +
-        "看看是否卡在长命令或外部等待上",
+        stalled.length === 1
+          ? first.project
+          : first.row.name + " · 最长 " + span(first.age!),
       due: now,
       target: first.row,
     });
@@ -441,14 +431,11 @@ export function foresight({
           ? away[0].label + connectionNames[away[0].status]
           : away.length + " 台主机未连接",
       detail:
-        (away.length === 1
-          ? "这台主机"
+        away.length === 1
+          ? ""
           : away
-              .map(
-                (host) =>
-                  host.label + "（" + connectionNames[host.status] + "）",
-              )
-              .join("、")) + "上的会话和额度暂时不在统计里",
+              .map((host) => host.label + " · " + connectionNames[host.status])
+              .join("　"),
       due: now,
     });
 
@@ -464,10 +451,8 @@ export function foresight({
       key: "quiet",
       kind: "沉寂",
       severity: "info",
-      title: quiet.length + " 个会话超过 7 天没有动静",
-      detail:
-        (project ? project.count + " 个在 " + project.value + "，" : "") +
-        "不再需要的可以在侧栏归档，列表和统计会更干净",
+      title: quiet.length + " 个会话沉寂超过 7 天",
+      detail: project ? project.value + " · " + project.count + " 个" : "",
       due: now,
     });
   }
@@ -487,15 +472,15 @@ export function briefLine(leads: readonly Lead[], online: number) {
   if (danger)
     return {
       severity: "danger" as Severity,
-      text: danger + " 件事需要马上处理",
+      text: danger + " 项紧急",
     };
   const warning = leads.filter((lead) => lead.severity === "warning").length;
   if (warning)
     return {
       severity: "warning" as Severity,
-      text: warning + " 件事值得提前留意",
+      text: warning + " 项预警",
     };
-  return { severity: "info" as Severity, text: "暂无可预见的风险" };
+  return { severity: "info" as Severity, text: "航行正常" };
 }
 
 // The soonest moment a plan's window starts over, among the plans in view.
@@ -504,6 +489,8 @@ export function nextReset(accounts: readonly QuotaAccount[], now: number) {
   for (const account of accounts)
     for (const window of account.windows)
       if (
+        !account.problem &&
+        window.used !== undefined &&
         window.resetsAt !== undefined &&
         window.resetsAt > now &&
         (soonest === undefined || window.resetsAt < soonest)
@@ -572,29 +559,10 @@ export function projectPulse(projects: readonly NodeRow[], now: number) {
   );
 }
 
-// The two ends of the fleet in one line: where the work is now, and what has
-// gone quiet.
-export function pulseLine(rows: readonly Pulse[]) {
-  const busiest = rows
-    .filter((row) => row.hour)
-    .reduce<Pulse | undefined>(
-      (best, row) => (!best || row.hour > best.hour ? row : best),
-      undefined,
-    );
-  const quiet = rows.filter((row) => row.quiet);
-  return [
-    busiest
-      ? "最忙：" + busiest.name + "（近 1 小时 " + busiest.hour + " 个）"
-      : "",
-    quiet.length
-      ? "沉寂：" +
-        quiet
-          .slice(0, 2)
-          .map((row) => row.name)
-          .join("、") +
-        (quiet.length > 2 ? " 等 " + quiet.length + " 个" : "")
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+// Highlight the leading project in place, including when the list expands.
+export function busiestProject(rows: readonly Pulse[]) {
+  return rows.reduce<Pulse | undefined>(
+    (best, row) => (row.hour > (best?.hour ?? 0) ? row : best),
+    undefined,
+  );
 }

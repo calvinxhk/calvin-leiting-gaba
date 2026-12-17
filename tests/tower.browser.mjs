@@ -91,11 +91,20 @@ for (const [engine, w, h] of [
         w,
         h,
       );
-      await main.getByText("2 件事需要马上处理", { exact: true }).waitFor();
-      await main.getByText(/^4\/6 台主机在线 · 最近一次额度重置在/).waitFor();
+      await main.getByText("2 项紧急", { exact: true }).waitFor();
+      await main.getByText("4/6 台在线", { exact: true }).waitFor();
+      const fuel = button(main, "查看燃料");
+      await fuel.getByText("燃料 · Codex · 每周", { exact: true }).waitFor();
+      await fuel.getByText("剩余 42%", { exact: true }).waitFor();
+      await fuel.getByText("38,640 点", { exact: true }).waitFor();
+      await fuel.getByText("2 天 4 小时后重置", { exact: true }).waitFor();
+      await press("查看燃料");
+      await shown(main.getByText("燃料舱", { exact: true }));
+      await press("查看先机 · 2 项紧急");
+      await shown(main.getByText("先机", { exact: true }));
       assert.deepEqual(await kinds(), [
         "异常",
-        "额度",
+        "燃料",
         "等你",
         "上下文",
         "停滞",
@@ -106,8 +115,22 @@ for (const [engine, w, h] of [
       await button(page, /^模拟跳转/).click();
       await press(/^看燃料舱 · Claude Max 20x/);
       await shown(main.getByText("燃料舱", { exact: true }));
+      await shown(main.getByText("Max 20x", { exact: true }));
+      assert.equal(
+        await button(main, "提醒优先").getAttribute("aria-pressed"),
+        "true",
+      );
+      await press("剩余最多");
+      await shown(main.getByText("Pro", { exact: true }));
       await press("再看 4 条");
       assert.equal((await kinds()).length, 9);
+      await press(/^看燃料舱 · Codex · Mac mini · office/);
+      const problem = main
+        .getByRole("region", { name: "燃料舱" })
+        .getByText("登录已过期", { exact: true });
+      await shown(problem);
+      await press("剩余最多");
+      assert.equal(await problem.count(), 0);
       await press("收起");
       assert.equal((await kinds()).length, 5);
       const end = main
@@ -127,7 +150,7 @@ for (const [engine, w, h] of [
         await main.getByRole("region", { name: "先机" }).waitFor();
         assert.deepEqual(await kinds(), [
           "异常",
-          "额度",
+          "燃料",
           "等你",
           "上下文",
           "停滞",
@@ -156,27 +179,27 @@ for (const [engine, w, h] of [
           .getByRole("region", { name: "先机" })
           .getByLabel(new RegExp("^" + kind + " · "));
       const host = button(main, /^查看主机 构建机 · /);
-      await host.getByText("18", { exact: true }).waitFor();
+      await host.getByText("18 会话", { exact: true }).waitFor();
       await press("再看 4 条");
       await lead("主机").getByText("2 台主机未连接").waitFor();
-      const quota = lead("额度").first();
+      const quota = lead("燃料").first();
       assert.match(
         await quota.getAttribute("aria-label"),
-        /新会话可先交给构建机上的 Codex Pro，已用 58%/,
+        /可用 · 构建机 · Codex Pro · 剩余 42%/,
       );
       await button(page, "构建机离线").click();
       await host.getByText("离线", { exact: true }).waitFor();
       await lead("主机").getByText("3 台主机未连接").waitFor();
-      await main.getByText(/^3\/6 台主机在线/).waitFor();
+      await main.getByText(/^3\/6 台在线/).waitFor();
       // The plan with room is now suggested on a host that is still online.
       await page.waitForFunction(
         () =>
           ![...document.querySelectorAll('main [role="group"]')].some((node) =>
-            /^额度 · .*交给构建机上的/.test(node.getAttribute("aria-label")),
+            /^燃料 · .*可用 · 构建机 ·/.test(node.getAttribute("aria-label")),
           ),
       );
       await button(page, "构建机上线").click();
-      await host.getByText("18", { exact: true }).waitFor();
+      await host.getByText("18 会话", { exact: true }).waitFor();
       await lead("主机").getByText("2 台主机未连接").waitFor();
       // A new question joins the waiting line; answering it takes it away.
       await button(page, "模拟进度").click();
@@ -245,8 +268,8 @@ test("会话少时提醒写出具体会话，没有异常就不出现异常一�
     900,
     "?fleet=small",
   );
-  await main.getByText("2 件事值得提前留意", { exact: true }).waitFor();
-  assert.deepEqual(await kinds(), ["等你", "额度"]);
+  await main.getByText("2 项预警", { exact: true }).waitFor();
+  assert.deepEqual(await kinds(), ["等你", "燃料"]);
   await main
     .getByRole("region", { name: "先机" })
     .getByText("「帮我写一段一分钟的自我介绍视频脚本，先给结构」等你回答")
@@ -312,24 +335,24 @@ for (const [engine, w, h] of [
       ])
         await card.getByLabel(name).waitFor();
       await hit(button(sky, /^主机 构建机 · 在线 · 18 个会话/));
-      await card.getByText("这台主机上的项目").waitFor();
-      await card.getByText("登录在这台主机上的套餐").waitFor();
+      await card.getByText("项目", { exact: true }).waitFor();
+      await card.getByText("套餐燃料").waitFor();
       await card.getByLabel(/^Codex Pro · /).waitFor();
       await hit(button(card, /^查看项目 Aurora · 这台主机上 \d+ 个会话/));
-      await card.getByText("承载这个项目的主机").waitFor();
+      await card.getByText("主机", { exact: true }).waitFor();
       await card.getByText("分布在 3 台主机", { exact: false }).waitFor();
       await hit(button(card, "返回全舰队"));
       await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
       // Pressing the same body twice lets it go again.
       const nebula = button(sky, /^项目 Nebula/);
       await hit(nebula);
-      await card.getByText("承载这个项目的主机").waitFor();
+      await card.getByText("主机", { exact: true }).waitFor();
       await hit(nebula);
       await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
       if (!touch) {
         await button(sky, /^主机 设计工作站/).focus();
         await page.keyboard.press("Enter");
-        await card.getByText("这台主机上的项目").waitFor();
+        await card.getByText("项目", { exact: true }).waitFor();
         await page.keyboard.press("Space");
         await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
       }
