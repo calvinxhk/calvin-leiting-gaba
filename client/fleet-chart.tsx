@@ -220,7 +220,7 @@ const Sky = memo(function Sky({
                       }),
                     },
                   ]
-                : undefined,
+                : [],
             }}
           />
         );

@@ -61,6 +61,36 @@ export function Heading({
   );
 }
 
+// Keep the other cards usable when a child fails to render. Retrying mounts
+// just this card again, using the latest host data.
+export class CardBoundary extends React.Component<
+  { name: string; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    const { name, children } = this.props;
+    if (!this.state.failed) return children;
+    return (
+      <Card label={name}>
+        <Heading name={name} note="暂时无法显示，请重试。" />
+        <View style={row}>
+          <Button
+            small
+            label={"重试 · " + name}
+            on={() => this.setState({ failed: false })}
+          />
+        </View>
+      </Card>
+    );
+  }
+}
+
 export function useSeverity() {
   const ink = useInk();
   return (severity: Severity) =>

@@ -1,12 +1,5 @@
-import React, { useEffect, useMemo, useRef, type ReactNode } from "react";
-import {
-  AccessibilityInfo,
-  Animated,
-  Easing,
-  Platform,
-  Text,
-  View,
-} from "react-native";
+import React, { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Animated, Easing, Platform, Text, View } from "react-native";
 import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import {
   angleAt,
@@ -20,7 +13,7 @@ import {
   type Band,
 } from "./fuel-art";
 import type { Tone } from "./usage";
-import { useInk } from "./ui";
+import { useInk, useMotion } from "./ui";
 
 const layer = { position: "absolute", top: 0, left: 0 } as const;
 
@@ -124,30 +117,25 @@ function Cells({
   );
 }
 
-// Light the cells once, from empty up to the reading.
+// Share the motion subscription with the map. Re-reading the media query
+// as each gauge mounts can swallow a pending change event on the web.
 function useIgnition() {
-  const progress = useRef(new Animated.Value(0)).current;
+  const motion = useMotion();
+  const [progress] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    let live = true;
-    const run = (reduced: boolean) => {
-      if (!live) return;
-      if (reduced) return progress.setValue(1);
-      Animated.timing(progress, {
-        toValue: 1,
-        duration: 1150,
-        delay: 90,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: Platform.OS !== "web",
-        isInteraction: false,
-      }).start();
-    };
-    AccessibilityInfo.isReduceMotionEnabled().then(run, () => run(true));
-    return () => {
-      live = false;
-      progress.stopAnimation();
-    };
-  }, [progress]);
-  return progress;
+    if (!motion) return;
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 1150,
+      delay: 90,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+      isInteraction: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [motion, progress]);
+  return motion ? progress : undefined;
 }
 
 export function FuelGauge({
