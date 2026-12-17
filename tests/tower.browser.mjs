@@ -198,3 +198,140 @@ test("会话少时提醒写出具体会话，没有异常就不出现异常一�
     .waitFor();
   await verify();
 });
+
+for (const [engine, w, h] of [
+  [chromium, 1440, 980],
+  [webkit, 390, 844],
+  [chromium, 812, 375],
+]) {
+  test(
+    engine.name() +
+      " " +
+      w +
+      "×" +
+      h +
+      " 舰队星图汇总全部主机，点主机和项目看详情并能返回",
+    async (step) => {
+      const { page, main, touch, hit, verify } = await screen(
+        step,
+        engine,
+        w,
+        h,
+      );
+      const band = main.getByRole("group", { name: "全部主机读数" });
+      for (const label of ["航行中 22", "待应答 9", "已靠港 18", "全舰队 49"])
+        await band.getByLabel(new RegExp("^" + label + " · ")).waitFor();
+      const card = main.getByRole("region", { name: "舰队星图" });
+      const sky = card.getByRole("group", { name: "舰队星图画面" });
+      await sky.waitFor();
+      const nodes = await sky
+        .getByRole("button")
+        .evaluateAll((list) =>
+          list.map((node) => node.getAttribute("aria-label").split(" · ")[0]),
+        );
+      assert.deepEqual(nodes, [
+        "项目 Aurora",
+        "项目 Nebula",
+        "项目 设计系统",
+        "项目 数据平台",
+        "项目 星桥",
+        "项目 Atlas",
+        "主机 测试机",
+        "主机 构建机",
+        "主机 归档机",
+        "主机 设计工作站",
+        "主机 Mac mini",
+        "主机 Mac mini",
+      ]);
+      // The list beside the map covers every host, offline ones included.
+      await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
+      for (const name of [
+        /^查看主机 测试机 · 连接中$/,
+        /^查看主机 归档机 · 离线$/,
+        /^查看主机 构建机 · 在线 · 18 个会话，等你 4，在跑 7，5 个项目 · /,
+        /^查看主机 Mac mini · office · 在线 · 暂无会话 · /,
+      ])
+        await card.getByLabel(name).waitFor();
+      await hit(button(sky, /^主机 构建机 · 在线 · 18 个会话/));
+      await card.getByText("这台主机上的项目").waitFor();
+      await card.getByText("登录在这台主机上的套餐").waitFor();
+      await card.getByLabel(/^Codex Pro · /).waitFor();
+      await hit(button(card, /^查看项目 Aurora · 这台主机上 \d+ 个会话/));
+      await card.getByText("承载这个项目的主机").waitFor();
+      await card.getByText("分布在 3 台主机", { exact: false }).waitFor();
+      await hit(button(card, "返回全舰队"));
+      await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
+      // Pressing the same body twice lets it go again.
+      const nebula = button(sky, /^项目 Nebula/);
+      await hit(nebula);
+      await card.getByText("承载这个项目的主机").waitFor();
+      await hit(nebula);
+      await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
+      if (!touch) {
+        await button(sky, /^主机 设计工作站/).focus();
+        await page.keyboard.press("Enter");
+        await card.getByText("这台主机上的项目").waitFor();
+        await page.keyboard.press("Space");
+        await card.getByText(/^全部主机 · 4\/6 在线$/).waitFor();
+      }
+      // The map never pushes the page sideways.
+      const box = await sky.boundingBox();
+      const frame = await card.boundingBox();
+      assert.ok(box.x >= frame.x && box.x + box.width <= frame.x + frame.width);
+      await verify();
+    },
+  );
+}
+
+test("侧栏只看一台主机时，塔台的读数和星图仍汇总全部主机", async (step) => {
+  const { page, main, verify } = await screen(step, chromium, 1440, 980);
+  const sidebar = page.locator("aside");
+  const band = main.getByRole("group", { name: "全部主机读数" });
+  const sky = main.getByRole("group", { name: "舰队星图画面" });
+  await sky.waitFor();
+  await button(sidebar, /^切换和管理主机/).click();
+  await button(page, /^只看 构建机/).click();
+  await sidebar.getByRole("tab", { name: "全舰队 18" }).waitFor();
+  await band.getByLabel(/^全舰队 49 · /).waitFor();
+  await band.getByLabel(/^待应答 9 · /).waitFor();
+  await button(sky, /^主机 Mac mini · mini · 在线 · 21 个会话/).waitFor();
+  // A host that drops out leaves the totals and turns grey on the map.
+  await button(page, "构建机离线").click();
+  await band.getByLabel(/^全舰队 31 · /).waitFor();
+  await button(sky, /^主机 构建机 · 离线$/).waitFor();
+  await main
+    .getByRole("region", { name: "舰队星图" })
+    .getByText(/^全部主机 · 3\/6 在线$/)
+    .waitFor();
+  await button(page, "构建机上线").click();
+  await band.getByLabel(/^全舰队 49 · /).waitFor();
+  await verify();
+});
+
+test("星图的扫描、绕行和提醒光圈会动，系统减少动态效果时保持静止", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 980 },
+      reducedMotion,
+    });
+    await page.goto(preview);
+    const sky = page.locator("main").getByRole("group", { name: "舰队星图画面" });
+    await sky.waitFor();
+    const frame = () =>
+      sky.evaluate((node) =>
+        [...node.querySelectorAll("*")]
+          .map((el) => el.style.transform + "|" + el.style.opacity)
+          .join(";"),
+      );
+    const before = await frame();
+    await page.waitForTimeout(600);
+    assert.equal(
+      (await frame()) !== before,
+      reducedMotion === "no-preference",
+      reducedMotion,
+    );
+    await page.close();
+  }
+});

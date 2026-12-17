@@ -168,7 +168,7 @@ export function LeadList({
   );
 }
 
-function Mix({ parts, total }: { parts: Pulse["parts"]; total: number }) {
+export function Mix({ parts, total }: { parts: Pulse["parts"]; total: number }) {
   const ink = useInk();
   return (
     <View

@@ -1,8 +1,8 @@
 import type { Signal } from "./signals";
 
-// The tower draws its cards in this ink. Night keeps the deep-space
-// instrument look. Day uses white cards and darker signal colours, so dots
-// and the labels beside them stay readable on paper.
+// The tower draws its cards and the fleet map in this ink. Night keeps the
+// deep-space instrument look. Day uses white cards and darker signal colours,
+// so dots and the labels beside them stay readable on paper.
 const night = {
   background: "#0A1421",
   panel: "#122031",
@@ -18,6 +18,12 @@ const night = {
   chipEdge: "#5365A1",
   hub: "#131C3B",
   hubEdge: "#586BA3",
+  // Fleet map: the disc of sky, the glow towards its core, dust, and the
+  // orbits and ticks drawn over it.
+  space: "#060F1C",
+  nebula: "#3B6FB0",
+  star: "#D5E8FF",
+  grid: "#4F6D96",
   tones: {
     待回答: "#FFAB66",
     待确认: "#FFD072",
@@ -48,6 +54,10 @@ const day: Ink = {
   chipEdge: "#A9B6DD",
   hub: "#F5F7FE",
   hubEdge: "#A6B3DA",
+  space: "#EEF4FC",
+  nebula: "#FFFFFF",
+  star: "#7F96BC",
+  grid: "#8DA3C6",
   tones: {
     待回答: "#B2500B",
     待确认: "#8E6600",

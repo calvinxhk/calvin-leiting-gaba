@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import { Hero } from "./brand";
 import { useData, useQuota, useUsage } from "./data";
+import { FleetChart } from "./fleet-chart";
+import { fleetMap } from "./fleet-map";
 import {
   briefLine,
   foresight,
@@ -12,7 +14,13 @@ import {
 } from "./foresight";
 import { FuelDeck } from "./fuel";
 import type { Nav } from "./list";
-import { tasks, visibleRoot, type Host, type NodeRow } from "./model";
+import {
+  stageCounts,
+  tasks,
+  visibleRoot,
+  type Host,
+  type NodeRow,
+} from "./model";
 import { LeadList, PulseCard, useSeverity } from "./tower";
 import { fleetUsage, quotaAccounts, span, type QuotaAccount } from "./usage";
 import { Button, Panel, T, useColors, useInk, useSizes } from "./ui";
@@ -28,7 +36,9 @@ function useOutlook({
   narrow,
   nav,
   fuel,
+  fleet,
 }: {
+  fleet: ReturnType<typeof stageCounts>;
   projects: NodeRow[];
   accounts: QuotaAccount[];
   hosts: readonly Host[];
@@ -50,6 +60,7 @@ function useOutlook({
   return {
     hero: (
       <Hero
+        fleet={fleet}
         narrow={narrow}
         headline={brief.text}
         color={tint(brief.severity)}
@@ -113,11 +124,17 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
   }, []);
   const column = useRef<ScrollView>(null);
   // Where the deck sits in the scrolled column, and whether a jump to it is
-  // still owed to the sidebar's quota row or the composer's pill.
-  const place = useRef({ body: -1, deck: -1, owed: false });
+  // still owed to the sidebar's quota row or the composer's pill. The map
+  // above it measures itself after the first layout, so a jump keeps
+  // following the deck for a moment while the column settles.
+  const place = useRef({ body: -1, deck: -1, owed: false, until: 0 });
   const narrow = width < 750;
   const wide = width >= 1080 * Math.max(1, fontScale);
   function toDeck() {
+    place.current.until = Date.now() + 1500;
+    follow();
+  }
+  function follow() {
     const { body, deck } = place.current;
     if (body < 0 || deck < 0) {
       place.current.owed = true;
@@ -130,7 +147,7 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     });
   }
   function measured() {
-    if (place.current.owed) toDeck();
+    if (place.current.owed || Date.now() < place.current.until) follow();
   }
   const lastEntry = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -156,7 +173,11 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     () => new Map(hosts.map((item) => [item.serverId, item.label])),
     [hosts],
   );
-  if (!view || !cfg || !root)
+  const map = useMemo(
+    () => (root ? fleetMap(root.children, hosts, now) : undefined),
+    [root, hosts, now],
+  );
+  if (!view || !cfg || !root || !map)
     return (
       <Panel>
         <T>{prefs.status === "loading" ? "正在获取数据…" : "设置不可用"}</T>
@@ -195,6 +216,15 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
       />
     </View>
   );
+  const chart = (
+    <FleetChart
+      map={map}
+      hosts={hosts}
+      accounts={accounts}
+      names={names}
+      now={now}
+    />
+  );
   const projects = (
     <PulseCard
       rows={pulse}
@@ -224,6 +254,7 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
           hosts={hosts}
           online={online}
           now={now}
+          fleet={stageCounts(root)}
           narrow={narrow || (sizes.finger && width < 860)}
           nav={nav}
           fuel={toDeck}
@@ -238,6 +269,9 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
                 }}
                 style={{ gap: narrow ? 10 : 14 }}
               >
+                {/* Phones put what needs a hand first; wider screens lead
+                    with the whole fleet. */}
+                {!narrow && chart}
                 {wide ? (
                   <View
                     style={{
@@ -252,6 +286,7 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
                 ) : (
                   list
                 )}
+                {narrow && chart}
                 {deck}
                 {!wide && projects}
               </View>
