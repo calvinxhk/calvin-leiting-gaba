@@ -1,5 +1,6 @@
 import React from "react";
 import { installAlerts } from "./client/alerts";
+import { installCitations } from "./client/citation-message";
 import type {
   PluginClientContext,
   PluginSidebarViewProps,
@@ -122,6 +123,8 @@ export default function contribute(client: PluginClientContext) {
   );
   const clean = [
     installAlerts(client),
+    // Codex file citations become file links instead of raw directive text.
+    installCitations(client),
     ...orbitThemes.map((theme) => client.addTheme(theme)),
     client.addWorkspacePanel({
       id: "workline",
