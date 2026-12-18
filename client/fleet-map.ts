@@ -84,8 +84,8 @@ export function toneOf(parts: Parts): Signal {
   return signals.find((name) => parts[name] > 0) ?? "空闲 / 休眠";
 }
 
-const round = (value: number) => Math.round(value * 10) / 10;
-const turn = 2 * Math.PI;
+export const round = (value: number) => Math.round(value * 10) / 10;
+export const turn = 2 * Math.PI;
 
 function wrapAngle(angle: number) {
   return ((angle % turn) + turn) % turn;
@@ -297,7 +297,7 @@ export function fleetMap(
 
 // Drawing. Only circles and paths, without gradients or ids, so the same
 // markup renders in every Paseo client.
-const circle = (
+export const circle = (
   x: number,
   y: number,
   r: number,
@@ -316,7 +316,7 @@ const circle = (
   opacity +
   '"/>';
 
-const ring = (
+export const ring = (
   x: number,
   y: number,
   r: number,
@@ -341,7 +341,7 @@ const ring = (
   (dash ? ' stroke-dasharray="' + dash + '"' : "") +
   "/>";
 
-const path = (
+export const path = (
   d: string,
   stroke: string,
   width: number,
@@ -360,7 +360,7 @@ const path = (
   extra +
   "/>";
 
-const filled = (d: string, fill: string, opacity: number, extra = "") =>
+export const filled = (d: string, fill: string, opacity: number, extra = "") =>
   '<path d="' +
   d +
   '" fill="' +
@@ -371,10 +371,10 @@ const filled = (d: string, fill: string, opacity: number, extra = "") =>
   extra +
   "/>";
 
-const point = (x: number, y: number, r: number, angle: number) =>
+export const point = (x: number, y: number, r: number, angle: number) =>
   round(x + Math.cos(angle) * r) + " " + round(y + Math.sin(angle) * r);
 
-function arc(x: number, y: number, r: number, from: number, to: number) {
+export function arc(x: number, y: number, r: number, from: number, to: number) {
   const large = to - from > Math.PI ? 1 : 0;
   return (
     "M" +
@@ -390,7 +390,7 @@ function arc(x: number, y: number, r: number, from: number, to: number) {
   );
 }
 
-function hexagon(x: number, y: number, r: number) {
+export function hexagon(x: number, y: number, r: number) {
   let d = "";
   for (let k = 0; k < 6; k++)
     d += (k ? "L" : "M") + point(x, y, r, -Math.PI / 2 + (k * Math.PI) / 3);
@@ -406,7 +406,7 @@ export function stationColor(status: Host["status"], ink: Ink) {
 }
 
 // The same dust every time, so the sky does not flicker between renders.
-function dust(ink: Ink) {
+export function dust(ink: Ink) {
   let seed = 7;
   const next = () => {
     seed = (seed * 16807) % 2147483647;

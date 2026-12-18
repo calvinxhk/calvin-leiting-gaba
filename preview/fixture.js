@@ -310,6 +310,12 @@ function updateDock(index, fields) {
   emit();
 }
 
+// The workspace a session belongs to, as Paseo knows it when the session's
+// tab is on screen.
+export function workspaceOf(target) {
+  return agents.find((agent) => agent.ref.key === target.key)?.workspace;
+}
+
 export function readDock(target) {
   if (!docking) return;
   const index = agents.findIndex((agent) => agent.ref.key === target.key);
@@ -797,6 +803,25 @@ export function getPaseoClient(hostId) {
       },
     },
     workspaces: {
+      // The host's active workspaces, kept live like Paseo's directory
+      // subscription: a fresh snapshot after every change.
+      async list() {
+        const page = () => ({
+          entries: ws
+            .filter((item) => item.ref.hostId === hostId)
+            .map((item) => ({ id: item.ref.id, archivedAt: null })),
+          pageInfo: { nextCursor: null },
+        });
+        return {
+          ...page(),
+          subscription: {
+            subscribe(observer) {
+              return subscribe(() => observer.snapshot(page()));
+            },
+            async release() {},
+          },
+        };
+      },
       // Adds the workspace to the in-memory list, the way a host reports one
       // it has just made. A repeated request key returns the same workspace.
       async create({ idempotencyKey, title, source }) {

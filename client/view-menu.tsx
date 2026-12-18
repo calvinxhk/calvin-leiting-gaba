@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { densityNames, densityOf, setDensity } from "./density";
 import { VoiceControl } from "./voice-control";
+import { NamingControl } from "./naming-control";
 import type { IconName } from "./design";
 import { Icon } from "./icons";
 import { appearances, type Appearance, type Config } from "./model";
@@ -142,6 +143,9 @@ export function ViewMenu({
             { value: "flat", label: "平铺" },
           ]}
         />
+      </Line>
+      <Line label="命名">
+        <NamingControl />
       </Line>
       <VoiceControl />
       <View style={{ height: 1, backgroundColor: colors.border }} />

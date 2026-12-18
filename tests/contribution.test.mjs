@@ -21,13 +21,13 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
           builder.onResolve(
             {
               filter:
-                /^\.\/client\/(list|space|ui|sidebar-items|theme|project-link|fuel-row)$/,
+                /^\.\/client\/(list|space|ui|sidebar-items|theme|project-link|fuel-row|workline)$/,
             },
             (args) => ({ path: args.path, namespace: "views" }),
           );
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
-              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, FuelRow = () => null, FuelPill = () => null, OrbitColors = () => null, openProjectSettings = (ref) => { globalThis.projectSettingsOpened = ref; };",
+              "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, FuelRow = () => null, FuelPill = () => null, OrbitColors = () => null, WorklinePanel = () => null, openProjectSettings = (ref) => { globalThis.projectSettingsOpened = ref; };",
           }));
         },
       },
@@ -47,7 +47,47 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     rows.set(place + ":" + item.id, item);
     return () => rows.delete(place + ":" + item.id);
   };
+  const registered = new Map();
+  const keep = (kind) => (item) => {
+    const key = kind + ":" + (item.id ?? item.action);
+    registered.set(key, item);
+    return () => registered.delete(key);
+  };
+  const buttons = new Map();
+  let observer;
+  const tabs = [];
   const cleanup = contribute({
+    paseo: {
+      workspaces: {
+        async list() {
+          return {
+            entries: [{ id: "w1" }, { id: "w2", archivedAt: "2026-12-01" }],
+            subscription: {
+              subscribe(next) {
+                observer = next;
+                return () => (observer = undefined);
+              },
+              async release() {},
+            },
+          };
+        },
+      },
+    },
+    workspaceLayout: (workspaceId) => ({
+      open: (target) => tabs.push([workspaceId, target.panelId]),
+    }),
+    addTheme: keep("theme"),
+    addWorkspacePanel: keep("panel"),
+    addAction: keep("action"),
+    addKeybinding: keep("key"),
+    addCommandCenterItem: keep("command"),
+    addHeaderButton({ id, workspaceId, button }) {
+      buttons.set(id + ":" + workspaceId, button);
+      return {
+        update() {},
+        remove: () => buttons.delete(id + ":" + workspaceId),
+      };
+    },
     subscribe() {
       return Object.assign(() => {}, { ready: Promise.resolve() });
     },
@@ -152,6 +192,53 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
   } finally {
     delete globalThis.matchMedia;
   }
+  // The main window: two themes, the workline tab, three actions with two
+  // keys, and a Command Center row for each action.
+  assert.deepEqual([...registered.keys()].sort(), [
+    "action:fuel.open",
+    "action:tower.open",
+    "action:workline.open",
+    "command:fuel",
+    "command:tower",
+    "command:workline",
+    "key:tower.open",
+    "key:workline.open",
+    "panel:workline",
+    "theme:deep-space",
+    "theme:harbour-dawn",
+  ]);
+  assert.equal(registered.get("key:tower.open").combo, "Mod+Shift+O");
+  assert.equal(registered.get("key:workline.open").combo, "Mod+Shift+L");
+  for (const id of ["tower", "fuel", "workline"])
+    assert.ok(
+      registered.has("action:" + registered.get("command:" + id).action),
+    );
+  let screen;
+  registered.get("action:tower.open").run({ openScreen: (s) => (screen = s) });
+  assert.deepEqual(screen, { screenId: "space" });
+  const layout = [];
+  registered
+    .get("action:workline.open")
+    .run({ workspaceLayout: { open: (target) => layout.push(target) } });
+  assert.deepEqual(layout, [{ panelId: "workline" }]);
+  // One header button per active workspace, following the host's list.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual([...buttons.keys()], ["workline:w1"]);
+  buttons.get("workline:w1").behavior.onPress();
+  assert.deepEqual(tabs, [["w1", "workline"]]);
+  observer.update({
+    type: "workspace_update",
+    payload: { kind: "upsert", workspace: { id: "w3" } },
+  });
+  observer.update({
+    type: "workspace_update",
+    payload: { kind: "remove", id: "w1" },
+  });
+  assert.deepEqual([...buttons.keys()], ["workline:w3"]);
+  observer.snapshot({ entries: [{ id: "w4" }] });
+  assert.deepEqual([...buttons.keys()], ["workline:w4"]);
   cleanup();
   assert.equal(screens.size + views.size + rows.size, 0);
+  assert.equal(registered.size + buttons.size, 0);
+  assert.equal(observer, undefined);
 });

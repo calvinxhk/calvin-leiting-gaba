@@ -45,7 +45,7 @@ import {
   useSizes,
 } from "./ui";
 
-function useLoop(duration: number, on: boolean) {
+export function useLoop(duration: number, on: boolean) {
   const [phase] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (!on) {
@@ -67,7 +67,7 @@ function useLoop(duration: number, on: boolean) {
   return phase;
 }
 
-const spin = (phase: Animated.Value, reverse = false) => ({
+export const spin = (phase: Animated.Value, reverse = false) => ({
   transform: [
     {
       rotate: phase.interpolate({
