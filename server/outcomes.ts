@@ -1,40 +1,108 @@
 import type { RpcInput } from "@getpaseo/plugin";
-import { type Outcomes, type Period, outcomes } from "../shared/outcomes";
+import {
+  type ActivityCount,
+  type Outcomes,
+  type Period,
+  outcomes,
+} from "../shared/outcomes";
 
-// One fixed read-only request to the installation's GitHub CLI. No tokens,
-// repo names, checkout paths, commit text, or issue bodies are requested.
-const query = `query Orbit($from:DateTime!, $to:DateTime!, $opened:String!, $merged:String!, $completed:String!) {
-  viewer { login contributionsCollection(from:$from, to:$to) { totalCommitContributions } }
-  opened: search(query:$opened, type:ISSUE, first:1) { issueCount }
-  merged: search(query:$merged, type:ISSUE, first:1) { issueCount }
-  completed: search(query:$completed, type:ISSUE, first:1) { issueCount }
-}`;
+type Run = (args: string[]) => Promise<{ stdout: string }>;
+const scopes = ["total", "public", "private"] as const;
+type Scope = (typeof scopes)[number];
 
-export function githubArgs(days: Period, now: number) {
+function interval(days: Period, now: number) {
   const stamp = (time: number) =>
     new Date(time).toISOString().replace(/\.\d+Z$/, "Z");
-  const from = stamp(now - Number(days) * 86_400_000);
-  const to = stamp(now);
-  const range = from + ".." + to;
+  return stamp(now - Number(days) * 86_400_000) + ".." + stamp(now);
+}
+
+const searches = {
+  opened: "is:pr author:@me created:",
+  merged: "is:pr author:@me is:merged merged:",
+  issues: "is:issue author:@me created:",
+};
+
+const visibility = (scope: Scope) => (scope === "total" ? "" : " is:" + scope);
+
+// Only the login and counts leave gh. Search totals are independent of
+// pagination, including periods with more than a thousand matches.
+function summaryArgs(range: string) {
+  const fields = Object.entries(searches).flatMap(([metric, filter]) =>
+    scopes.map((scope) => {
+      const query = JSON.stringify(filter + range + visibility(scope));
+      return `${metric}_${scope}: search(query:${query}, type:ISSUE, first:1) { issueCount }`;
+    }),
+  );
   return [
     "api",
     "graphql",
     "--hostname",
     "github.com",
     "-f",
-    "query=" + query,
-    "-f",
-    "from=" + from,
-    "-f",
-    "to=" + to,
-    "-f",
-    "opened=is:pr author:@me created:" + range,
-    "-f",
-    "merged=is:pr author:@me is:merged merged:" + range,
-    "-f",
-    "completed=is:issue assignee:@me is:closed reason:completed closed:" +
-      range,
+    `query=query Orbit { viewer { login } ${fields.join(" ")} }`,
   ];
+}
+
+// The contribution calendar can silently omit private work without read:user.
+// Search commits by the same viewer and author date on default branches.
+// Keep search items (including repository names and messages) inside gh.
+async function commitCount(
+  run: Run,
+  login: string,
+  range: string,
+  scope: Scope,
+) {
+  try {
+    const { stdout } = await run([
+      "api",
+      "search/commits",
+      "--hostname",
+      "github.com",
+      "--method",
+      "GET",
+      "-f",
+      "q=author:" + login + " author-date:" + range + visibility(scope),
+      "-f",
+      "per_page=1",
+      "--jq",
+      "{total_count, incomplete_results}",
+    ]);
+    const value = JSON.parse(stdout);
+    return value.incomplete_results === false ? value.total_count : undefined;
+  } catch (error) {
+    // A failed commit search shouldn't hide available PR and issue counts.
+    if (failure(error) !== "failed") throw error;
+    return undefined;
+  }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// Search indexes can change between requests. Never infer a private count
+// by subtracting an incomplete or inconsistent public count from a total.
+function activity([total, visible, hidden]: unknown[]): ActivityCount | null {
+  if (!isCount(total)) return null;
+  return {
+    total,
+    breakdown:
+      isCount(visible) && isCount(hidden) && visible + hidden === total
+        ? { public: visible, private: hidden }
+        : null,
+  };
+}
+
+function failure(error: unknown) {
+  const problem = error as { code?: string; stderr?: string };
+  if (problem?.code === "ENOENT") return "missing";
+  if (
+    /gh auth login|not logged|bad credentials|HTTP 401/i.test(
+      problem?.stderr ?? "",
+    )
+  )
+    return "login";
+  return "failed";
 }
 
 async function fetchCounts(
@@ -42,34 +110,44 @@ async function fetchCounts(
   days: Period,
   now: number,
 ): Promise<Outcomes> {
+  const range = interval(days, now);
   try {
-    const { stdout } = await run(githubArgs(days, now));
+    const { stdout } = await run(summaryArgs(range));
     const { data, errors } = JSON.parse(stdout);
-    if (errors?.length) return { status: "failed" };
+    const login = data?.viewer?.login;
+    if (
+      errors?.length ||
+      typeof login !== "string" ||
+      !/^[a-z0-9_-]+$/i.test(login)
+    )
+      return { status: "failed" };
+    const summary = (metric: keyof typeof searches) =>
+      activity(scopes.map((scope) => data[metric + "_" + scope]?.issueCount));
+    const opened = summary("opened");
+    const merged = summary("merged");
+    const issues = summary("issues");
+    if (!opened || !merged || !issues) return { status: "failed" };
+
+    const commits = activity(
+      await Promise.all(
+        scopes.map((scope) => commitCount(run, login, range, scope)),
+      ),
+    );
     return outcomes.output.parse({
       status: "ready",
-      login: data.viewer.login,
+      login,
       asOf: now,
-      commits: data.viewer.contributionsCollection.totalCommitContributions,
-      opened: data.opened.issueCount,
-      merged: data.merged.issueCount,
-      completed: data.completed.issueCount,
+      commits,
+      opened,
+      merged,
+      issues,
     });
   } catch (error) {
-    const problem = error as { code?: string; stderr?: string };
-    if (problem?.code === "ENOENT") return { status: "missing" };
-    if (
-      /gh auth login|not logged|bad credentials|HTTP 401/i.test(
-        problem?.stderr ?? "",
-      )
-    )
-      return { status: "login" };
     // Keep subprocess output and the local environment out of client errors.
-    return { status: "failed" };
+    return { status: failure(error) };
   }
 }
 
-type Run = (args: string[]) => Promise<{ stdout: string }>;
 export function createOutcomes(run: Run) {
   const cache = new Map<Period, Extract<Outcomes, { status: "ready" }>>();
   const pending = new Map<Period, Promise<Outcomes>>();
@@ -95,7 +173,14 @@ export function createOutcomes(run: Run) {
         }
         if (request > identity.sequence)
           identity = { login, sequence: request };
-        if (row.status === "ready") cache.set(days, row);
+        if (
+          row.status === "ready" &&
+          row.commits?.breakdown &&
+          row.opened.breakdown &&
+          row.merged.breakdown &&
+          row.issues.breakdown
+        )
+          cache.set(days, row);
         return row;
       })
       .finally(() => pending.delete(days));

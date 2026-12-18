@@ -4,6 +4,18 @@ import { chromium, webkit } from "playwright";
 import { build } from "esbuild";
 
 const preview = new URL("../dist/demo.html", import.meta.url).href;
+async function breakdown(report, visible, hidden, unit) {
+  const split = report.getByRole("group", { name: "仓库分布" });
+  for (const [scope, count] of [
+    ["公开", visible],
+    ["私有", hidden],
+  ]) {
+    const label = scope + "仓库 " + count.toLocaleString("en-US") + " " + unit;
+    await split.getByText(label, { exact: true }).waitFor();
+  }
+  assert.ok(await split.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+}
+
 const button = (root, name) =>
   root.getByRole("button", { name, exact: typeof name === "string" }).first();
 async function launch(step, engine, width, height, query = "") {
@@ -75,16 +87,26 @@ for (const [engine, w, h] of [
       assert.equal(await commits.getAttribute("aria-expanded"), "false");
       assert.equal(await report.getByRole("img").count(), 0);
       assert.equal(await report.getByText(/下一刻度/).count(), 0);
+      const split = report.getByRole("group", { name: "仓库分布" });
+      assert.equal(await split.count(), 0);
       await hit(report, "代码提交 38 · 土星");
       await report.getByText("土星航线 · 下一刻度 50").waitFor();
+      await report.getByText("本人在默认分支的提交（含合并）").waitFor();
+      await breakdown(report, 12, 26, "次提交");
       assert.equal(await commits.getAttribute("aria-expanded"), "true");
       await report.getByRole("img", { name: "土星航线" }).waitFor();
       await page.waitForFunction(() => {
         const image = document
           .querySelector('[data-testid="flight"]')
           ?.getBoundingClientRect();
+        const legend = document
+          .querySelector('main [aria-label="仓库分布"]')
+          ?.getBoundingClientRect();
         const frame = document.querySelector("main").getBoundingClientRect();
         return (
+          legend?.height > 0 &&
+          legend.top >= frame.top - 1 &&
+          legend.bottom <= frame.bottom + 1 &&
           image?.height > 0 &&
           image.top >= frame.top &&
           image.bottom <= frame.bottom + 1
@@ -97,23 +119,31 @@ for (const [engine, w, h] of [
       await hit(report, "发起 PR 12 · 火星", "Space");
       await button(report, "发起 PR 12 · 火星").waitFor();
       await report.getByText("火星航线 · 下一刻度 20").waitFor();
+      await report.getByText("本人在此期间发起的全部 PR").waitFor();
+      await breakdown(report, 3, 9, "个 PR");
       await report.getByRole("img", { name: "火星航线" }).waitFor();
       assert.notEqual(await frame(), start);
       assert.equal(await report.getByTestId("waypoint").count(), 2);
-      await hit(report, "合并 PR 9 · 木星");
-      await button(report, "合并 PR 9 · 木星").waitFor();
+      await hit(report, "已合并 PR 9 · 木星");
+      await button(report, "已合并 PR 9 · 木星").waitFor();
       await report.getByText("木星航线 · 下一刻度 10").waitFor();
-      await hit(report, "解决 Issue 6 · 海王星");
-      await button(report, "解决 Issue 6 · 海王星").waitFor();
+      await report.getByText("本人发起且在此期间合并的 PR").waitFor();
+      await breakdown(report, 2, 7, "个 PR");
+      await hit(report, "创建 Issue 6 · 海王星");
+      await button(report, "创建 Issue 6 · 海王星").waitFor();
       await report.getByText("海王星航线 · 下一刻度 10").waitFor();
+      await report.getByText("本人在此期间创建的全部 Issue").waitFor();
+      await breakdown(report, 0, 6, "个 Issue");
       await hit(report, "近 30 天");
-      await button(report, "解决 Issue 27 · 海王星").waitFor();
+      await button(report, "创建 Issue 27 · 海王星").waitFor();
       await report.getByText("海王星航线 · 下一刻度 50").waitFor();
+      await breakdown(report, 0, 27, "个 Issue");
       await hit(report, "近 90 天");
-      await button(report, "解决 Issue 79 · 海王星").waitFor();
+      await button(report, "创建 Issue 79 · 海王星").waitFor();
       await report.getByText("海王星航线 · 下一刻度 100").waitFor();
+      await breakdown(report, 0, 79, "个 Issue");
       await hit(report, "近 7 天");
-      await button(report, "解决 Issue 6 · 海王星").waitFor();
+      await button(report, "创建 Issue 6 · 海王星").waitFor();
       await report.getByText("海王星航线 · 下一刻度 10").waitFor();
       await hit(report, "刷新 GitHub 成果");
       await hit(page, "切换主题");
@@ -121,10 +151,11 @@ for (const [engine, w, h] of [
       await page.waitForTimeout(115);
       assert.equal(await frame(), still);
       await hit(report, "收起航线");
+      await split.waitFor({ state: "detached" });
       await shuttle.waitFor({ state: "detached" });
-      await hit(report, "解决 Issue 6 · 海王星");
+      await hit(report, "创建 Issue 6 · 海王星");
       await report.getByRole("img", { name: "海王星航线" }).waitFor();
-      await hit(report, "解决 Issue 6 · 海王星", "Space");
+      await hit(report, "创建 Issue 6 · 海王星", "Space");
       await shuttle.waitFor({ state: "detached" });
       await hit(page, "侧边栏");
       await hit(page.locator("aside"), "塔台");
@@ -181,6 +212,12 @@ test("GitHub 失败可重试，切换周期时过滤迟到响应，0 与不可�
     await page.goto(preview + "?outcomes=" + mode);
     if (mode === "zero") await hit(report, "代码提交 0 · 土星");
     await report.getByText(label, { exact: true }).waitFor();
+    if (mode === "zero") await breakdown(report, 0, 0, "次提交");
+    if (mode === "large") {
+      await hit(report, /^代码提交 /);
+      await breakdown(report, 39506, 83950, "次提交");
+      await hit(report, "收起航线");
+    }
     await verify();
   }
   await page.goto(preview + "?outcomes=slow");
@@ -189,6 +226,43 @@ test("GitHub 失败可重试，切换周期时过滤迟到响应，0 与不可�
   await report.getByText("土星航线 · 下一刻度 200").waitFor();
   await page.waitForTimeout(550);
   assert.ok(await button(report, "代码提交 146 · 土星").isVisible());
+  await verify();
+});
+
+test("提交或仓库分布暂不可用时保留可靠计数，手机横屏仍可切换和返回", async (step) => {
+  const { page, report, hit, verify } = await launch(
+    step,
+    webkit,
+    667,
+    375,
+    "outcomes=partial",
+  );
+  await report.getByText("提交统计暂不可用，请刷新重试").waitFor();
+  assert.ok(await button(report, "代码提交 — · 土星").isDisabled());
+  await hit(report, "发起 PR 12 · 火星");
+  await breakdown(report, 3, 9, "个 PR");
+  const split = report.getByRole("group", { name: "仓库分布" });
+  await page.waitForFunction(() => {
+    const area = document.querySelector("main").getBoundingClientRect();
+    const inside = (el) =>
+      el &&
+      el.getBoundingClientRect().top >= area.top - 1 &&
+      el.getBoundingClientRect().bottom <= area.bottom + 1;
+    return [
+      '[aria-label="仓库分布"]',
+      '[data-testid="flight"]',
+      '[aria-label="收起航线"]',
+    ].every((selector) => inside(document.querySelector("main " + selector)));
+  });
+  await hit(report, "收起航线");
+  await split.waitFor({ state: "detached" });
+  await page.goto(preview + "?silent=1&outcomes=unsplit");
+  await hit(report, "代码提交 38 · 土星");
+  await report.getByText("仓库分布暂不可用，请刷新重试").waitFor();
+  assert.equal(await split.count(), 0);
+  await report.getByText("38", { exact: true }).waitFor();
+  await hit(report, "创建 Issue 6 · 海王星");
+  await hit(report, "收起航线");
   await verify();
 });
 

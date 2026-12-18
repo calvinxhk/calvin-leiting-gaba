@@ -114,7 +114,7 @@ async function checkTower(page) {
   );
   await towerTotals(page, { running: 22, waiting: 9, total: 49 });
   // GitHub outcomes are the last card.
-  const end = button(main, "解决 Issue 6 · 海王星");
+  const end = button(main, "创建 Issue 6 · 海王星");
   await end.scrollIntoViewIfNeeded();
   await inView(page, end);
   await tap(page, "构建机离线");
@@ -930,7 +930,7 @@ test("手机横屏的塔台能滚到底，提醒的操作和燃料舱都能到�
   await checkTarget(quota);
   await quota.tap();
   await inView(page, main.getByText("燃料舱", { exact: true }));
-  const end = button(main, "解决 Issue 6 · 海王星");
+  const end = button(main, "创建 Issue 6 · 海王星");
   await end.scrollIntoViewIfNeeded();
   await inView(page, end);
   assert.ok(
