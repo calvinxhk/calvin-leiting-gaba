@@ -492,12 +492,20 @@ export function quotaAccounts(
       const windows = problem
         ? []
         : source.windows.filter(active).map(windowOf);
+      const measured = windows.some((w) => w.used !== undefined);
+      // Most plans run on period quotas and never buy credits. An empty
+      // credit pool beside a readable quota reads as "out of fuel", so only
+      // show credits that can actually be spent, or that are the only fuel.
       const balances = problem
         ? []
         : (source.balances ?? [])
             .filter(active)
             .map(balanceOf)
-            .filter((balance): balance is Balance => balance !== undefined);
+            .filter(
+              (balance): balance is Balance =>
+                balance !== undefined &&
+                !(measured && balance.id === "credits" && balance.exhausted),
+            );
       const partial =
         !problem &&
         source.windows.some(

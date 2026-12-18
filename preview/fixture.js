@@ -719,6 +719,17 @@ function samplePlans(id) {
           },
         ]
       : [];
+  // Most Codex plans never buy credits: the pool reads 0 beside a full week.
+  if (quotaCase === "unbought")
+    return id === "mini"
+      ? [
+          {
+            ...plans.codex,
+            balances: [{ ...plans.codex.balances[0], remaining: 0 }],
+            windows: [quotaWindow("weekly", "Weekly", 0, 167 * hour, 604800)],
+          },
+        ]
+      : [];
   if (quotaCase === "expired")
     return id === "mini" ? [plans.expired, stale, empty] : [];
   if (quotaCase === "balance")

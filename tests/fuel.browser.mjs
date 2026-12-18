@@ -472,3 +472,41 @@ for (const [engine, width, height] of [
     },
   );
 }
+
+// Most Codex plans only have a weekly quota. A 0 credit pool beside a full
+// week must not read like an empty tank, in the sidebar, popover or deck.
+for (const [engine, width, height] of [
+  [chromium, 1440, 920],
+  [webkit, 320, 620],
+  [chromium, 812, 375],
+]) {
+  test(
+    engine.name() + " " + width + " 没买点数时只显示周额度，不出现 0 点",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const touch = width < 1000;
+      const { page, errors } = await open(
+        browser,
+        { viewport: { width, height }, hasTouch: touch, isMobile: touch },
+        "?quota=unbought",
+      );
+      const hit = async (locator) =>
+        touch ? locator.tap() : locator.press("Enter");
+      const main = page.locator("main");
+      const pop = page.locator("#popover");
+      await hit(button(page, "侧边栏"));
+      const amount = button(page.locator("aside"), "Codex 每周 剩余 100%");
+      await amount.waitFor();
+      await hit(amount);
+      await button(pop, /^每周，剩余 100%/).waitFor();
+      assert.equal(await pop.getByText("点数余额", { exact: true }).count(), 0);
+      assert.equal(await pop.getByText(/^0 点$/).count(), 0);
+      await hit(button(pop, "在塔台查看燃料舱"));
+      await main.getByRole("progressbar", { name: "每周剩余燃料" }).waitFor();
+      assert.equal(await main.getByText("点数余额", { exact: true }).count(), 0);
+      assert.equal(await main.getByText(/0 点/).count(), 0);
+      assert.deepEqual(errors, []);
+    },
+  );
+}
