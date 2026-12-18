@@ -661,7 +661,7 @@ test("定时器在额度重置后主动更新，旧请求晚到不能覆盖刷�
   assert.equal(store.read().size, 0);
 });
 
-test("Codex 单独保留精确点数，周额度、个人支出上限、不同主机的点数池互不混算", () => {
+test("Codex 单独保留精确点数，点数为 0 而周额度可读时不显示点数，周额度、个人支出上限、不同主机的点数池互不混算", () => {
   const credits = (remaining) => ({
     id: "credits",
     label: "Credits",
@@ -718,7 +718,14 @@ test("Codex 单独保留精确点数，周额度、个人支出上限、不同�
   const active = quotaAccounts(new Map([["desk", host(codex(0, credits(0)))]]));
   assert.equal(depleted(active[0]), false);
   assert.equal(remaining(headline(active).window.used), "100%");
-  assert.equal(creditPool(active[0]).value, "0 点");
+  // Most plans never buy credits: an empty pool beside a weekly quota is noise.
+  assert.equal(creditPool(active[0]), undefined);
+  assert.deepEqual(active[0].balances, []);
+  const balanceOnly = quotaAccounts(
+    new Map([["desk", host({ ...codex(0, credits(0)), windows: [] })]]),
+  );
+  assert.equal(creditPool(balanceOnly[0]).value, "0 点");
+  assert.equal(depleted(balanceOnly[0]), true);
   const explicit = codex(82);
   explicit.windows[0].remainingPct = 10;
   assert.equal(
