@@ -9,8 +9,8 @@ export type Focus = keyof typeof stageLabels;
 export const focuses = Object.keys(stageLabels) as Focus[];
 
 export const descriptions: Record<Focus, string> = {
-  running: "正在启动、执行，或仍有后台工作和子任务",
+  running: "正在启动、执行，或仍在等待后台作业和子任务完成",
   need: "有待回答的问题、待确认的请求或需要处理的异常",
-  finished: "当前没有执行中的工作或待处理请求，包括本轮结束、已休眠和空闲",
+  finished: "本轮结束、已休眠或空闲，且没有待处理请求。常驻服务可继续运行",
   all: "当前范围内未归档的全部会话",
 };

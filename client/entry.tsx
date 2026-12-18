@@ -3,6 +3,7 @@ import { Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import {
   classify,
+  serviceStatus,
   unreadDock,
   levels,
   states,
@@ -417,6 +418,7 @@ export function Entry({
         ? states[state]
         : "";
   const status = shown.includes("状态") ? state : undefined;
+  const service = agent && status && serviceStatus(agent);
   const provider = agent && shown.includes("提供方") && agent.provider;
   const time =
     agent && shown.includes("活动时间") && elapsed(agent.lastActivityAt);
@@ -430,6 +432,7 @@ export function Entry({
     (creator ? " · 创建者 " + creator : "") +
     (sizes.finger && section && n.need ? " · " + n.need + " 待处理" : "") +
     (sizes.finger && state ? " · " + stateLabel : "") +
+    (service ? " · " + service : "") +
     (unread ? " · 靠港未读" : "");
   const titleSize = project
     ? sizes.project
@@ -627,6 +630,11 @@ export function Entry({
             {status && (
               <T size={sizes.secondary} color={tone(colors, status)}>
                 {stateLabel}
+              </T>
+            )}
+            {!!service && (
+              <T size={sizes.secondary} muted>
+                {service}
               </T>
             )}
             {!!provider && (

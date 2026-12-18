@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export * from "./client/activity"; export * from "./client/snapshots"; export { classify, activityGaps } from "./client/model";',
+      'export * from "./client/activity"; export * from "./client/snapshots"; export { classify, activityGaps, serviceStatus, unreadDock, loneIdleParents } from "./client/model";',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -18,6 +18,9 @@ const {
   createActivityStore,
   activityOf,
   classify,
+  serviceStatus,
+  unreadDock,
+  loneIdleParents,
   activityGaps,
   sessionSnapshot,
   workspaceSnapshot,
@@ -264,6 +267,133 @@ test("主轮已结束且等待数为零，两个提供方子任务全部退出�
   assert.deepEqual(local.callsToEvents.slice(1), ["detach", "release"]);
   local.child("parent", "late", "running");
   assert.equal(store.read().size, 0);
+});
+
+test("常驻服务按主机和实例核对，已读及旧版工作区不反转靠港，同数量替换与重连不漏作业", async () => {
+  const workspace = { key: "w", hostId: "a" };
+  const parent = {
+    ...agent("parent"),
+    ref: { key: "a:parent", hostId: "a" },
+    workspace,
+    status: "idle",
+    attentionReason: "finished",
+    requiresAttention: true,
+    updatedAt: "2026-01-01T10:12:00Z",
+    waitingOn: 1,
+    backgroundWork: { count: 1 },
+  };
+  const shell = {
+    id: "shell",
+    kind: "shell",
+    startedAt: "2026-01-01T10:00:00Z",
+  };
+  const preview = { ...shell, command: "vite preview" };
+  const render = { ...shell, command: "node render.js" };
+  const hosts = {};
+  const feeds = [];
+  const store = createActivityStore((hostId) => {
+    const host = withEvents(directory(page([parent])));
+    hosts[hostId] = host;
+    host.agents.ref = () => ({
+      backgroundWork: {
+        subscribe(next, { onError }) {
+          const feed = { hostId, next, onError, detached: false };
+          feeds.push(feed);
+          return () => (feed.detached = true);
+        },
+      },
+    });
+    return host;
+  });
+  const stop = store.subscribe(["a", "b"], () => {});
+  const stopTower = store.subscribe(["a"], () => {});
+  const session = (host = "a") => ({
+    ...parent,
+    activity: store.read().get(host).get(parent.id),
+  });
+  const state = (host) => classify(session(host));
+  await flush();
+  assert.equal(feeds.length, 2);
+  const first = feeds.find((feed) => feed.hostId === "a");
+  assert.equal(state(), "running");
+  first.next([preview]);
+  assert.equal(state(), "finished");
+  assert.equal(state("b"), "running");
+  assert.equal(serviceStatus(session()), "预览运行中");
+  assert.equal(unreadDock(session()), true);
+  const read = { ...parent, attentionReason: null, requiresAttention: false };
+  hosts.a.upsert(read);
+  assert.equal(unreadDock(session()), false);
+  assert.equal(state(), "finished");
+  assert.equal(
+    loneIdleParents([{ ref: workspace, status: "running" }], [session()]).size,
+    0,
+  );
+  hosts.a.child(parent.id, "one", "running");
+  assert.equal(state(), "running");
+  hosts.a.request(parent.id, "ask");
+  assert.equal(state(), "input");
+  hosts.a.child(parent.id, "one", "completed");
+  hosts.a.answer(parent.id, "ask");
+  assert.equal(state(), "finished");
+  hosts.a.upsert({
+    ...read,
+    requiresAttention: true,
+    attentionReason: "error",
+  });
+  assert.equal(state(), "error");
+  assert.equal(unreadDock(session()), false);
+  hosts.a.upsert({ ...read, waitingOn: 2 });
+  assert.equal(state(), "running");
+  hosts.a.upsert(read);
+  first.next([render]);
+  assert.equal(state(), "running");
+  first.next([preview]);
+  assert.equal(state(), "finished");
+  first.onError(Error("offline"));
+  assert.equal(state(), "running");
+  store.retryBackground("a", parent.id);
+  await flush();
+  assert.equal(first.detached, true);
+  const retry = feeds.at(-1);
+  retry.next([preview]);
+  assert.equal(state(), "finished");
+  const older = {
+    ...read,
+    updatedAt: "2026-01-01T10:11:00Z",
+    backgroundWork: { count: 0 },
+  };
+  hosts.a.replay(page([older]));
+  await flush();
+  assert.equal(retry.detached, true);
+  retry.next([preview]);
+  assert.equal(state(), "running");
+  const reconnected = feeds.at(-1);
+  reconnected.next([preview]);
+  assert.equal(state(), "finished");
+  assert.equal(session().activity.updatedAt, read.updatedAt);
+  store.resume();
+  await flush();
+  assert.equal(reconnected.detached, true);
+  const resumed = feeds.findLast((feed) => feed.hostId === "a");
+  resumed.next([render]);
+  assert.equal(state(), "running");
+  reconnected.next([preview]);
+  assert.equal(state(), "running");
+  resumed.next([preview]);
+  assert.equal(state(), "finished");
+  hosts.a.upsert({ ...read, status: "running" });
+  assert.equal(resumed.detached, true);
+  resumed.next([preview]);
+  assert.equal(state(), "running");
+  assert.equal(serviceStatus(session()), "");
+  hosts.a.upsert(read);
+  await flush();
+  hosts.a.remove(parent.id);
+  assert.equal(feeds.at(-1).detached, true);
+  stop();
+  stopTower();
+  assert.ok(feeds.every((feed) => feed.detached));
 });
 
 test("异步提问先于目录到达，运行、已读和子任务更新都不能盖过尚未回答的问题", async () => {

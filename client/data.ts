@@ -128,6 +128,7 @@ const activity = createActivityStore(
   relayAttention,
   remoteHost,
 );
+export const retryBackground = activity.retryBackground;
 const quota = createQuotaStore(getPaseoClient);
 
 // The IDs of the hosts that can answer right now, as one stable string.

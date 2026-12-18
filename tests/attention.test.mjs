@@ -6,7 +6,7 @@ import { build } from "esbuild";
 const { outputFiles } = await build({
   stdin: {
     contents:
-      'export * from "./server/attention"; export * from "./client/alerts"; export * from "./client/activity";',
+      'export * from "./server/attention"; export * from "./client/alerts"; export * from "./client/activity"; export { serviceKey } from "./shared/services";',
     resolveDir: process.cwd(),
   },
   platform: "node",
@@ -21,6 +21,7 @@ const {
   createActivityStore,
   remoteHost,
   displayAlerts,
+  serviceKey,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
@@ -561,6 +562,100 @@ test("状态读取可以重试，读回旧数据时若已开始下一轮则不�
   assert.equal(f.audio.length, 1);
 });
 
+const preview = {
+  id: "service",
+  kind: "shell",
+  startedAt: "2026-01-01T10:00:00Z",
+  command: "python3 -m http.server 8080 --directory private",
+};
+const buildJob = { ...preview, id: "build", command: "npm run build" };
+const waitingForPreview = { backgroundWork: { count: 1 }, waitingOn: 1 };
+
+test("本机只剩预览就通知一次，额外等待、明细失败和未识别作业继续阻止靠港", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step);
+  const ref = f.context.paseo.agents.ref("session");
+  let jobs = [preview];
+  f.context.paseo.agents.ref = () => ({
+    ...ref,
+    backgroundWork: {
+      async list() {
+        if (!jobs) throw Error("offline");
+        return jobs;
+      },
+    },
+  });
+  const tick = async () => {
+    step.mock.timers.tick(30_000);
+    await flush();
+  };
+  Object.assign(f.snapshot, waitingForPreview);
+  await f.start("one");
+  await f.turn("completed", "one");
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.audio.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.notifications), /private|http.server/);
+  Object.assign(f.snapshot, { backgroundWork: { count: 0 }, waitingOn: 0 });
+  await tick();
+  assert.equal(f.audio.length, 1);
+  await f.start("two");
+  Object.assign(f.snapshot, waitingForPreview, { waitingOn: 2 });
+  await f.turn("completed", "two");
+  assert.equal(f.audio.length, 1);
+  f.snapshot.waitingOn = 1;
+  for (const list of [null, [], [buildJob], [preview, buildJob]]) {
+    jobs = list;
+    await tick();
+    assert.equal(f.audio.length, 1);
+  }
+  jobs = [preview];
+  await tick();
+  assert.equal(f.audio.length, 2);
+  jobs = [buildJob];
+  await f.start("three");
+  await f.turn("completed", "three");
+  assert.equal(f.audio.length, 2);
+  f.snapshot.metadata = {
+    [serviceKey]: { [JSON.stringify([buildJob.id, buildJob.startedAt])]: true },
+  };
+  await tick();
+  assert.equal(f.audio.length, 3);
+});
+
+test("读预览明细时若来新一轮、待回答或子任务，不得提前通知", async (step) => {
+  const f = fixture(step);
+  Object.assign(f.snapshot, waitingForPreview);
+  const ref = f.context.paseo.agents.ref("session");
+  let finish;
+  f.context.paseo.agents.ref = () => ({
+    ...ref,
+    backgroundWork: {
+      list: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    },
+  });
+  for (const mode of ["new", "question", "child"]) {
+    await f.start(mode);
+    const end = f.turn("completed", mode);
+    await flush();
+    if (mode === "new") await f.start("replacement");
+    if (mode === "question")
+      f.snapshot.pendingPermissions = [{ id: "ask", kind: "question" }];
+    if (mode === "child") f.child("still-working", "running");
+    finish([preview]);
+    await end;
+    f.snapshot.pendingPermissions = [];
+    assert.equal(f.notifications.length, 0);
+  }
+  f.child("still-working", "completed");
+  await flush();
+  finish([preview]);
+  await flush();
+  assert.equal(f.notifications.length, 1);
+});
+
 test("跨主机只转发实时变化，同一会话的第二个问题能响，目录快照、重连与已读更新不响", async () => {
   const f = fixture();
   let live, events;
@@ -643,6 +738,7 @@ async function followTurns(step, host = "remote", pending = false) {
   const f = fixture(step);
   let directory, events;
   const live = new Set();
+  const jobs = new Set();
   const finished = {
     id: "ship",
     status: "idle",
@@ -669,6 +765,12 @@ async function followTurns(step, host = "remote", pending = false) {
         },
       }),
       ref: () => ({
+        backgroundWork: {
+          subscribe(receive) {
+            jobs.add(receive);
+            return () => jobs.delete(receive);
+          },
+        },
         timeline: {
           subscribe(listener) {
             live.add(listener);
@@ -701,6 +803,7 @@ async function followTurns(step, host = "remote", pending = false) {
     snapshot,
     update,
     live,
+    jobs,
     finished,
     disconnect: release,
     async run(turnId, fields) {
@@ -736,6 +839,44 @@ async function followTurns(step, host = "remote", pending = false) {
       }),
   };
 }
+
+test("远端等明细和最后一个子任务再靠港，预览停止、重连和旧订阅回调都不重播", async (step) => {
+  const f = await followTurns(step);
+  const idle = { ...f.finished, ...waitingForPreview };
+  await f.run("one");
+  f.event("turn_completed", "one");
+  f.update(idle);
+  await flush();
+  assert.equal(f.audio.length, 0);
+  const [receive] = f.jobs;
+  receive([buildJob]);
+  f.child("running");
+  receive([preview]);
+  await flush();
+  assert.equal(f.audio.length, 0);
+  f.child("completed");
+  await flush();
+  assert.equal(f.audio.length, 1);
+  f.update(f.finished);
+  assert.equal(f.jobs.size, 0);
+  await f.run("two");
+  f.update(idle);
+  await flush();
+  receive([preview]);
+  f.event("turn_completed", "two");
+  await flush();
+  assert.equal(f.audio.length, 1);
+  const [next] = f.jobs;
+  next([preview]);
+  await flush();
+  assert.equal(f.audio.length, 2);
+  f.snapshot(idle);
+  await flush();
+  for (const deliver of f.jobs) deliver([preview]);
+  await flush();
+  assert.equal(f.audio.length, 2);
+  assert.equal(f.notifications.length, 2);
+});
 
 test("跨主机兼容先收到完成或先空闲，等子任务清空，仅转发一次并能打开正确主机", async (step) => {
   const f = await followTurns(step);

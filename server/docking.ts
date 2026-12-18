@@ -3,7 +3,8 @@ import type {
   PluginHookContext,
   PluginServerContext,
 } from "@getpaseo/plugin/server";
-import { hasWork, type Work } from "../shared/docking";
+import { countedJobs, hasWork, type Work } from "../shared/docking";
+import { inventory, resolveJobs, serviceKey } from "../shared/services";
 
 type Paseo = PluginHookContext["paseo"];
 type Pending = {
@@ -46,20 +47,18 @@ export function watchTurns(
     if (pending.get(id) !== turn || children.has(id) || turn.checking) return;
     turn.checking = true;
     try {
-      const result = await turn.paseo.agents.ref(id).refresh();
+      const ref = turn.paseo.agents.ref(id);
+      const agent = (await ref.refresh())?.agent;
       if (pending.get(id) !== turn) return;
-      const agent = result?.agent;
-      if (
-        !agent ||
-        agent.background ||
-        agent.archivedAt ||
-        agent.activeTurn ||
-        (agent as Work).nextTurnPending ||
-        agent.pendingPermissions?.length ||
-        agent.attentionReason === "permission" ||
-        (agent.requiresAttention && agent.attentionReason === "error")
-      )
-        return clear(id);
+      const interrupted = (current: NonNullable<typeof agent>) =>
+        current.background ||
+        current.archivedAt ||
+        current.activeTurn ||
+        (current as Work).nextTurnPending ||
+        current.pendingPermissions?.length ||
+        current.attentionReason === "permission" ||
+        (current.requiresAttention && current.attentionReason === "error");
+      if (!agent || interrupted(agent)) return clear(id);
       // The directory can still be publishing the turn's final state.
       if (agent.status === "running" && turn.delay === 2000)
         return retry(id, turn);
@@ -67,7 +66,37 @@ export function watchTurns(
       turn.readFailed = false;
       if (hasWork(agent)) {
         // Background jobs and waitingOn can drain without another turn hook.
-        return retry(id, turn);
+        const count = countedJobs(agent);
+        if (
+          !count ||
+          ((agent as Work).waitingOn ?? 0) > count ||
+          !ref.backgroundWork
+        )
+          return retry(id, turn);
+        const items = await ref.backgroundWork
+          .list({ timeout: 5000 })
+          .catch(() => null);
+        if (pending.get(id) !== turn) return;
+        if (!items) return retry(id, turn);
+        const list = inventory(items);
+        const busy = (current: NonNullable<typeof agent>) =>
+          hasWork(
+            current,
+            current.backgroundWork &&
+              resolveJobs(
+                current.backgroundWork,
+                list,
+                current.metadata?.[serviceKey],
+              ),
+          );
+        if (busy(agent)) return retry(id, turn);
+        // A new turn, permission or manual exception can race the list.
+        const latest = (await ref.refresh())?.agent;
+        if (pending.get(id) !== turn) return;
+        if (!latest || interrupted(latest) || latest.status !== "idle")
+          return clear(id);
+        if (latest.updatedAt !== agent.updatedAt || busy(latest))
+          return retry(id, turn);
       }
     } catch {
       if (pending.get(id) !== turn) return;

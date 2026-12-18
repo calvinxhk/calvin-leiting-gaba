@@ -1,4 +1,11 @@
-import { classify, title, type A, type State, type W } from "./model";
+import {
+  classify,
+  title,
+  visibleSessions,
+  type A,
+  type State,
+  type W,
+} from "./model";
 import type { Signal } from "./signals";
 import { waiting } from "./workline-art";
 
@@ -38,12 +45,9 @@ export function workline(
     (w) => !w.pending && w.ref.hostId === hostId && w.ref.id === workspaceId,
   );
   if (!workspace) return;
-  const legs: Leg[] = agents
+  const legs: Leg[] = visibleSessions(agents)
     .filter(
-      (a) =>
-        !a.background &&
-        a.workspace.hostId === hostId &&
-        a.workspace.id === workspaceId,
+      (a) => a.workspace.hostId === hostId && a.workspace.id === workspaceId,
     )
     .map((a) => {
       const state = classify(a);

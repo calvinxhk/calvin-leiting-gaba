@@ -7,7 +7,13 @@ import { sizesFor, type IconName } from "./design";
 import { spin, useLoop } from "./fleet-chart";
 import { sweepArt } from "./fleet-map";
 import { Icon } from "./icons";
-import { folderTitle, hostLabel, shortWorkspaceId, states } from "./model";
+import {
+  folderTitle,
+  hostLabel,
+  serviceStatus,
+  shortWorkspaceId,
+  states,
+} from "./model";
 import { NewSession } from "./new-session";
 import { RenameWorkspace } from "./rename-workspace";
 import { useData } from "./data";
@@ -512,8 +518,10 @@ function LegRow({ leg, open }: { leg: Leg; open?: (leg: Leg) => void }) {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const tone = ink.tones[leg.signal];
+  const service = serviceStatus(leg.a);
   const detail = [
     states[leg.state],
+    service,
     leg.a.provider,
     elapsed(new Date(leg.last || leg.created).toISOString()),
   ]
@@ -522,7 +530,13 @@ function LegRow({ leg, open }: { leg: Leg; open?: (leg: Leg) => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={"打开会话 " + leg.name + " · " + states[leg.state]}
+      accessibilityLabel={
+        "打开会话 " +
+        leg.name +
+        " · " +
+        states[leg.state] +
+        (service ? " · " + service : "")
+      }
       disabled={!open}
       onPress={() => open?.(leg)}
       onHoverIn={() => setHover(true)}
@@ -559,7 +573,11 @@ function LegRow({ leg, open }: { leg: Leg; open?: (leg: Leg) => void }) {
         <T bold lines={2} size={sizes.title} color={ink.paper}>
           {leg.name}
         </T>
-        <T size={sizes.secondary} color={waiting(leg.signal) ? tone : ink.soft}>
+        <T
+          lines={service ? 2 : 1}
+          size={sizes.secondary}
+          color={waiting(leg.signal) ? tone : ink.soft}
+        >
           {detail}
         </T>
       </View>
