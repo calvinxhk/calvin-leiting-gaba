@@ -149,6 +149,9 @@ export function watchTurns(
       if (agent.background || outcome.kind === "canceled") return;
       const eventId = turnId ?? current?.key ?? "unknown";
       if (outcome.kind === "failed") return announce("error", id, eventId);
+      // A delegated session reports its finish to the parent that is waiting
+      // for it, which often archives it right away. The parent docks instead.
+      if (parentAgentId) return;
       const turn = { eventId, paseo, delay: 2000 };
       pending.set(id, turn);
       await check(id, turn);

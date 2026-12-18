@@ -1,6 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { Activity } from "./activity";
-import type { Work } from "../shared/docking";
+import { delegated, type Work } from "../shared/docking";
 
 type Directory = ReturnType<typeof getPaseoClient>["agents"];
 type Agent = Awaited<ReturnType<Directory["list"]>>["entries"][number]["agent"];
@@ -97,8 +97,10 @@ export function remoteTurns(
   function update(agent: Agent, live: boolean) {
     const { id } = agent;
     const turn = turns.get(id);
+    // A delegated session reports its finish to its parent, like on the server.
     if (
       agent.background ||
+      delegated(agent) ||
       agent.archivedAt ||
       agent.status === "closed" ||
       agent.status === "error" ||

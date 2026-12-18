@@ -26,7 +26,10 @@ const {
     Buffer.from(outputFiles[0].text).toString("base64")
 );
 
-function fixture(step) {
+const instant = { request: 0, child: 0 };
+const settle = (ms = 10) => new Promise((done) => setTimeout(done, ms));
+
+function fixture(step, delay = instant) {
   const handlers = new Map(),
     hooks = new Map();
   const notifications = [],
@@ -53,7 +56,7 @@ function fixture(step) {
       },
     },
   };
-  const stop = watchAttention(api);
+  const stop = watchAttention(api, delay);
   let tap;
   const client = {
     subscribe({ name }, args, receive) {
@@ -90,19 +93,53 @@ function fixture(step) {
       event: notifications[index],
       navigation: { openAgent: (target) => taps.push(target) },
     });
-  const agent = { id: "session", background: false, title: "private" };
-  const ask = (id, kind = "question", override = {}) =>
-    hooks.get("agent.permission.before")({
+  const agent = {
+    id: "session",
+    background: false,
+    parentAgentId: null,
+    title: "private",
+  };
+  // Requests stay outstanding while their hook runs, unless a test settles them.
+  const outstanding = new Map();
+  const ask = async (id, kind = "question", override = {}) => {
+    outstanding.set(id, (outstanding.get(id) ?? 0) + 1);
+    try {
+      await hooks.get("agent.permission.before")(
+        {
+          agent: { ...agent, ...override },
+          request: { id, kind, input: "private" },
+        },
+        context,
+      );
+    } finally {
+      if (outstanding.get(id) === 1) outstanding.delete(id);
+      else outstanding.set(id, outstanding.get(id) - 1);
+    }
+  };
+  const answer = (id, override = {}) => {
+    outstanding.delete(id);
+    return hooks.get("agent.permission.after")({
       agent: { ...agent, ...override },
-      request: { id, kind, input: "private" },
+      requestId: id,
+      resolution: { behavior: "allow" },
     });
+  };
   let observer;
   const snapshot = { id: agent.id, status: "idle", pendingPermissions: [] };
   const context = {
     paseo: {
       agents: {
         ref: (id) => ({
-          refresh: async () => ({ agent: { ...snapshot, id } }),
+          refresh: async () => ({
+            agent: {
+              ...snapshot,
+              id,
+              pendingPermissions: [
+                ...(snapshot.pendingPermissions ?? []),
+                ...[...outstanding.keys()].map((key) => ({ id: key })),
+              ],
+            },
+          }),
         }),
       },
       observeEvents: () => ({
@@ -145,6 +182,8 @@ function fixture(step) {
     taps,
     hooks,
     ask,
+    answer,
+    outstanding,
     turn,
     open,
     prefs,
@@ -213,6 +252,162 @@ test("聚焦时也能听到语音，静音不影响系统通知，限流和重�
   f.api.status = "failed";
   await f.ask("five");
   assert.equal(f.audio.length, 2);
+  f.release();
+  f.stop();
+});
+
+test("待应答先等宽限期再核对：期间答掉、撤销或归档不响，子会话等满 20 秒，读不到状态仍提醒", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step, { request: 4000, child: 20000 });
+  const later = async (ms) => {
+    step.mock.timers.tick(ms);
+    await flush();
+  };
+  const answered = f.ask("answered");
+  await flush();
+  await f.answer("answered");
+  await answered;
+  const withdrawn = f.ask("withdrawn");
+  await flush();
+  f.outstanding.delete("withdrawn");
+  await later(4000);
+  await withdrawn;
+  f.snapshot.archivedAt = "2026-12-18";
+  const archived = f.ask("archived");
+  await later(4000);
+  await archived;
+  delete f.snapshot.archivedAt;
+  assert.equal(f.notifications.length, 0);
+
+  const real = f.ask("real");
+  await later(3999);
+  assert.equal(f.notifications.length, 0);
+  await later(1);
+  await real;
+  assert.equal(f.notifications.length, 1);
+
+  const lead = { parentAgentId: "lead" };
+  const child = f.ask("child", "question", lead);
+  await later(4000);
+  assert.equal(f.notifications.length, 1);
+  await later(16000);
+  await child;
+  assert.equal(f.notifications.length, 2);
+  const handled = f.ask("handled", "question", lead);
+  await later(10000);
+  await f.answer("handled", lead);
+  await later(10000);
+  await handled;
+  assert.equal(f.notifications.length, 2);
+
+  const ref = f.context.paseo.agents.ref;
+  f.context.paseo.agents.ref = () => ({
+    refresh: async () => {
+      throw Error("offline");
+    },
+  });
+  const offline = f.ask("offline", "tool");
+  await later(4000);
+  await offline;
+  assert.equal(f.notifications.length, 3);
+  assert.match(f.notifications[2].body, /确认/);
+  f.context.paseo.agents.ref = ref;
+
+  const unloaded = f.ask("unload");
+  await flush();
+  f.stop();
+  await later(4000);
+  await unloaded;
+  assert.equal(f.notifications.length, 3);
+});
+
+test("委派出去的子会话结束不报靠港，出错照报，父会话收尾时靠港", async (step) => {
+  const f = fixture(step);
+  const worker = { id: "worker", parentAgentId: "session" };
+  await f.start("child", worker);
+  await f.turn("completed", "child", worker);
+  assert.equal(f.notifications.length, 0);
+  await f.turn("failed", "child-failed", worker);
+  assert.deepEqual(
+    f.notifications.map((n) => n.body),
+    ["有个任务出错了。"],
+  );
+  await f.turn("completed", "parent");
+  assert.equal(f.notifications.length, 2);
+  assert.equal(f.notifications[1].title, "星港 · 已靠港");
+  assert.equal(f.notifications[1].data.agentId, "session");
+});
+
+test("跨主机只转发目录里见过的可见会话，宽限期内答掉的不转发，子会话多等一会", async () => {
+  const f = fixture();
+  let live, events;
+  const agents = [
+    { id: "lead", status: "running", pendingPermissions: [] },
+    {
+      id: "worker",
+      status: "running",
+      pendingPermissions: [],
+      labels: { "paseo.parent-agent-id": "lead" },
+    },
+    { id: "helper", status: "running", background: true },
+  ];
+  const ask = (agentId, request) =>
+    events.update({
+      type: "agent_permission_request",
+      payload: { agentId, request },
+    });
+  const resolve = (agentId, requestId) =>
+    events.update({
+      type: "agent_permission_resolved",
+      payload: { agentId, requestId },
+    });
+  const store = createActivityStore(
+    () => ({
+      agents: {
+        list: async () => ({
+          subscription: {
+            subscribe(next) {
+              live = next;
+              next.snapshot({
+                entries: agents.map((agent) => ({ agent })),
+                pageInfo: { nextCursor: null },
+              });
+              return () => {};
+            },
+            release: async () => {},
+          },
+        }),
+      },
+      observeEvents: () => ({
+        subscribe(next) {
+          events = next;
+          return () => {};
+        },
+        release: async () => {},
+      }),
+    }),
+    relayAttention,
+    undefined,
+    { request: 20, child: 80 },
+  );
+  const release = store.subscribe(["remote"], () => {});
+  await flush();
+  ask("stranger", { id: "unknown", kind: "question" });
+  ask("helper", { id: "hidden", kind: "question" });
+  ask("lead", { id: "quick", kind: "question" });
+  await settle(5);
+  resolve("lead", "quick");
+  await settle(40);
+  assert.equal(f.notifications.length, 0);
+  ask("lead", { id: "real", kind: "question" });
+  ask("worker", { id: "sub", kind: "tool" });
+  await settle(40);
+  assert.equal(f.notifications.length, 1);
+  assert.match(f.notifications[0].body, /回答/);
+  await settle(80);
+  assert.equal(f.notifications.length, 2);
+  assert.match(f.notifications[1].body, /确认/);
+  release();
   f.release();
   f.stop();
 });
@@ -406,6 +601,8 @@ test("跨主机只转发实时变化，同一会话的第二个问题能响，�
       }),
     }),
     relayAttention,
+    undefined,
+    instant,
   );
   const release = store.subscribe(["remote"], () => {});
   await flush();
@@ -424,7 +621,7 @@ test("跨主机只转发实时变化，同一会话的第二个问题能响，�
   permission(second);
   snapshot();
   update();
-  await flush();
+  await settle();
   assert.equal(f.notifications.length, 2);
   assert.equal(f.audio.length, 2);
   assert.match(f.notifications[0].body, /回答/);
@@ -490,7 +687,12 @@ async function followTurns(step, host = "remote", pending = false) {
       release: async () => {},
     }),
   };
-  const store = createActivityStore(() => client, relayAttention, remoteHost);
+  const store = createActivityStore(
+    () => client,
+    relayAttention,
+    remoteHost,
+    instant,
+  );
   const release = store.subscribe([host], () => {});
   step.after(release);
   await flush();
@@ -600,6 +802,8 @@ test("跨主机不因空闲、取消、失败、排队、重连、移除或过�
   f.remove();
   assert.equal(f.live.size, 0);
   await f.run("background", { background: true });
+  assert.equal(f.live.size, 0);
+  await f.run("delegated", { labels: { "paseo.parent-agent-id": "lead" } });
   assert.equal(f.live.size, 0);
   await f.run("gone");
   f.disconnect();
