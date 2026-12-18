@@ -1,9 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
-import { projectLocations, resolveWorkspace } from "./creation";
+import {
+  createdWorkspace,
+  projectLocations,
+  resolveWorkspace,
+  type ProjectLocation,
+} from "./creation";
 import { Icon, Tool } from "./icons";
 import { NewSession } from "./new-session";
+import { NewWorkspace } from "./new-workspace";
 import {
   hostLabel,
   shortWorkspaceId,
@@ -40,8 +46,26 @@ export function CreatePanel({
   const sizes = useSizes();
   const [choice, choose] = useState("workspace" in intent ? intent : undefined);
   const [error, fail] = useState("");
+  const [place, choosePlace] = useState<ProjectLocation>();
+  const [made, setMade] = useState<{ id: string; title: string }>();
   const available = (workspace: W) =>
     resolveWorkspace(workspace, hosts, ws, scope);
+  // Once the new workspace reaches the list, go straight on to its first
+  // session, which the user may name after the task at hand.
+  useEffect(() => {
+    if (!place || !made || choice) return;
+    const workspace = createdWorkspace(ws, place.ref.hostId, made.id);
+    if (workspace) choose({ workspace, name: made.title.trim() });
+  }, [ws, place, made, choice]);
+  const openNative = (location: ProjectLocation) => {
+    try {
+      if (!nav.newWorkspace) throw Error();
+      nav.newWorkspace(location.ref);
+      close();
+    } catch {
+      fail("新建页面不可用");
+    }
+  };
   if (choice)
     return (
       <NewSession
@@ -58,6 +82,21 @@ export function CreatePanel({
           nav.folder(choice.workspace);
           close();
         }}
+        close={close}
+      />
+    );
+  if (place)
+    return (
+      <NewWorkspace
+        location={place}
+        machine={hostLabel(hosts, place.ref.hostId)}
+        available={hosts.some(
+          (host) =>
+            host.serverId === place.ref.hostId && host.status === "online",
+        )}
+        created={!!made}
+        done={(id, title) => setMade({ id, title })}
+        openNative={nav.newWorkspace ? () => openNative(place) : undefined}
         close={close}
       />
     );
@@ -88,15 +127,7 @@ export function CreatePanel({
                 <ActionRow
                   key={location.ref.key}
                   label={"新建工作区 " + name + " · " + location.root}
-                  on={() => {
-                    try {
-                      if (!nav.newWorkspace) throw Error();
-                      nav.newWorkspace(location.ref);
-                      close();
-                    } catch {
-                      fail("新建页面不可用");
-                    }
-                  }}
+                  on={() => choosePlace(location)}
                 >
                   <Icon name="host" role="symbol" color={colors.accentText} />
                   <View style={{ flex: 1 }}>
@@ -110,7 +141,7 @@ export function CreatePanel({
                       {location.root || location.name}
                     </T>
                   </View>
-                  <Icon name="open" color={colors.foregroundMuted} />
+                  <Icon name="right" color={colors.foregroundMuted} />
                 </ActionRow>
               );
             })}

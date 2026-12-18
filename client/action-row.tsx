@@ -12,6 +12,7 @@ export function ActionRow({
   disabled = false,
   fill = false,
   expanded,
+  checked,
 }: {
   label: string;
   on: () => void;
@@ -20,6 +21,8 @@ export function ActionRow({
   disabled?: boolean;
   fill?: boolean;
   expanded?: boolean;
+  // Set for one option of a group; the row then reads as a radio button.
+  checked?: boolean;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -28,9 +31,10 @@ export function ActionRow({
   return (
     <Pressable
       ref={tooltip(label)}
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={label}
-      accessibilityState={{ selected, disabled, expanded }}
+      accessibilityState={{ selected, disabled, expanded, checked }}
+      aria-checked={checked}
       disabled={disabled}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}

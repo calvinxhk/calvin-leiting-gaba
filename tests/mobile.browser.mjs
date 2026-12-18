@@ -8,6 +8,7 @@ const preview = new URL("../dist/demo.html", import.meta.url).href;
 const button = (root, name) =>
   root.getByRole("button", { name, exact: typeof name === "string" }).first();
 const tap = (root, name) => button(root, name).tap();
+const radio = (root, name) => root.getByRole("radio", { name, exact: true });
 
 async function checkTarget(locator) {
   const box = await locator.boundingBox();
@@ -1189,6 +1190,120 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
       .getAttribute("aria-selected"),
     "true",
   );
+});
+
+test("在面板内新建工作区：自己命名、选分支，建好后接着新建会话", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  await button(aside, /^项目 设计系统/).hover();
+  await button(aside, "新建 · 设计系统").click();
+  await button(aside, /^新建工作区 设计工作站 · /).click();
+  // The form stays in the panel instead of leaving for Paseo's screen.
+  await aside.getByText("新建工作区", { exact: true }).waitFor();
+  assert.equal(await page.locator("#target").count(), 0);
+  const create = button(aside, "创建工作区");
+  assert.equal(await create.isDisabled(), true);
+  const name = aside.getByLabel("工作区名称");
+  const branch = aside.getByLabel("新分支名");
+  // A name in Chinese suggests no branch, and the form says so.
+  await name.fill("点点发版");
+  assert.equal(await branch.inputValue(), "");
+  await aside.getByText("请填写新分支名").waitFor();
+  assert.equal(await create.isDisabled(), true);
+  await name.fill("2.0");
+  assert.equal(await branch.inputValue(), "2.0");
+  await branch.fill("release 2.0");
+  await aside.getByText(/分支名不能含空格/).waitFor();
+  await branch.fill("release/2.0");
+  // Editing the branch stops it following the name.
+  await name.fill("2.0 发版");
+  assert.equal(await branch.inputValue(), "release/2.0");
+  await name.fill("2.0");
+  // Directory mode hides the branch fields; worktree brings them back.
+  await radio(aside, "位置 · 项目目录").click();
+  assert.equal(await branch.count(), 0);
+  await radio(aside, "位置 · 独立工作树").click();
+  assert.equal(await branch.inputValue(), "release/2.0");
+  await create.click();
+  // The workspace arrives under its own name and opens a session form.
+  await aside.getByText("新建会话", { exact: true }).waitFor();
+  await aside.getByText(/^2\.0 · #/).waitFor();
+  await aside.getByText(/release\/2\.0 · /).waitFor();
+  await aside.getByPlaceholder("首条消息（选填）").fill("把版本号改到 2.0");
+  await button(aside, "创建并发送").click();
+  await page.locator("#target").getByText(/demo-/).waitFor();
+  await aside.getByText("2.0", { exact: true }).first().waitFor();
+
+  // A project that is not a git repository offers only its own folder.
+  await button(aside, /^项目 数据平台/).hover();
+  await button(aside, "新建 · 数据平台").click();
+  await button(aside, /^新建工作区 /)
+    .first()
+    .click();
+  assert.equal(await radio(aside, "位置 · 独立工作树").count(), 0);
+  assert.equal(
+    await radio(aside, "位置 · 项目目录").getAttribute("aria-checked"),
+    "true",
+  );
+  // The keyboard alone finishes the form: type the name, press Enter.
+  await aside.getByLabel("工作区名称").fill("数据整理");
+  await page.keyboard.press("Enter");
+  await aside.getByText("新建会话", { exact: true }).waitFor();
+  await aside.getByText(/^数据整理 · #/).waitFor();
+  await button(aside, "关闭新建会话").click();
+  await button(aside, /^项目 数据平台/).waitFor();
+});
+
+test("手机竖屏和横屏可以完成新建工作区，触控目标足够大", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(4000);
+  const aside = page.locator("aside");
+  await page.goto(preview);
+  await tap(page, "侧边栏");
+  await tap(aside, "新建 · 设计系统");
+  const place = button(aside, /^新建工作区 设计工作站 · /);
+  await checkTarget(place);
+  await place.tap();
+  for (const label of ["位置 · 独立工作树", "位置 · 项目目录"])
+    await checkTarget(radio(aside, label));
+  for (const label of ["关闭新建工作区", "取消", "创建工作区"])
+    await checkTarget(button(aside, label));
+  await aside.getByLabel("工作区名称").fill("Mobile 2");
+  await page.setViewportSize({ width: 667, height: 375 });
+  // The create button stays on screen in landscape, and the form scrolls
+  // to its last option.
+  await inView(page, button(aside, "创建工作区"));
+  const more = button(aside, /在 Paseo 中打开$/);
+  await more.scrollIntoViewIfNeeded();
+  await inView(page, more);
+  await tap(aside, "创建工作区");
+  await aside.getByText("新建会话", { exact: true }).waitFor();
+  await aside.getByText(/mobile-2 · /).waitFor();
+  // Back out: closing returns to the sidebar list.
+  await tap(aside, "关闭新建会话");
+  await button(aside, "新建 · 设计系统").waitFor();
+
+  // Paseo's own screen is still one tap away for a pull request checkout.
+  await tap(aside, "新建 · 设计系统");
+  await tap(aside, /^新建工作区 设计工作站 · /);
+  await tap(aside, /在 Paseo 中打开$/);
+  await page
+    .locator("#target")
+    .getByText(/"kind":"project"/)
+    .waitFor();
 });
 
 test("新建会话按主机和提供方保存权限，支持单次切换和恢复", async (step) => {

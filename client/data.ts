@@ -66,6 +66,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     status,
     background,
     kind,
+    projectKind,
   }) => ({
     project,
     projectDisplayName,
@@ -82,6 +83,7 @@ const work = projection<PluginWorkspaceSnapshot, Omit<W, "ref">>(
     status,
     background,
     kind,
+    projectKind,
   }),
 );
 const sessions = projection<PluginAgentSnapshot, Omit<A, "ref">>(
