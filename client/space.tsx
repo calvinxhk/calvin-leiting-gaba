@@ -16,7 +16,8 @@ import {
   type Host,
   type NodeRow,
 } from "./model";
-import { CardBoundary, LeadList, PulseCard, useSeverity } from "./tower";
+import { PulseCard } from "./project-pulse";
+import { CardBoundary, LeadList, useSeverity } from "./tower";
 import { fleetUsage, quotaAccounts, type QuotaAccount } from "./usage";
 import { Button, Panel, T, useColors, useInk, useSizes } from "./ui";
 
@@ -61,9 +62,6 @@ function useOutlook({
           narrow={narrow}
           headline={brief.text}
           openLeads={alerts}
-          openFuel={() => fuel()}
-          accounts={accounts}
-          now={now}
           color={tint(brief.severity)}
           online={online + "/" + hosts.length + " 台在线"}
         />
@@ -133,41 +131,46 @@ export function Space({
   }, []);
   const column = useRef<ScrollView>(null);
   const [focus, showPlan] = useState<{ key: string }>();
-  // Where the deck sits in the scrolled column, and whether a jump to it is
-  // still owed to the sidebar's quota row or the composer's pill. The map
-  // above it measures itself after the first layout, so a jump keeps
-  // following the deck for a moment while the column settles.
+  // On web, moving the deck without resizing it doesn't fire its onLayout.
+  // Track the two sections above it instead, including expanded sessions.
   const place = useRef({
-    body: -1,
-    deck: -1,
-    alerts: -1,
+    hero: -1,
+    actions: -1,
     target: "deck" as "deck" | "alerts",
     owed: false,
     until: 0,
   });
   const narrow = width < 750;
+  const padding = narrow ? 12 : 16;
+  const gap = narrow ? 10 : 14;
   const wide = width >= 1080 * Math.max(1, fontScale);
   function jump(target: "deck" | "alerts", account?: string) {
     if (target === "deck") showPlan(account ? { key: account } : undefined);
     place.current.target = target;
-    place.current.until = Date.now() + 1500;
+    // Only an incoming link can arrive before the first layout settles.
+    place.current.until = place.current.actions < 0 ? Date.now() + 1500 : 0;
     follow();
   }
   function follow() {
-    const { body, target } = place.current;
-    const offset = place.current[target];
-    if (body < 0 || offset < 0) {
+    const { target, hero, actions } = place.current;
+    if (hero < 0 || (target === "deck" && actions < 0)) {
       place.current.owed = true;
       return;
     }
     place.current.owed = false;
+    const top = padding + hero + gap;
+    const offset = target === "deck" ? top + actions + gap : top;
     column.current?.scrollTo({
-      y: Math.max(0, body + offset - 8),
+      y: Math.max(0, offset - 8),
       animated: false,
     });
   }
-  function measured() {
-    if (place.current.owed || Date.now() < place.current.until) follow();
+  function measured(section: "hero" | "actions", height: number) {
+    const current = place.current;
+    if (current[section] === height) return;
+    current[section] = height;
+    if (section === "actions" && current.target === "alerts") return;
+    if (current.owed || Date.now() < current.until) follow();
   }
   const lastEntry = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -208,58 +211,32 @@ export function Space({
     );
   const { online } = view;
   const deck = (
-    <View
-      onLayout={(event) => {
-        place.current.deck = event.nativeEvent.layout.y;
-        measured();
-      }}
-    >
-      <CardBoundary name="燃料舱">
-        <View
-          style={{
-            padding: narrow ? 12 : 16,
-            borderRadius: 18,
-            borderWidth: 1,
-            borderColor: ink.edge,
-            backgroundColor: ink.background,
+    <CardBoundary name="燃料舱">
+      <View
+        style={{
+          padding,
+          borderRadius: 18,
+          borderWidth: 1,
+          borderColor: ink.edge,
+          backgroundColor: ink.background,
+        }}
+      >
+        <LiveDeck
+          focus={focus}
+          accounts={accounts}
+          display={display}
+          sessions={sessions}
+          names={names}
+          now={now}
+          titled
+          emptyText={accounts.length ? "" : emptyReading(display, hosts)}
+          refresh={quota.refresh}
+          open={(key) => {
+            const session = sessions.find((item) => item.key === key)?.a;
+            if (session) nav.agent(session);
           }}
-        >
-          <LiveDeck
-            focus={focus}
-            accounts={accounts}
-            display={display}
-            sessions={sessions}
-            names={names}
-            now={now}
-            titled
-            emptyText={accounts.length ? "" : emptyReading(display, hosts)}
-            refresh={quota.refresh}
-            open={(key) => {
-              const session = sessions.find((item) => item.key === key)?.a;
-              if (session) nav.agent(session);
-            }}
-          />
-        </View>
-      </CardBoundary>
-    </View>
-  );
-  const chart = (
-    <CardBoundary name="舰队星图">
-      <FleetChart
-        map={map}
-        hosts={hosts}
-        accounts={accounts}
-        names={names}
-        now={now}
-      />
-    </CardBoundary>
-  );
-  const projects = (
-    <CardBoundary name="项目动向">
-      <PulseCard
-        rows={pulse}
-        empty={online ? "暂无可见项目" : "暂无在线主机"}
-      />
+        />
+      </View>
     </CardBoundary>
   );
   return (
@@ -267,10 +244,7 @@ export function Space({
       ref={column}
       onLayout={(event) => resize(event.nativeEvent.layout.width)}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
-      contentContainerStyle={{
-        padding: narrow ? 12 : 16,
-        gap: narrow ? 10 : 14,
-      }}
+      contentContainerStyle={{ padding, gap }}
       keyboardShouldPersistTaps="handled"
     >
       {!!width && (
@@ -288,48 +262,55 @@ export function Space({
         >
           {({ hero, list }) => (
             <>
-              {hero}
-              <CardBoundary name="GitHub 成果">
-                <Voyage />
-              </CardBoundary>
               <View
-                onLayout={(event) => {
-                  place.current.body = event.nativeEvent.layout.y;
-                  measured();
-                }}
-                style={{ gap: narrow ? 10 : 14 }}
+                onLayout={(event) =>
+                  measured("hero", event.nativeEvent.layout.height)
+                }
               >
-                {/* Phones put what needs a hand first; wider screens lead
-                    with the whole fleet. */}
-                {!narrow && chart}
-                <View
-                  onLayout={(event) => {
-                    place.current.alerts = event.nativeEvent.layout.y;
-                    measured();
-                  }}
-                  style={
-                    wide
-                      ? {
-                          flexDirection: "row",
-                          gap: 14,
-                          alignItems: "flex-start",
-                        }
-                      : undefined
-                  }
-                >
-                  {wide ? (
-                    <>
-                      <View style={{ flex: 1, minWidth: 0 }}>{list}</View>
-                      <View style={{ flex: 1, minWidth: 0 }}>{projects}</View>
-                    </>
-                  ) : (
-                    list
-                  )}
-                </View>
-                {narrow && chart}
-                {deck}
-                {!wide && projects}
+                {hero}
               </View>
+              <View
+                onLayout={(event) =>
+                  measured("actions", event.nativeEvent.layout.height)
+                }
+                style={{
+                  gap,
+                  flexDirection: wide ? "row" : "column",
+                  alignItems: wide ? "flex-start" : "stretch",
+                }}
+              >
+                <View style={wide ? { flex: 1, minWidth: 0 } : undefined}>
+                  {list}
+                </View>
+                <View style={wide ? { flex: 1, minWidth: 0 } : undefined}>
+                  <CardBoundary name="项目动向">
+                    <PulseCard
+                      rows={pulse}
+                      names={names}
+                      open={nav.agent}
+                      empty={online ? "暂无可见项目" : "暂无在线主机"}
+                    />
+                  </CardBoundary>
+                </View>
+              </View>
+              {deck}
+              <CardBoundary name="舰队星图">
+                <FleetChart
+                  map={map}
+                  hosts={hosts}
+                  accounts={accounts}
+                  names={names}
+                  open={nav.agent}
+                  fuel={(key) => jump("deck", key)}
+                />
+              </CardBoundary>
+              <CardBoundary name="GitHub 成果">
+                <Voyage
+                  reveal={() =>
+                    column.current?.scrollToEnd({ animated: false })
+                  }
+                />
+              </CardBoundary>
             </>
           )}
         </Outlook>

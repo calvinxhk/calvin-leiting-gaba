@@ -31,9 +31,9 @@ function towerTotals(page, expected) {
   return page.waitForFunction((expected) => {
     const region = document.querySelector('main [aria-label="项目动向"]');
     if (!region) return false;
-    const rows = [...region.querySelectorAll('[role="group"]')].map((node) =>
-      node.getAttribute("aria-label"),
-    );
+    const rows = [
+      ...region.querySelectorAll('[role="button"][aria-expanded]'),
+    ].map((node) => node.getAttribute("aria-label"));
     const sum = (pattern) =>
       rows.reduce(
         (total, label) => total + Number(label.match(pattern)?.[1] ?? 0),
@@ -41,9 +41,9 @@ function towerTotals(page, expected) {
       );
     return (
       (expected.running === undefined ||
-        sum(/在跑 (\d+)/) === expected.running) &&
+        sum(/航行中 (\d+)/) === expected.running) &&
       (expected.waiting === undefined ||
-        sum(/等你 (\d+)/) === expected.waiting) &&
+        sum(/待应答 (\d+)/) === expected.waiting) &&
       (expected.total === undefined || sum(/共 (\d+)/) === expected.total)
     );
   }, expected);
@@ -60,8 +60,7 @@ async function checkTower(page) {
   const foresight = main.getByRole("region", { name: "先机" });
   const projects = main.getByRole("region", { name: "项目动向" });
   await main.getByText("2 项紧急", { exact: true }).waitFor();
-  // The sidebar already counts sessions by stage and lists them. The tower
-  // repeats neither, and has no pages of its own.
+  // The headline counts are read-only. Project filters only appear on demand.
   assert.equal(
     await main
       .getByRole("button", {
@@ -107,12 +106,15 @@ async function checkTower(page) {
   await quota.tap();
   await inView(page, main.getByText("燃料舱", { exact: true }));
   await projects
-    .getByLabel(/^Aurora · 等你 3，在跑 6，近 1 小时 7，共 12 · 3 台主机/)
+    .getByLabel(/^Aurora · 待应答 3，航行中 6，近 1 小时 7，共 12 · 3 台主机/)
     .waitFor();
-  assert.equal(await projects.getByRole("group").count(), 6);
+  assert.equal(
+    await projects.getByRole("button", { name: / · 查看会话$/ }).count(),
+    6,
+  );
   await towerTotals(page, { running: 22, waiting: 9, total: 49 });
-  // The legend under the last card is reachable at the bottom of the page.
-  const end = projects.getByText("空闲 / 休眠", { exact: true });
+  // GitHub outcomes are the last card.
+  const end = button(main, "解决 Issue 6 · 海王星");
   await end.scrollIntoViewIfNeeded();
   await inView(page, end);
   await tap(page, "构建机离线");
@@ -380,7 +382,11 @@ for (const engine of [chromium, webkit]) {
       await button(main, "再看 4 条").focus();
       await page.keyboard.press("Space");
       await button(main, "收起").waitFor();
-      // Narrower windows stack the cards: leads, deck, then projects.
+      const project = button(main, /^Aurora · 待应答/);
+      await project.press("Enter");
+      const sessions = main.getByRole("region", { name: "Aurora 的会话" });
+      await button(sessions, "航行中").press("Space");
+      // Stacking the cards must keep the session list and filter open.
       await page.setViewportSize({ width: 1080, height: 864 });
       await page.waitForFunction(() => {
         const top = (name) =>
@@ -390,7 +396,12 @@ for (const engine of [chromium, webkit]) {
         return top("项目动向") > top("先机") + 200;
       });
       ({ leads, projects, fuel } = await lay());
-      assert.ok(fuel.y > leads.y + leads.height && projects.y > fuel.y);
+      assert.ok(projects.y > leads.y + leads.height);
+      assert.ok(fuel.y > projects.y + projects.height);
+      assert.equal(
+        await button(sessions, "航行中").getAttribute("aria-pressed"),
+        "true",
+      );
       assert.ok(
         await main.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
       );
@@ -402,6 +413,9 @@ for (const engine of [chromium, webkit]) {
             ?.getBoundingClientRect().top;
         return Math.abs(top("项目动向") - top("先机")) < 1;
       });
+      assert.equal(await project.getAttribute("aria-expanded"), "true");
+      await project.press("Space");
+      await sessions.waitFor({ state: "detached" });
       const strip = page
         .locator("aside")
         .getByRole("tablist", { name: "按状态筛选会话" });
@@ -916,9 +930,7 @@ test("手机横屏的塔台能滚到底，提醒的操作和燃料舱都能到�
   await checkTarget(quota);
   await quota.tap();
   await inView(page, main.getByText("燃料舱", { exact: true }));
-  const end = main
-    .getByRole("region", { name: "项目动向" })
-    .getByText("空闲 / 休眠", { exact: true });
+  const end = button(main, "解决 Issue 6 · 海王星");
   await end.scrollIntoViewIfNeeded();
   await inView(page, end);
   assert.ok(
@@ -946,11 +958,11 @@ test("超宽窗口的塔台保持并排，项目逐行可读，不出现横向�
   await towerTotals(page, { running: 22, waiting: 9, total: 49 });
   // With room to spare each project reads on a single line.
   const tall = await projects
-    .getByRole("group")
+    .getByRole("button", { name: / · 查看会话$/ })
     .evaluateAll((nodes) =>
       Math.max(...nodes.map((node) => node.getBoundingClientRect().height)),
     );
-  assert.ok(tall < 50, String(tall));
+  assert.ok(tall >= 44 && tall < 50, String(tall));
   assert.ok(
     await main.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
   );

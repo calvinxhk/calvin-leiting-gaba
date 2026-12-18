@@ -359,9 +359,11 @@ function Demo() {
             工作线
           </button>
         )}
-        <button onClick={flip}>
-          构建机{hosts[1].status === "online" ? "离线" : "上线"}
-        </button>
+        {hosts[1] && (
+          <button onClick={flip}>
+            构建机{hosts[1].status === "online" ? "离线" : "上线"}
+          </button>
+        )}
         <button
           onClick={
             Screen === Timeline

@@ -1,6 +1,14 @@
 import type { HostUsage } from "./activity";
 import { connectionNames } from "./hosts";
-import { tasks, turnActive, type Host, type NodeRow } from "./model";
+import {
+  attentionFirst,
+  tasks,
+  turnActive,
+  type Host,
+  type NodeRow,
+} from "./model";
+import { sessionMatcher } from "./sidebar";
+import type { Focus } from "./stages";
 import { lastActive, signal, signals, type Signal } from "./signals";
 import {
   contextLoad,
@@ -17,8 +25,8 @@ import {
   type QuotaWindow,
 } from "./usage";
 
-// The tower looks ahead. The sidebar already lists every session; here a
-// session only appears as the one to open for a reason worth acting on.
+// Each lead points to one representative session or account. The full
+// session list stays in the sidebar and in expanded project rows.
 export type Severity = "danger" | "warning" | "info";
 export const kinds = [
   "燃料",
@@ -354,7 +362,7 @@ export function foresight({
         waiting.length === 1
           ? quoted(first.row) +
             (first.kind === "待确认" ? "等你确认" : "等你回答")
-          : waiting.length + " 个会话在等你回答或确认",
+          : waiting.length + " 个会话待回答或确认",
       detail: parts.join(" · "),
       due: now,
       target: first.row,
@@ -382,7 +390,7 @@ export function foresight({
       title:
         full.length === 1
           ? quoted(item.row) + "上下文 " + percent
-          : full.length + " 个会话上下文逼近上限",
+          : full.length + " 个会话上下文将满",
       detail:
         (full.length === 1 ? item.project : item.row.name + " · " + percent) +
         " · " +
@@ -483,23 +491,8 @@ export function briefLine(leads: readonly Lead[], online: number) {
   return { severity: "info" as Severity, text: "航行正常" };
 }
 
-// The soonest moment a plan's window starts over, among the plans in view.
-export function nextReset(accounts: readonly QuotaAccount[], now: number) {
-  let soonest: number | undefined;
-  for (const account of accounts)
-    for (const window of account.windows)
-      if (
-        !account.problem &&
-        window.used !== undefined &&
-        window.resetsAt !== undefined &&
-        window.resetsAt > now &&
-        (soonest === undefined || window.resetsAt < soonest)
-      )
-        soonest = window.resetsAt;
-  return soonest;
-}
-
 export type Pulse = {
+  project: NodeRow;
   key: string;
   name: string;
   total: number;
@@ -536,6 +529,7 @@ export function projectPulse(projects: readonly NodeRow[], now: number) {
       if (latest === undefined || item.age < latest) latest = item.age;
     }
     rows.push({
+      project,
       key: project.key,
       name: project.name,
       total: items.length,
@@ -547,7 +541,7 @@ export function projectPulse(projects: readonly NodeRow[], now: number) {
       hour,
       day,
       latest,
-      quiet: latest === undefined || latest >= quietAfter,
+      quiet: latest !== undefined && latest >= quietAfter,
     });
   }
   return rows.sort(
@@ -557,6 +551,12 @@ export function projectPulse(projects: readonly NodeRow[], now: number) {
       (left.latest ?? Infinity) - (right.latest ?? Infinity) ||
       left.name.localeCompare(right.name, "zh-CN"),
   );
+}
+
+// Both tower entry points show this project's visible sessions. Filtering
+// here must never change the sidebar's host or stage selection.
+export function projectSessions(project: NodeRow, focus: Focus) {
+  return tasks(project).filter(sessionMatcher(focus)).sort(attentionFirst);
 }
 
 // Highlight the leading project in place, including when the list expands.

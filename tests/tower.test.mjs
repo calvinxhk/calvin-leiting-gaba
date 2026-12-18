@@ -19,8 +19,8 @@ const { outputFiles } = await bundle({
 const {
   foresight,
   briefLine,
-  nextReset,
   projectPulse,
+  projectSessions,
   busiestProject,
   quotaForecast,
   fleetItems,
@@ -215,11 +215,11 @@ test("每类问题只给一条，按紧急程度和发生时间排序，并指�
   assert.equal(lead.error.detail, "工作站 · 2/2 异常");
   assert.equal(lead.error.target.name, "任务4");
 
-  assert.equal(lead.waiting.title, "2 个会话在等你回答或确认");
+  assert.equal(lead.waiting.title, "2 个会话待回答或确认");
   assert.equal(lead.waiting.detail, "任务5 · 最长等待 5 小时 · 工具 · 2 个");
   assert.equal(lead.waiting.target.name, "任务5");
 
-  assert.equal(lead.context.title, "2 个会话上下文逼近上限");
+  assert.equal(lead.context.title, "2 个会话上下文将满");
   assert.equal(lead.context.detail, "任务9 · 剩余 3% · 本轮结束");
   assert.equal(lead.context.target.name, "任务9");
 
@@ -324,8 +324,6 @@ test("额度按用完、提前用完、接近上限和勉强撑到重置分级�
       .severity,
     "danger",
   );
-  assert.equal(nextReset(accounts, now), now + 2 * hour);
-  assert.equal(nextReset([], now), undefined);
 });
 
 test("横幅只数需要处理的件数，不重复第一条提醒", () => {
@@ -408,4 +406,39 @@ test("周额度用尽而另有点数时只作记录，不把整个 Codex 账户�
   assert.equal(credit.note, "点数余额 38,640 点 · 2 小时后重置");
   plan.balances[0].exhausted = true;
   assert.equal(quotaForecast(plan, now).severity, "danger");
+});
+
+test("项目会话待应答优先，按状态互斥且合计与项目统计相同，筛选不改变原顺序", () => {
+  const root = fleet();
+  const rows = projectPulse(root.children, now);
+  const before = JSON.stringify(root);
+  for (const { project, total, need, running } of rows) {
+    const byStage = (stage) =>
+      projectSessions(project, stage).map((item) => item.a.ref.key);
+    const all = byStage("all");
+    assert.equal(all.length, total);
+    assert.deepEqual(all.slice(0, need), byStage("need"));
+    assert.deepEqual(all.slice(need, need + running), byStage("running"));
+    assert.deepEqual(all.slice(need + running), byStage("finished"));
+    assert.equal(new Set(all).size, total);
+  }
+  assert.deepEqual(
+    projectSessions(rows[0].project, "need").map((item) => item.name),
+    ["任务4", "任务3"],
+  );
+  assert.deepEqual(
+    projectSessions(rows[1].project, "need").map((item) => item.name),
+    ["任务6", "任务5"],
+  );
+  assert.equal(JSON.stringify(root), before);
+});
+
+test("最近活动时间未知的项目不标为沉寂", () => {
+  const root = fleet([
+    [0, 1, "idle", "finished", "Codex", { lastActivityAt: null }],
+  ]);
+  const [row] = projectPulse(root.children, now);
+  assert.equal(row.latest, undefined);
+  assert.equal(row.hour, 0);
+  assert.equal(row.quiet, false);
 });

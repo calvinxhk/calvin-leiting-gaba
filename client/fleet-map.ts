@@ -31,6 +31,7 @@ export type Station = {
 };
 
 export type Planet = {
+  project: NodeRow;
   key: string;
   name: string;
   x: number;
@@ -223,7 +224,11 @@ export function fleetMap(
       route.count++;
       if (item.kind === "执行中") route.running++;
       if (item.kind === "异常") route.error++;
-      if (item.kind === "异常" || item.kind === "待回答" || item.kind === "待确认")
+      if (
+        item.kind === "异常" ||
+        item.kind === "待回答" ||
+        item.kind === "待确认"
+      )
         route.need++;
       routes.set(key, route);
     }
@@ -238,6 +243,7 @@ export function fleetMap(
       .sort((a, b) => signals.indexOf(a) - signals.indexOf(b))
       .slice(0, satelliteLimit);
     return {
+      project,
       key: project.key,
       name: project.name,
       total: items.length,
@@ -535,7 +541,8 @@ export function fleetArt(map: FleetMap, ink: Ink, focus: MapFocus = null) {
       (focus.kind === "host"
         ? route.host === focus.key
         : route.project === focus.key);
-    if (on) lit.push(path(d, color, width + 5, 0.16) + path(d, color, width, 1));
+    if (on)
+      lit.push(path(d, color, width + 5, 0.16) + path(d, color, width, 1));
     else
       art += path(
         d,
@@ -606,7 +613,11 @@ export function fleetArt(map: FleetMap, ink: Ink, focus: MapFocus = null) {
         '"' +
         (online ? "" : ' stroke-dasharray="2.5 2"'),
     );
-    art += filled(hexagon(x, y, r * 0.5), color, round((online ? 0.9 : 0.35) * fade));
+    art += filled(
+      hexagon(x, y, r * 0.5),
+      color,
+      round((online ? 0.9 : 0.35) * fade),
+    );
     if (station.total) {
       let start = -Math.PI / 2;
       for (const name of signals) {

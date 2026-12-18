@@ -498,6 +498,12 @@ export const compareNames =
     ? new Intl.Collator("zh-CN", { numeric: true }).compare
     : (a: string, b: string) => a.localeCompare(b, "zh-CN", { numeric: true });
 
+export function attentionFirst(a: NodeRow, b: NodeRow) {
+  return (
+    b.need - a.need || b.counts.running - a.counts.running || b.time - a.time
+  );
+}
+
 export function sortChildren(r: NodeRow, c: Config) {
   const arr = r.children;
   if (arr.length < 2) return;
@@ -520,11 +526,7 @@ export function sortChildren(r: NodeRow, c: Config) {
       case "创建时间":
         return (b.created ?? 0) - (a.created ?? 0);
       case "待处理优先":
-        return (
-          b.need - a.need ||
-          b.counts.running - a.counts.running ||
-          b.time - a.time
-        );
+        return attentionFirst(a, b);
       case "最近活动":
         return b.time - a.time;
       case "会话数":
