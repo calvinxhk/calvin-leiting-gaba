@@ -15,6 +15,11 @@ export const phrases: Record<Cue, string> = {
   docked: "有个会话已靠港。",
 };
 
+// How long a raised request must stay outstanding before it is announced.
+// A delegated session's request goes to its waiting parent first, and Paseo
+// holds it back for 20 seconds. Kept in sync with PERMISSION_NOTICE_GRACE_MS.
+export const noticeDelay = { request: 4000, child: 20000 };
+
 // The previous document had a single voice switch. Respect a saved mute
 // until the first edit, then keep the two rows independent.
 const preferences = z

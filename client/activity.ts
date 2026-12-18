@@ -1,7 +1,7 @@
 import { requestKind as kindOf } from "../shared/request";
-import type { Cue } from "../shared/attention";
+import { noticeDelay, type Cue } from "../shared/attention";
 import type { getPaseoClient } from "@getpaseo/plugin/client";
-import { hasWork } from "../shared/docking";
+import { delegated, hasWork } from "../shared/docking";
 import { remoteTurns } from "./docking";
 import { usageOf, type Usage } from "./usage";
 
@@ -85,6 +85,9 @@ function requestBook() {
 
   return {
     remove,
+    active(id: string, key: string) {
+      return pending.get(id)?.has(key) ?? false;
+    },
     fresh(id: string, key: string) {
       return !pending.get(id)?.has(key) && changes.get(id)?.get(key) !== null;
     },
@@ -162,6 +165,7 @@ function observe(
   report: (readings: HostUsage) => void,
   notify: Notify,
   remote?: () => Promise<boolean>,
+  delay: typeof noticeDelay = noticeDelay,
 ) {
   const directory = client.agents;
   let closed = false;
@@ -174,14 +178,39 @@ function observe(
   let generation = 0;
   let changedDuringPage: Set<string> | undefined;
   const requests = requestBook();
-  const hidden = new Set<string>();
+  // Visible sessions this directory has described, and whether each one is
+  // delegated. A bare permission event says neither, so never trust it alone.
+  const shown = new Map<string, boolean>();
   function remember(agent: Snapshot) {
-    if (agent.background || agent.archivedAt) hidden.add(agent.id);
-    else hidden.delete(agent.id);
+    if (agent.background || agent.archivedAt) shown.delete(agent.id);
+    else shown.set(agent.id, delegated(agent));
   }
+  // A raised request can be settled within seconds by a parent agent, a
+  // steer, an interrupt or another device. Relay it only if it is still
+  // outstanding on a visible session after the same grace as the server.
+  const notices = new Map<string, ReturnType<typeof setTimeout>>();
   function requestNotice(id: string, key: string, kind: Kind) {
-    if (!hidden.has(id) && requests.fresh(id, key))
+    const notice = JSON.stringify([id, key]);
+    if (closed || notices.has(notice) || !requests.fresh(id, key)) return;
+    const started = Date.now();
+    const fire = () => {
+      notices.delete(notice);
+      if (closed || !shown.has(id) || !requests.active(id, key)) return;
+      const remaining = shown.get(id) ? started + delay.child - Date.now() : 0;
+      if (remaining > 0) {
+        notices.set(notice, setTimeout(fire, remaining));
+        return;
+      }
       notify(id, key, kind === "question" ? "question" : "confirm");
+    };
+    notices.set(
+      notice,
+      setTimeout(fire, shown.get(id) ? delay.child : delay.request),
+    );
+  }
+  function forgetNotices() {
+    for (const timer of notices.values()) clearTimeout(timer);
+    notices.clear();
   }
   const checking = new Map<
     string,
@@ -244,6 +273,7 @@ function observe(
         // the read. A still-unanswered prompt can fill a gap independently.
         if (agent.status === "closed" || !agent.pendingPermissions?.length)
           return;
+        remember(agent);
         if (check.announce)
           for (const item of agent.pendingPermissions)
             requestNotice(id, item.id, kindOf(item));
@@ -389,7 +419,7 @@ function observe(
     const metered = new Map(readings);
     if (meter(agent, metered)) report((readings = metered));
     remember(agent);
-    const visibleChange = live && !hidden.has(id);
+    const visibleChange = live && shown.has(id);
     if (visibleChange && agent.status !== "closed")
       for (const item of agent.pendingPermissions ?? [])
         requestNotice(id, item.id, kindOf(item));
@@ -536,7 +566,8 @@ function observe(
     generation++;
     changedDuringPage = undefined;
     requests.clear();
-    hidden.clear();
+    shown.clear();
+    forgetNotices();
     turns?.clear();
     checking.clear();
     children.clear();
@@ -581,7 +612,7 @@ function observe(
         checking.delete(id);
         requests.remove(id);
         turns?.remove(id);
-        hidden.delete(id);
+        shown.delete(id);
         const cleared = children.delete(id);
         if (readings.has(id)) {
           readings = new Map(readings);
@@ -601,6 +632,7 @@ function observe(
   const connected = connect().catch(failed);
   function stop() {
     closed = true;
+    forgetNotices();
     turns?.clear();
     if (retry !== undefined) clearTimeout(retry);
     detachEvents?.();
@@ -616,6 +648,7 @@ export function createActivityStore(
   clientForHost: ClientForHost,
   notice?: (hostId: string, ...args: Parameters<Notify>) => void,
   remote?: (hostId: string) => Promise<boolean>,
+  delay: typeof noticeDelay = noticeDelay,
 ) {
   let state = new Map<string, HostActivity>();
   let usage: ReadonlyMap<string, HostUsage> = new Map();
@@ -661,6 +694,7 @@ export function createActivityStore(
             },
             (...args) => notice?.(hostId, ...args),
             remote && (() => remote(hostId)),
+            delay,
           );
           live.set(hostId, { listeners, ...observation });
         } catch {

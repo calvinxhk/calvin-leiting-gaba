@@ -4,6 +4,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { watchTurns } from "./docking";
 import {
   alertSettings,
+  noticeDelay,
   phrases,
   remoteAlert,
   voiceEvents,
@@ -13,7 +14,10 @@ import {
 
 // The installation's own daemon watches live hooks even if every UI is closed.
 // Connected clients can also forward new requests from their other hosts.
-export function watchAttention(server: PluginServerContext) {
+export function watchAttention(
+  server: PluginServerContext,
+  delay: typeof noticeDelay = noticeDelay,
+) {
   const settings = server.registerSettings(alertSettings);
   const speakers = new Set<(event: LiveAlert) => Promise<void>>();
   server.handle(voiceEvents, (_, { push, signal }) => {
@@ -84,17 +88,62 @@ export function watchAttention(server: PluginServerContext) {
     await announce(cue, agentId, eventId, hostId);
     return {};
   });
+  // A request is only proof that one was raised. A parent agent, a steer, an
+  // interrupt or another device can settle it within seconds. Speak only if
+  // it is still outstanding after a grace period. A delegated session's
+  // request first goes to its waiting parent, which Paseo gives 20 seconds.
+  const held = new Map<string, () => void>();
+  let stopped = false;
   const permission = server.addHook(
     "agent.permission.before",
-    async ({ agent, request }) => {
-      if (agent.background) return;
+    async ({ agent, request }, { paseo }) => {
+      if (agent.background || stopped) return;
+      const key = JSON.stringify([agent.id, request.id]);
+      if (held.has(key)) return;
+      const settled = await new Promise<boolean>((done) => {
+        const timer = setTimeout(
+          () => done(false),
+          agent.parentAgentId ? delay.child : delay.request,
+        );
+        held.set(key, () => {
+          clearTimeout(timer);
+          done(true);
+        });
+      });
+      held.delete(key);
+      if (settled || stopped) return;
+      try {
+        const current = (await paseo.agents.ref(agent.id).refresh())?.agent;
+        if (
+          stopped ||
+          !current ||
+          current.background ||
+          current.archivedAt ||
+          current.status === "closed" ||
+          !current.pendingPermissions?.some(({ id }) => id === request.id)
+        )
+          return;
+      } catch {
+        // Missing an outstanding question is worse than one late repeat.
+        if (stopped) return;
+      }
       const cue = requestKind(request) === "question" ? "question" : "confirm";
       await announce(cue, agent.id, request.id);
     },
   );
+  const resolved = server.addHook(
+    "agent.permission.after",
+    async ({ agent, requestId }) => {
+      held.get(JSON.stringify([agent.id, requestId]))?.();
+    },
+  );
   const turns = watchTurns(server, announce);
   return () => {
+    stopped = true;
+    for (const cancel of held.values()) cancel();
+    held.clear();
     permission();
+    resolved();
     turns();
     speakers.clear();
     recent.clear();
