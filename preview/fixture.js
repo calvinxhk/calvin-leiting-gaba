@@ -1156,12 +1156,7 @@ export function getPaseoClient(hostId) {
 
 // Fictional totals only. Never query a GitHub account from the offline UI.
 let attempts = 0;
-const sampleOutcomes = async ({ days }) => {
-  const mode = new URLSearchParams(location.search).get("outcomes");
-  if (mode === "retry" && !attempts++) return { status: "failed" };
-  if (["missing", "failed", "login"].includes(mode)) return { status: mode };
-  if (mode === "slow")
-    await new Promise((done) => setTimeout(done, days === "7" ? 500 : 50));
+const flightSample = (days, mode) => {
   const [commits, opened, merged, issues] =
     mode === "zero"
       ? [0, 0, 0, 0]
@@ -1170,6 +1165,41 @@ const sampleOutcomes = async ({ days }) => {
         : { 7: [38, 12, 9, 6], 30: [146, 48, 42, 27], 90: [395, 117, 108, 79] }[
             days
           ];
+  return { commits, opened, merged, issues };
+};
+let timingAttempts = 0;
+const sampleTimings = async ({ days }) => {
+  const mode = new URLSearchParams(location.search).get("outcomes");
+  if (mode === "slowtime")
+    await new Promise((done) => setTimeout(done, days === "7" ? 700 : 50));
+  if (mode === "notime" && !timingAttempts++) return null;
+  const { merged } = flightSample(days, mode);
+  const underHour = Math.round(merged * 0.58),
+    longer = Math.round(merged * 0.12);
+  return {
+    medianSeconds: { 7: 2340, 30: 2760, 90: 3240 }[days],
+    underHour,
+    longer,
+    oneTo24Hours: merged - underHour - longer,
+  };
+};
+const sampleOutcomes = async ({ days }) => {
+  const mode = new URLSearchParams(location.search).get("outcomes");
+  if (mode === "retry" && !attempts++) return { status: "failed" };
+  if (["missing", "failed", "login"].includes(mode)) return { status: mode };
+  if (mode === "slow")
+    await new Promise((done) => setTimeout(done, days === "7" ? 500 : 50));
+  const { commits, opened, merged, issues } = flightSample(days, mode);
+  const shape = {
+    7: [1, 0, 2, 1, 2, 0, 3],
+    30: [5, 10, 8, 3, 7, 9],
+    90: [5, 9, 23, 11, 4, 10, 18, 13, 15],
+  }[days];
+  const sum = shape.reduce((a, b) => a + b, 0);
+  const trend = shape.map((n) => Math.floor((n * merged) / sum));
+  trend[trend.length - 1] += merged - trend.reduce((a, b) => a + b, 0);
+  const accepted = Math.max(0, merged - 1);
+  const open = merged ? { 7: 3, 30: 4, 90: 5 }[days] : 0;
   const activity = (total, fraction) => {
     const visible = Math.round(total * fraction);
     return {
@@ -1183,14 +1213,32 @@ const sampleOutcomes = async ({ days }) => {
   return {
     status: "ready",
     login: "orbit-pilot",
-    asOf: Date.now(),
+    asOf: Date.parse("2026-04-20T10:00:00Z"),
     commits: mode === "partial" ? null : activity(commits, 0.32),
     opened: activity(opened, 0.25),
     merged: activity(merged, 0.25),
     issues: activity(issues, 0),
+    flow: {
+      previous:
+        mode === "noflow" ? null : merged ? { 7: 6, 30: 47, 90: 87 }[days] : 0,
+      trend: mode === "noflow" ? null : trend,
+      cohort:
+        mode === "noflow"
+          ? null
+          : { merged: accepted, open, closed: opened - accepted - open },
+      waiting:
+        mode === "noflow"
+          ? null
+          : mode === "large"
+            ? { recent: 102, week: 400, older: 532 }
+            : merged
+              ? { recent: 3, week: 2, older: 2 }
+              : { recent: 0, week: 0, older: 0 },
+    },
   };
 };
 export function useRpc(contract) {
+  if (contract.name === "github.timings") return sampleTimings;
   if (contract.name !== "github.outcomes") throw Error("unknown preview RPC");
   return sampleOutcomes;
 }

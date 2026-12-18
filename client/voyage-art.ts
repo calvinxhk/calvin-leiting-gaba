@@ -1,34 +1,42 @@
-// A fixed drawing per destination and appearance. Paseo caches inline SVG
-// icons by source, so positions, counts and motion all live outside the SVG.
+import { arc } from "./fleet-map";
+
+// The overview uses everyday words. GitHub terms appear in the details
+// alongside the links that take the viewer to the matching records.
 export const routes = {
-  commits: {
-    name: "代码提交",
-    unit: "次提交",
-    detail: "本人在默认分支的提交（含合并）",
-    icon: "commit",
-    planet: "土星",
-    hues: ["#fff0bc", "#f8b366", "#a9594b", "#41274b"],
-  },
   opened: {
-    name: "发起 PR",
-    unit: "个 PR",
-    detail: "本人在此期间发起的全部 PR",
+    name: "提出改动",
+    unit: "项改动",
+    short: "项",
+    detail: "本人在这段时间提出的改动（PR），包括草稿。",
     icon: "pull",
     planet: "火星",
     hues: ["#ffcf98", "#fa794c", "#a8324e", "#391e4a"],
   },
   merged: {
-    name: "已合并 PR",
-    unit: "个 PR",
-    detail: "本人发起且在此期间合并的 PR",
-    icon: "merge",
+    name: "获得采纳",
+    unit: "项改动",
+    short: "项",
+    detail:
+      "本人提出、在这段时间合并的改动（PR），包括更早提出的改动。合并后不一定已上线。",
+    icon: "resolved",
     planet: "木星",
     hues: ["#ffedcb", "#e99c83", "#986488", "#40275b"],
   },
+  commits: {
+    name: "更新代码",
+    unit: "次提交",
+    short: "次",
+    detail:
+      "默认分支上由本人署名的代码提交（Commit），按作者时间统计，包含合并提交。",
+    icon: "commit",
+    planet: "土星",
+    hues: ["#fff0bc", "#f8b366", "#a9594b", "#41274b"],
+  },
   issues: {
-    name: "创建 Issue",
-    unit: "个 Issue",
-    detail: "本人在此期间创建的全部 Issue",
+    name: "记录问题",
+    unit: "条记录",
+    short: "条",
+    detail: "本人在这段时间创建的问题或需求（Issue），包括已关闭的记录。",
     icon: "circle",
     planet: "海王星",
     hues: ["#afffea", "#4cdbeb", "#4772ec", "#271a69"],
@@ -36,35 +44,7 @@ export const routes = {
 } as const;
 export type Metric = keyof typeof routes;
 export const metrics = Object.keys(routes) as Metric[];
-
-export function milestone(count: number) {
-  // Natural targets keep growing past the last named destination.
-  const scale = 10 ** Math.floor(Math.log10(Math.max(count, 1)));
-  const target =
-    count === 0
-      ? 1
-      : count < scale * 2
-        ? scale * 2
-        : count < scale * 5
-          ? scale * 5
-          : scale * 10;
-  return { target, progress: count / target };
-}
-
-export const sceneWidth = 600;
-export const sceneHeight = 222;
 const round = (value: number) => Math.round(value * 100) / 100;
-
-// One quadratic Bézier for the dotted track, the shuttle and its heading.
-export function flightPoint(t: number) {
-  const x = (1 - t) ** 2 * 55 + 2 * (1 - t) * t * 202 + t ** 2 * 431;
-  const y = (1 - t) ** 2 * 155 + 2 * (1 - t) * t * -14 + t ** 2 * 93;
-  return {
-    x: round(x),
-    y: round(y),
-    angle: round((Math.atan2(276 * t - 169, 82 * t + 147) * 180) / Math.PI),
-  };
-}
 
 function sky(dark: boolean) {
   let seed = 2026;
@@ -172,37 +152,124 @@ function sea(dark: boolean) {
     </g>`;
 }
 
-const drawings = new Map<string, { svg: string }>();
-export function sceneArt(dark: boolean, metric: Metric) {
-  const id = metric + dark;
-  let art = drawings.get(id);
+// Fixed background per theme. The plot is a separate, compact SVG so
+// changing the data never regenerates all the stars and terrain.
+const skies = new Map<string, { svg: string }>();
+export function sceneArt(dark: boolean, metric: Metric, panoramic = false) {
+  const id = metric + dark + panoramic;
+  let art = skies.get(id);
   if (!art) {
-    const track = `<g fill="none">
-      <path d="M55 155Q202 -14 431 93" stroke="#081232" stroke-opacity=".4" stroke-width="3.5"/>
-      <path d="M55 155Q202 -14 431 93" stroke="#fff0c6" stroke-width="2.4" stroke-dasharray="5 6"/>
-      ${[0, 0.25, 0.5, 0.75, 1]
-        .map((t) => {
-          const { x, y } = flightPoint(t);
-          return `<circle cx="${x}" cy="${y}" r="${t === 0 || t === 1 ? 5 : 3}" fill="#ffdc8d" stroke="#fff5cd" stroke-width="1.8"/>`;
-        })
-        .join("")}
-      </g>`;
+    const terrain = panoramic
+      ? "translate(0 222.3) scale(1 .7)"
+      : "translate(0 189)";
+    const globe = panoramic
+      ? "translate(253 225) scale(.46)"
+      : "translate(204 196) scale(.55)";
     art = {
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600"><g transform="translate(0 189)">${sky(dark)}${world(metric)}${sea(dark)}${track}</g></svg>`,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600">
+        <g transform="${terrain}">${sky(dark)}</g>
+        <g transform="${globe}" opacity=".92">${world(metric)}</g>
+        <g transform="${terrain}">
+          ${sea(dark)}
+          <path fill="#091437" opacity="${dark ? ".18" : ".29"}" d="M0 0H600V222H0Z"/>
+        </g>
+      </svg>`,
     };
-    drawings.set(id, art);
+    skies.set(id, art);
   }
   return art;
 }
 
-// Lit checkpoints track the same curve as the ship, one per completed quarter.
-export const beacon = {
-  svg: `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="20" cy="20" r="18" fill="#ffd053" fill-opacity=".23"/>
-  <path stroke="#7d4831" stroke-width="1.8" stroke-linejoin="round" fill="#ffcf54" d="M20 3L24.5 14 36 15 27 23 30 35 20 28 10 35 13 23 4 15 15.5 14Z"/>
-  <path fill="#fff6d4" d="M20 5L20 21 6 16 16 15Z"/>
-</svg>`,
-};
+export type Dot = { x: number; y: number };
+// One dot per equal interval. The baseline is zero. The smoothstep
+// between two dots has no overshoot and is shared by the ship and line.
+export function plot(counts: number[], width: number, height: number) {
+  const high = Math.max(1, ...counts);
+  const floor = height - 28;
+  const dots = counts.map((value, index) => ({
+    x: round(((index + 0.5) * width) / counts.length),
+    y: round(floor - (value / high) * (floor - 28)),
+  }));
+  const trace = dots
+    .map((p, index) => {
+      if (!index) return `M${p.x} ${p.y}`;
+      const last = dots[index - 1];
+      const dx = (p.x - last.x) / 3;
+      return `C${round(last.x + dx)} ${last.y} ${round(p.x - dx)} ${p.y} ${p.x} ${p.y}`;
+    })
+    .join("");
+  const lane = dots
+    .map(
+      ({ x, y }) =>
+        `<path d="M${x} ${y}V${floor}" stroke="#cefaff" stroke-width="1.3" stroke-opacity=".54" stroke-dasharray="2 4"/>
+    <circle cx="${x}" cy="${y}" r="6.4" fill="#55f0ff" fill-opacity=".23"/>
+    <circle cx="${x}" cy="${y}" r="3.5" fill="#f7ffff" stroke="#075c7e" stroke-width="1.5"/>`,
+    )
+    .join("");
+  const fill = trace + `V${floor}H${dots[0].x}Z`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}">
+    <defs><linearGradient id="trail" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#61fbff" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#367dff" stop-opacity=".08"/>
+    </linearGradient></defs>
+    <g transform="translate(0 ${(width - height) / 2})" fill="none">
+      <path d="M0 ${floor}H${width}" stroke="#e0faff" stroke-opacity=".55"/>
+      <path d="${fill}" fill="url(#trail)"/>
+      <path d="${trace}" stroke="#031f41" stroke-opacity=".65" stroke-width="6"/>
+      <path d="${trace}" stroke="#67f5ff" stroke-width="3"/>
+      <path d="${trace}" stroke="#fff" stroke-width="1"/>
+      ${lane}
+    </g>
+  </svg>`;
+  return { dots, svg };
+}
+
+export function trajectory(dots: Dot[]) {
+  const inputs: number[] = [],
+    x: number[] = [],
+    y: number[] = [],
+    headings: string[] = [];
+  for (let i = 0; i < dots.length - 1; i++) {
+    const a = dots[i],
+      b = dots[i + 1];
+    for (let j = i ? 1 : 0; j <= 12; j++) {
+      const t = j / 12;
+      inputs.push(i + t);
+      x.push(a.x + (b.x - a.x) * t);
+      y.push(a.y + (b.y - a.y) * t * t * (3 - 2 * t));
+      headings.push(
+        round(
+          (Math.atan2((b.y - a.y) * 6 * t * (1 - t), b.x - a.x) * 180) /
+            Math.PI,
+        ) + "deg",
+      );
+    }
+  }
+  return { inputs, x, y, headings };
+}
+
+export function orbitRing(
+  parts: { count: number; color: string }[],
+  track: string,
+) {
+  let angle = -Math.PI / 2;
+  const total = parts.reduce((n, p) => n + p.count, 0);
+  const arcs = parts
+    .map(({ count, color }) => {
+      if (!count) return "";
+      const start = angle;
+      angle += (2 * Math.PI * count) / total;
+      const gap = Math.min(0.035, (angle - start) / 6);
+      return `<path d="${arc(60, 60, 46, start + gap, angle - gap)}" stroke="${color}" stroke-width="10"/>`;
+    })
+    .join("");
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+    <g fill="none"><circle cx="60" cy="60" r="46" stroke="${track}" stroke-width="10"/>${arcs}
+    <circle cx="60" cy="60" r="56" stroke="${track}" stroke-width="2" stroke-dasharray="1 4"/>
+    </g></svg>`,
+  };
+}
 
 export const shuttle = {
   svg: `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">

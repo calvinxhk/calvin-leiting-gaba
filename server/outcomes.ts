@@ -3,36 +3,46 @@ import {
   type ActivityCount,
   type Outcomes,
   type Period,
+  type Report,
+  type Timings,
   outcomes,
+  timings,
 } from "../shared/outcomes";
+import {
+  ageBands,
+  flightWindow,
+  range,
+  searches,
+  waitingQuery,
+} from "../shared/flight";
+import { collectTimings, type Run } from "./timings";
 
-type Run = (args: string[]) => Promise<{ stdout: string }>;
 const scopes = ["total", "public", "private"] as const;
 type Scope = (typeof scopes)[number];
-
-function interval(days: Period, now: number) {
-  const stamp = (time: number) =>
-    new Date(time).toISOString().replace(/\.\d+Z$/, "Z");
-  return stamp(now - Number(days) * 86_400_000) + ".." + stamp(now);
-}
-
-const searches = {
-  opened: "is:pr author:@me created:",
-  merged: "is:pr author:@me is:merged merged:",
-  issues: "is:issue author:@me created:",
-};
 
 const visibility = (scope: Scope) => (scope === "total" ? "" : " is:" + scope);
 
 // Only the login and counts leave gh. Search totals are independent of
 // pagination, including periods with more than a thousand matches.
-function summaryArgs(range: string) {
-  const fields = Object.entries(searches).flatMap(([metric, filter]) =>
-    scopes.map((scope) => {
-      const query = JSON.stringify(filter + range + visibility(scope));
-      return `${metric}_${scope}: search(query:${query}, type:ISSUE, first:1) { issueCount }`;
-    }),
-  );
+function summaryArgs(days: Period, now: number) {
+  const { current, previous, legs } = flightWindow(days, now);
+  const period = range(current);
+  const fields: string[] = [];
+  const add = (name: string, query: string) =>
+    fields.push(
+      `${name}: search(query:${JSON.stringify(query)}, type:ISSUE, first:1) { issueCount }`,
+    );
+  for (const [metric, filter] of Object.entries(searches))
+    for (const scope of scopes)
+      add(metric + "_" + scope, filter + period + visibility(scope));
+  add("previous", searches.merged + range(previous));
+  legs.forEach((leg, i) => add("leg" + i, searches.merged + range(leg)));
+  const opened = searches.opened + period;
+  add("accepted", opened + " is:merged");
+  add("open", opened + " is:open");
+  add("closed", opened + " is:closed is:unmerged");
+  add("waiting", waitingQuery(now));
+  for (const band of ageBands) add(band, waitingQuery(now, band));
   return [
     "api",
     "graphql",
@@ -110,9 +120,9 @@ async function fetchCounts(
   days: Period,
   now: number,
 ): Promise<Outcomes> {
-  const range = interval(days, now);
+  const { current, legs } = flightWindow(days, now);
   try {
-    const { stdout } = await run(summaryArgs(range));
+    const { stdout } = await run(summaryArgs(days, now));
     const { data, errors } = JSON.parse(stdout);
     const login = data?.viewer?.login;
     if (
@@ -121,16 +131,47 @@ async function fetchCounts(
       !/^[a-z0-9_-]+$/i.test(login)
     )
       return { status: "failed" };
+    const count = (key: string) => {
+      const value = data[key]?.issueCount;
+      return isCount(value) ? value : null;
+    };
     const summary = (metric: keyof typeof searches) =>
-      activity(scopes.map((scope) => data[metric + "_" + scope]?.issueCount));
+      activity(scopes.map((scope) => count(metric + "_" + scope)));
     const opened = summary("opened");
     const merged = summary("merged");
     const issues = summary("issues");
     if (!opened || !merged || !issues) return { status: "failed" };
 
+    const trend = legs.map((_, i) => count("leg" + i));
+    const accepted = count("accepted"),
+      open = count("open"),
+      closed = count("closed");
+    const [recent, week, older] = ageBands.map(count);
+    const flow = {
+      previous: count("previous"),
+      trend:
+        trend.every(isCount) &&
+        trend.reduce((a, b) => a + b, 0) === merged.total
+          ? trend
+          : null,
+      cohort:
+        accepted !== null &&
+        open !== null &&
+        closed !== null &&
+        accepted + open + closed === opened.total
+          ? { merged: accepted, open, closed }
+          : null,
+      waiting:
+        recent !== null &&
+        week !== null &&
+        older !== null &&
+        recent + week + older === count("waiting")
+          ? { recent, week, older }
+          : null,
+    };
     const commits = activity(
       await Promise.all(
-        scopes.map((scope) => commitCount(run, login, range, scope)),
+        scopes.map((scope) => commitCount(run, login, range(current), scope)),
       ),
     );
     return outcomes.output.parse({
@@ -141,6 +182,7 @@ async function fetchCounts(
       opened,
       merged,
       issues,
+      flow,
     });
   } catch (error) {
     // Keep subprocess output and the local environment out of client errors.
@@ -149,14 +191,25 @@ async function fetchCounts(
 }
 
 export function createOutcomes(run: Run) {
-  const cache = new Map<Period, Extract<Outcomes, { status: "ready" }>>();
+  const cache = new Map<Period, Report>();
+  const durations = new WeakMap<Report, Promise<Timings>>();
   const pending = new Map<Period, Promise<Outcomes>>();
   let sequence = 0;
   let identity: { login?: string; sequence: number } = { sequence: 0 };
-  return async ({ days, refresh }: RpcInput<typeof outcomes>) => {
+  const read = async ({ days, refresh }: RpcInput<typeof outcomes>) => {
     const now = Date.now();
     const cached = cache.get(days);
-    if (!refresh && cached && now - cached.asOf < 300_000) return cached;
+    if (
+      !refresh &&
+      cached &&
+      now - cached.asOf < 300_000 &&
+      cached.commits?.breakdown &&
+      cached.opened.breakdown &&
+      cached.merged.breakdown &&
+      cached.issues.breakdown &&
+      Object.values(cached.flow).every((v) => v !== null)
+    )
+      return cached;
     const current = pending.get(days);
     if (current) return current;
     cache.delete(days);
@@ -173,18 +226,25 @@ export function createOutcomes(run: Run) {
         }
         if (request > identity.sequence)
           identity = { login, sequence: request };
-        if (
-          row.status === "ready" &&
-          row.commits?.breakdown &&
-          row.opened.breakdown &&
-          row.merged.breakdown &&
-          row.issues.breakdown
-        )
-          cache.set(days, row);
+        if (row.status === "ready") cache.set(days, row);
         return row;
       })
       .finally(() => pending.delete(days));
     pending.set(days, result);
     return result;
   };
+  const timing = async ({ days, asOf }: RpcInput<typeof timings>) => {
+    const report = cache.get(days);
+    if (!report || report.asOf !== asOf || Date.now() - asOf > 300_000)
+      return null;
+    let result = durations.get(report);
+    if (!result) {
+      result = collectTimings(run, days, report);
+      durations.set(report, result);
+    }
+    const value = await result;
+    if (!value) durations.delete(report);
+    return cache.get(days) === report ? value : null;
+  };
+  return { read, timing };
 }
