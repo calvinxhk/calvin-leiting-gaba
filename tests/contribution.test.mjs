@@ -27,14 +27,15 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
           );
           // Paseo injects its UI kit at runtime; the package only ships types.
           builder.onResolve(
-            { filter: /^@getpaseo\/plugin\/client\/ui$/ },
+            { filter: /^(?:@getpaseo\/plugin\/client\/ui|react-native)$/ },
             () => ({
               path: "ui",
               namespace: "host-ui",
             }),
           );
           builder.onLoad({ filter: /.*/, namespace: "host-ui" }, () => ({
-            contents: "export const Markdown = () => null;",
+            contents:
+              "export const Markdown = () => null, Icon = () => null, Text = () => null, View = () => null;",
           }));
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
@@ -217,12 +218,14 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     "key:tower.open",
     "key:workline.open",
     "panel:workline",
+    "renderer:browser-complete",
     "renderer:codex-file-citation",
     "theme:deep-space",
     "theme:harbour-dawn",
     "transformer:codex-file-citation",
   ]);
-  // Only assistant replies carrying a Codex file citation are redrawn.
+  // Timeline transformations run in order and the first match wins. Exercise
+  // the same path for a plain reply, a citation, and a browser completion.
   const citation = registered.get("transformer:codex-file-citation");
   assert.equal(citation.query.itemType, "assistant_message");
   assert.equal(
@@ -240,6 +243,26 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     cited.data.markdown,
     "[plan.pdf](file:///Users/demo/out/plan.pdf)",
   );
+  const title = "Uploaded and verified preview images";
+  const completion = `::browser-complete{title="${title}"}`;
+  const transform = (text, phase = "complete") =>
+    citation.transform({ item: { type: "assistant_message", text }, phase });
+  assert.deepEqual(transform(completion)?.items, [
+    { type: "plugin", kind: "browser-complete", version: 1, data: { title } },
+  ]);
+  const mixed = transform(
+    `已检查。\n${completion}\n:codex-file-citation{path="/Users/demo/out/plan.pdf"}`,
+  ).items;
+  assert.deepEqual(
+    mixed.map((row) => row.data),
+    [{ markdown: "已检查。" }, { title }, cited.data],
+  );
+  for (const item of mixed) {
+    const renderer = registered.get("renderer:" + item.kind);
+    assert.equal(renderer.version, item.version);
+    assert.deepEqual(renderer.schema.parse(item.data), item.data);
+  }
+  assert.deepEqual(transform("::browse", "streaming"), { items: [] });
   assert.equal(registered.get("key:tower.open").combo, "Mod+Shift+O");
   assert.equal(registered.get("key:workline.open").combo, "Mod+Shift+L");
   for (const id of ["tower", "fuel", "workline"])

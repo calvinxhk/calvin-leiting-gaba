@@ -91,7 +91,8 @@ Paseo 的「已关闭」表示运行环境已经释放，星港显示为「已�
 - **快捷键与命令面板** `⌘⇧O`（Windows 和 Linux 上是 `Ctrl+Shift+O`）打开塔台，`⌘⇧L` 打开当前工作区的工作线。按 `⌘K` 输入「星港」「塔台」「燃料」或「工作线」也能找到这几项。按键可以在「设置 → 快捷键」中修改。
 - **[星港主题](docs/theme-dawn.png)** 在「设置 → 外观」中选「星港 · 深空」或「星港 · 晨港」，整个 Paseo 窗口会换成和星港侧栏、塔台相同的配色。
 - **[工作区命名](docs/naming.png)** 默认是「我来命名」：在 Paseo 原生页面、CLI 或者其他入口新建工作区时，如果没有填名称，星港会让主机不再根据首条消息给工作区和分支命名，首条消息只用来给会话起名。没有名称的工作区显示 Paseo 的默认名称（分支名或目录名），可以随时重命名。在视图设置的「命名」里选「按首条消息」可恢复 Paseo 的默认做法。这个设置保存在当前主机上，每台主机分别生效。
-- **Codex 文件引用** Codex 自带的 PDF、文档、演示和表格技能会把交付文件写成 `:codex-file-citation{...}`，Paseo 不认识这种写法，会原样显示。星港只接管带这种写法的回复，把它换成文件链接，链接文字是文件名，有页码、工作表或单元格时一并写上。其余回复照常由 Paseo 显示，旧消息打开时同样生效。
+- **[浏览器操作完成](docs/browser-complete.png)** Codex 回复里单独成行的 `::browser-complete{title="..."}` 会显示为勾标和原始标题。[手机窄屏](docs/browser-complete-mobile.png)把标题放在状态下方，长标题自动换行。旧会话同样生效，代码块和行内示例保留原文。
+- **Codex 文件引用** 星港把 `:codex-file-citation{...}` 换成文件链接，链接文字是文件名，有页码、工作表或单元格时一并写上。文件链接和浏览器提示可以出现在同一条回复里，其余回复照常由 Paseo 显示。
 
 ## 桌面侧栏
 
@@ -119,4 +120,4 @@ npm run preview
 
 桌面和手机交互回归均使用离线样例。首次运行前用 `npx playwright install --only-shell chromium webkit` 安装测试浏览器，再运行 `npm run test:mobile`。
 
-用浏览器打开 `dist/demo.html` 试用虚构数据。加上 `?quota=weekly`、`?quota=extra` 或 `?quota=mixed` 可检查每周低余量、仅余点数和混合账户。客户端入口是 `index.client.tsx`，服务端入口是 `index.server.ts`。本地修改后运行 `paseo plugin reload calvin-leiting-gaba`。
+用浏览器打开 `dist/demo.html` 试用虚构数据。加上 `?timeline=1` 查看会话中的浏览器完成提示，点「模拟进度」补完最后一条提示。加上 `?quota=weekly`、`?quota=extra` 或 `?quota=mixed` 可检查每周低余量、仅余点数和混合账户。客户端入口是 `index.client.tsx`，服务端入口是 `index.server.ts`。本地修改后运行 `paseo plugin reload calvin-leiting-gaba`。
