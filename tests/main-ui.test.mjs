@@ -141,6 +141,28 @@ test("工作线数据：按主机和 ID 定位，隐藏后台助手，待处理�
   assert.deepEqual(line.counts, { running: 1, need: 1, finished: 1, all: 3 });
   assert.equal(line.last, now);
   assert.equal(workline(ws, agents, "mini", "missing"), undefined);
+
+  const preview = agent("preview", {
+    backgroundWork: { count: 1 },
+    activity: {
+      status: "idle",
+      hasPrompt: true,
+      working: false,
+      jobs: [{ service: "preview" }],
+    },
+  });
+  const helper = agent("helper", {
+    background: true,
+    status: "running",
+    parentAgentId: "preview",
+  });
+  const withPreview = (child) =>
+    workline(ws, [preview, child], "mini", "w1").legs;
+  assert.deepEqual(
+    withPreview(helper).map((leg) => leg.state),
+    ["running"],
+  );
+  assert.equal(withPreview({ ...helper, status: "idle" })[0].state, "finished");
 });
 
 // WCAG relative luminance, so the themes are checked the same way a reader

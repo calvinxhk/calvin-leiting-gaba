@@ -3,7 +3,9 @@ import { View } from "react-native";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import {
+  backgroundJobs,
   classify,
+  serviceStatus,
   shortWorkspaceId,
   type A,
   type sessionLocation,
@@ -22,6 +24,9 @@ import {
 } from "./ui";
 
 import { subscribe, isPending, archiveSession } from "./archive";
+import { markService } from "./background";
+import { retryBackground } from "./data";
+import { serviceLabel, type Job } from "../shared/services";
 import { workspacePath } from "./creation";
 import { TouchSheet } from "./touch-sheet";
 import { exactTime } from "./time";
@@ -69,6 +74,100 @@ function Section({ icon, title }: { icon: IconName; title: string }) {
         {title}
       </T>
     </View>
+  );
+}
+
+function BackgroundJobs({ agent }: { agent: A }) {
+  const sizes = useSizes();
+  const colors = useColors();
+  const toast = useToast();
+  const [saving, save] = useState("");
+  const [error, fail] = useState("");
+  const jobs = backgroundJobs(agent);
+  const { id, hostId } = agent.ref;
+  async function toggle(job: Job) {
+    if (saving) return;
+    save(job.key);
+    fail("");
+    try {
+      if (await markService(getPaseoClient(hostId).agents, id, job)) {
+        toast.show(
+          job.service
+            ? "靠港前会等待此作业完成"
+            : "已标记为常驻服务，不影响靠港",
+        );
+      } else {
+        fail("作业已变化，请核对后再试");
+        retryBackground(hostId, id);
+      }
+    } catch {
+      fail("未能保存标记，请重试");
+    } finally {
+      save("");
+    }
+  }
+
+  if (jobs === undefined || jobs?.length === 0) return null;
+  return (
+    <>
+      <Section icon="play" title="后台作业" />
+      {jobs === null ? (
+        <>
+          <T size={sizes.secondary} muted lines={0}>
+            暂时无法核对后台作业，星港会继续等待。
+          </T>
+          <Button
+            small
+            label="重新核对"
+            on={() => retryBackground(hostId, id)}
+          />
+        </>
+      ) : (
+        <>
+          {jobs.map((job) => {
+            const action = job.service
+              ? job.auto
+                ? "等待此作业完成"
+                : "取消常驻标记"
+              : job.auto
+                ? "恢复自动识别"
+                : "标记为常驻服务";
+            return (
+              <View key={job.key} style={{ gap: 4, paddingVertical: 3 }}>
+                <T size={sizes.control} bold lines={2}>
+                  {job.title}
+                </T>
+                <T size={sizes.secondary} muted lines={0}>
+                  {serviceLabel([job]) || "等待完成"} ·{" "}
+                  {exactTime(job.startedAt)} 启动
+                </T>
+                {job.editable && (
+                  <View style={{ ...wrap, justifyContent: "flex-start" }}>
+                    <Button
+                      small
+                      label={saving === job.key ? "保存中…" : action}
+                      help={action + " " + job.title}
+                      disabled={!!saving}
+                      on={() => void toggle(job)}
+                    />
+                  </View>
+                )}
+              </View>
+            );
+          })}
+          {jobs.some((job) => job.editable) && (
+            <T size={sizes.secondary} muted lines={0}>
+              常驻服务不影响靠港。标记只对本次进程生效，不会停止它。
+            </T>
+          )}
+          {!!error && (
+            <T color={colors.statusDanger} size={sizes.secondary} lines={0}>
+              {error}
+            </T>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
@@ -128,11 +227,13 @@ export function SessionActions({
     }
   }
   const state = classify(agent);
+  const service = serviceStatus(agent);
   const active =
     state === "running" ||
     state === "input" ||
     state === "permission" ||
-    agent.backgroundWork.count > 0;
+    agent.backgroundWork.count > 0 ||
+    !!service;
   return (
     <View
       onPointerEnter={() => over(true)}
@@ -212,7 +313,9 @@ export function SessionActions({
                     lines={0}
                     size={sizes.secondary}
                   >
-                    仍有待处理任务或请求 · 归档可能中断工作
+                    {service
+                      ? service + "，归档可能中断服务和其他工作"
+                      : "仍有待处理任务或请求 · 归档可能中断工作"}
                   </T>
                 )}
                 {!!error && (
@@ -291,6 +394,7 @@ export function SessionActions({
                   value={exactTime(agent.lastActivityAt)}
                 />
                 <Detail label="会话 ID" value={id} />
+                <BackgroundJobs agent={agent} />
                 <View style={{ ...wrap, justifyContent: "flex-end" }}>
                   <Button
                     small

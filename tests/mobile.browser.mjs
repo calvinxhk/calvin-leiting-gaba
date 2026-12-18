@@ -750,6 +750,118 @@ for (const engine of [chromium, webkit]) {
   );
 }
 
+for (const engine of [chromium, webkit]) {
+  test(
+    engine.name() + " 常驻预览靠港、构建仍等待，详情可纠正且归档保留提醒",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const phone = engine === webkit;
+      const page = await browser.newPage({
+        viewport: phone
+          ? { width: 320, height: 640 }
+          : { width: 1400, height: 900 },
+        isMobile: phone,
+        hasTouch: phone,
+        reducedMotion: "reduce",
+      });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.context().setOffline(true);
+      page.setDefaultTimeout(6000);
+      const aside = page.locator("aside");
+      const panel = phone ? page.getByRole("dialog") : aside;
+      const tab = (name) => aside.getByRole("tab", { name, exact: true });
+      const use = async (item) => {
+        await item.scrollIntoViewIfNeeded();
+        if (phone) {
+          await checkTarget(item);
+          await item.tap();
+        } else await item.press("Enter");
+      };
+      const change = () => use(button(page, "模拟进度"));
+      const side = () => use(button(page, "侧边栏"));
+      const row = button(aside, /^会话 演示站点预览/);
+      const more = async (name) => {
+        if (!phone) await button(aside, new RegExp("^会话 " + name)).hover();
+        await use(button(aside, "更多操作 " + name));
+      };
+      await page.goto(preview + "?fleet=small&services=1&silent=1");
+      await towerTotals(page, { running: 3, waiting: 1, total: 6 });
+      if (phone) {
+        await use(button(page, "切换主题"));
+        await side();
+      }
+      await use(button(aside, /^项目 nova-companion /));
+      await more("演示站点预览");
+      await use(button(panel, /^等待此作业完成/));
+      await tab("航行中 4").waitFor();
+      await use(button(panel, /^恢复自动识别/));
+      await tab("航行中 3").waitFor();
+      await use(button(panel, "关闭会话详情"));
+      await use(tab("已靠港 2"));
+      await row.getByText("本轮结束", { exact: true }).waitFor();
+      await row.getByText("预览运行中", { exact: true }).waitFor();
+      await row.getByText("未读", { exact: true }).waitFor();
+      await change();
+      await tab("航行中 4").waitFor();
+      await tab("已靠港 1").waitFor();
+      assert.equal(await row.count(), 0);
+      if (!phone) await towerTotals(page, { running: 4 });
+      await change();
+      await tab("已靠港 2").waitFor();
+      await more("演示站点预览");
+      await panel.getByText("preview_gallery.py", { exact: true }).waitFor();
+      await use(button(panel, "归档 演示站点预览"));
+      await panel.getByText(/预览运行中，归档可能中断服务/).waitFor();
+      await use(button(panel, "取消"));
+      await use(row);
+      await use(button(page, /^模拟跳转/));
+      await use(button(page, "星港 · 工作线"));
+      const line = page.getByRole("main", { name: "标签页 工作线" });
+      await line
+        .getByRole("group", { name: "航行中 0，待应答 0，已靠港 1，全部 1" })
+        .waitFor();
+      await button(line, /演示站点预览 · 本轮结束 · 预览运行中/).waitFor();
+      await change();
+      await button(line, /演示站点预览 · 本轮结束$/).waitFor();
+      await side();
+      await tab("已靠港 2").waitFor();
+      assert.equal(await button(aside, "只看未读").count(), 0);
+
+      await page.goto(preview + "?fleet=small&services=retry&silent=1");
+      if (phone) await side();
+      await use(button(aside, /^项目 nova-course-studio /));
+      await more("自定义后台作业");
+      await use(button(panel, "重新核对"));
+      const mark = button(panel, /^标记为常驻服务 local.js/);
+      await use(mark);
+      await panel.getByText("未能保存标记，请重试").waitFor();
+      await tab("航行中 3").waitFor();
+      await use(mark);
+      await tab("已靠港 3").waitFor();
+      await panel.getByText(/常驻服务运行中 · /).waitFor();
+      if (phone) await page.setViewportSize({ width: 667, height: 375 });
+      await use(button(panel, /^取消常驻标记/));
+      await tab("已靠港 2").waitFor();
+      const bottom = button(panel, "打开工作区");
+      await bottom.scrollIntoViewIfNeeded();
+      await inView(page, bottom);
+      if (phone) await checkTarget(bottom);
+      await use(button(panel, "关闭会话详情"));
+      if (phone) await panel.waitFor({ state: "detached" });
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await use(button(aside, "塔台"));
+      await towerTotals(page, { running: 3, waiting: 1, total: 6 });
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
 test("漏收提问事件时按工作区提示补查，只将实际有问题的会话放入待应答", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());

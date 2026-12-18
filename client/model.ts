@@ -5,6 +5,7 @@ import type {
 import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { predates, type Activity } from "./activity";
+import { serviceLabel } from "../shared/services";
 
 export const states = {
   input: "待回答",
@@ -192,6 +193,18 @@ function currentState(agent: A) {
     : agent;
 }
 
+// A known service can explain a running workspace on older hosts. Never
+// apply a previous idle turn's inventory to a newer compact snapshot.
+export function backgroundJobs(agent: A) {
+  return currentState(agent) === agent.activity
+    ? agent.activity?.jobs
+    : undefined;
+}
+
+export function serviceStatus(agent: A) {
+  return serviceLabel(backgroundJobs(agent));
+}
+
 // The session's own turn is in progress. Shells it left behind and running
 // subagents also count as work, but not as a turn that ought to be moving.
 export function turnActive(agent: A) {
@@ -337,7 +350,12 @@ export function loneIdleParents(ws: W[], agents: A[]) {
   }
   for (const [key, workspace] of running) {
     const a = candidates.get(key);
-    if (a && currentState(a).status === "idle" && classify(a) === "finished")
+    if (
+      a &&
+      currentState(a).status === "idle" &&
+      classify(a) === "finished" &&
+      !backgroundJobs(a)?.some((job) => job.service)
+    )
       parents.set(a.ref.key, workspace);
   }
   return parents;
@@ -526,7 +544,25 @@ export function sortChildren(r: NodeRow, c: Config) {
 
 // Paseo-delegated sessions have ordinary directory entries, unlike provider
 // subagents. Follow their explicit links before hiding background helpers.
-function workingParents(byHost: Map<string, Map<string, A>>) {
+export function visibleSessions(
+  agents: readonly A[],
+  online?: ReadonlyMap<string, Host>,
+) {
+  const byHost = new Map<string, Map<string, A>>();
+  const visible: A[] = [];
+  for (const a of agents) {
+    const { hostId, id } = a.ref;
+    if ((online && !online.has(hostId)) || hostId !== a.workspace.hostId)
+      continue;
+    let entries = byHost.get(hostId);
+    if (!entries) {
+      entries = new Map();
+      byHost.set(hostId, entries);
+    }
+    if (entries.has(id)) continue;
+    entries.set(id, a);
+    if (!a.background) visible.push(a);
+  }
   const parents = new Set<A>();
   for (const entries of byHost.values()) {
     for (let child of entries.values()) {
@@ -552,7 +588,9 @@ function workingParents(byHost: Map<string, Map<string, A>>) {
       }
     }
   }
-  return parents;
+  return visible.map((a) =>
+    parents.has(a) ? { ...a, childWorking: true } : a,
+  );
 }
 
 export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
@@ -573,18 +611,7 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     return n;
   }
   const grouped = new Map<string, A[]>();
-  const byHost = new Map<string, Map<string, A>>();
-  for (const a of agents) {
-    const { hostId, id } = a.ref;
-    if (!online.has(hostId) || hostId !== a.workspace.hostId) continue;
-    let entries = byHost.get(hostId);
-    if (!entries) {
-      entries = new Map();
-      byHost.set(hostId, entries);
-    }
-    if (entries.has(id)) continue;
-    entries.set(id, a);
-    if (a.background) continue;
+  for (const a of visibleSessions(agents, online)) {
     let list = grouped.get(a.workspace.key);
     if (!list) {
       list = [];
@@ -592,7 +619,6 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     }
     list.push(a);
   }
-  const parents = workingParents(byHost);
   const known = new Set(ws.map((w) => w.ref.key));
   // If a host supplies an agent before the workspace, keep the task visible.
   const pending: W[] = [];
@@ -642,7 +668,7 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
     folder.time = Math.max(folder.time, Date.parse(w.lastPromptAt || "") || 0);
     for (const a of list) {
       const item = add(folder, "a:" + a.ref.key, title(a), "agent");
-      item.a = parents.has(a) ? { ...a, childWorking: true } : a;
+      item.a = a;
       item.w = w;
       const st = classify(item.a);
       item.counts[st] = 1;

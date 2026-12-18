@@ -294,6 +294,64 @@ const directories = new Set();
 const timelines = new Set();
 let voyage = 1;
 
+// ?fleet=small&services=1. A finished preview, and another host's unknown
+// job with the same provider ID. Only simulated jobs can be marked here.
+const services = new URLSearchParams(globalThis.location?.search).get(
+  "services",
+);
+const jobListeners = new Set();
+const sampleJobs = new Map();
+const shell = (id, command, description = null) => ({
+  id,
+  command,
+  description,
+  kind: "shell",
+  startedAt: new Date(sampleTime - 3600000).toISOString(),
+});
+const previewServer = shell(
+  "shell-1",
+  'cd "/Projects/Sample Site" && python3 scripts/preview_gallery.py demo --port 8080 --no-open',
+  "Start the preview server",
+);
+let readFails = services === "retry";
+let saveFails = services === "retry";
+if (services) {
+  for (const [index, title, job] of [
+    [3, "演示站点预览", previewServer],
+    [0, "自定义后台作业", shell("shell-1", "node tools/local.js")],
+  ]) {
+    const a = agents[index];
+    Object.assign(a, {
+      title,
+      status: "idle",
+      attentionReason: index ? "finished" : null,
+      requiresAttention: !!index,
+      backgroundWork: { count: 1 },
+      waitingOn: 1,
+    });
+    sampleJobs.set(a.ref.key, [job]);
+    ws.find((w) => w.ref.key === a.workspace.key).status = "running";
+  }
+}
+
+function progressServices() {
+  const a = agents[3];
+  const jobs = step === 3 ? [] : [previewServer];
+  if (step === 1) jobs.push(shell("shell-2", "npm run build"));
+  sampleJobs.set(a.ref.key, jobs);
+  ws = ws.map((w) =>
+    w.ref.key === a.workspace.key
+      ? { ...w, status: jobs.length ? "running" : "done" }
+      : w,
+  );
+  updateDock(3, {
+    backgroundWork: { count: jobs.length },
+    waitingOn: jobs.length,
+  });
+  for (const listener of jobListeners)
+    if (listener.key === a.ref.key) listener.next(jobs);
+}
+
 // ?fleet=small&docking=1 starts with a historical unread finish. One
 // laptop turn ends normally. A build machine then waits on a child.
 function updateDock(index, fields) {
@@ -317,7 +375,7 @@ export function workspaceOf(target) {
 }
 
 export function readDock(target) {
-  if (!docking) return;
+  if (!docking && !services) return;
   const index = agents.findIndex((agent) => agent.ref.key === target.key);
   if (agents[index]?.attentionReason === "finished")
     updateDock(index, { requiresAttention: false, attentionReason: null });
@@ -489,6 +547,7 @@ export function flip() {
 let step = 0;
 export function change() {
   step = (step + 1) % 4;
+  if (services) return progressServices();
   if (docking) return progressDocking();
   if (children) return progressChildren();
   if (questions) return progressQuestions();
@@ -970,7 +1029,7 @@ export function getPaseoClient(hostId) {
             subscribe(observer) {
               const sync = () => observer.snapshot(snapshot());
               sync();
-              if (docking) {
+              if (docking || services) {
                 const entry = { hostId, observer };
                 directories.add(entry);
                 return () => directories.delete(entry);
@@ -982,7 +1041,33 @@ export function getPaseoClient(hostId) {
         };
       },
       ref(id) {
+        const key = ref("agent", hostId, id).key;
         return {
+          backgroundWork: {
+            async list() {
+              return sampleJobs.get(key) ?? [];
+            },
+            subscribe(next, { onError }) {
+              const listener = { key, next };
+              jobListeners.add(listener);
+              if (readFails && hostId === "laptop") {
+                readFails = false;
+                onError(Error("sample read failed"));
+              } else next(sampleJobs.get(key) ?? []);
+              return () => jobListeners.delete(listener);
+            },
+          },
+          async setMetadata(patch) {
+            if (saveFails) {
+              saveFails = false;
+              throw Error("sample write failed");
+            }
+            const index = agents.findIndex((a) => a.ref.key === key);
+            const metadata = { ...agents[index].metadata, ...patch };
+            for (const field in metadata)
+              if (metadata[field] === null) delete metadata[field];
+            updateDock(index, { metadata });
+          },
           timeline: {
             subscribe(next) {
               const entry = { hostId, id, next };

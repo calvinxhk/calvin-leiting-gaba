@@ -2,6 +2,8 @@ import { requestKind as kindOf } from "../shared/request";
 import { noticeDelay, type Cue } from "../shared/attention";
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import { delegated, hasWork } from "../shared/docking";
+import type { Job } from "../shared/services";
+import { watchBackground } from "./background";
 import { remoteTurns } from "./docking";
 import { usageOf, type Usage } from "./usage";
 
@@ -15,6 +17,7 @@ export type Activity = {
   request: "question" | "tool" | "confirm" | null;
   hasPrompt: boolean;
   working: boolean;
+  jobs?: Job[] | null;
   childWorking?: boolean;
   status?: Snapshot["status"];
   updatedAt?: string;
@@ -321,6 +324,22 @@ function observe(
       (id) => children.has(id),
       (id, event) => notify(id, event, "docked"),
     );
+  const background = watchBackground(directory, (id, jobs, working) => {
+    const current = rows.get(id);
+    if (closed || !current) return;
+    rows = new Map(rows).set(id, { ...current, jobs, working });
+    turns?.settle(id);
+    publishRows();
+  });
+
+  function readActivity(agent: Snapshot) {
+    const row = requests.snapshot(agent);
+    const jobs = background.track(agent);
+    return jobs === undefined
+      ? row
+      : { ...row, jobs, working: hasWork(agent, jobs) };
+  }
+
   function publishRows() {
     let result = rows;
     for (const id of children.keys()) {
@@ -423,7 +442,7 @@ function observe(
     if (visibleChange && agent.status !== "closed")
       for (const item of agent.pendingPermissions ?? [])
         requestNotice(id, item.id, kindOf(item));
-    const next = requests.snapshot(agent);
+    const next = readActivity(agent);
     if (visibleChange && fault(next) && !fault(previous))
       notify(id, agent.updatedAt || "failed", "error");
     if (
@@ -436,6 +455,7 @@ function observe(
       previous.requiresAttention === next.requiresAttention &&
       previous.request === next.request &&
       previous.hasPrompt === next.hasPrompt &&
+      previous.jobs === next.jobs &&
       previous.working === next.working
     ) {
       turns?.update(agent, live);
@@ -473,6 +493,7 @@ function observe(
     } catch {
       // Keep the live subscription and its last known state.
     } finally {
+      if (!closed && generation === epoch) background.resume();
       refreshing = false;
     }
   }
@@ -486,6 +507,7 @@ function observe(
     retryDelay = 2000;
     const previous = rows;
     const priorParents = [...children.keys()].filter((id) => rows.has(id));
+    const restoreBackground = generation ? background.clear() : undefined;
     // Events are already live while the first list() is in flight. Keep a
     // newly announced request even if its agent is beyond the first page.
     if (generation) {
@@ -514,14 +536,20 @@ function observe(
           // Only keep entries actually present in the new generation.
           const prior = previous.get(agent.id);
           if (prior && predates(agent.updatedAt, prior.updatedAt)) {
-            next.set(agent.id, requests.retain(agent.id, prior));
+            const retained = requests.retain(agent.id, prior);
+            next.set(
+              agent.id,
+              restoreBackground?.(agent.id)
+                ? { ...retained, jobs: undefined, working: true }
+                : retained,
+            );
             continue;
           }
           if (agent.status === "closed" || agent.pendingPermissions?.length)
             checking.delete(agent.id);
           if (agent.status === "closed") children.delete(agent.id);
           remember(agent);
-          next.set(agent.id, requests.snapshot(agent));
+          next.set(agent.id, readActivity(agent));
           turns?.update(agent, false);
           moved = meter(agent, metered) || moved;
         }
@@ -569,6 +597,7 @@ function observe(
     shown.clear();
     forgetNotices();
     turns?.clear();
+    background.clear();
     checking.clear();
     children.clear();
     rows = new Map();
@@ -611,6 +640,7 @@ function observe(
         changedDuringPage?.add(id);
         checking.delete(id);
         requests.remove(id);
+        background.remove(id);
         turns?.remove(id);
         shown.delete(id);
         const cleared = children.delete(id);
@@ -634,12 +664,13 @@ function observe(
     closed = true;
     forgetNotices();
     turns?.clear();
+    background.clear();
     if (retry !== undefined) clearTimeout(retry);
     detachEvents?.();
     void events?.release().catch(() => {});
     disconnect();
   }
-  return { stop, checkActivity, resume };
+  return { stop, checkActivity, resume, retryBackground: background.retry };
 }
 
 // Header, sidebar and radar are separate React trees. Share the subscriptions
@@ -661,6 +692,9 @@ export function createActivityStore(
     readUsage: () => usage,
     resume() {
       for (const watch of live.values()) void watch.resume();
+    },
+    retryBackground(hostId: string, id: string) {
+      live.get(hostId)?.retryBackground(id);
     },
     checkActivity(
       hostId: string,

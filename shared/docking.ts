@@ -1,3 +1,5 @@
+import type { Job } from "./services";
+
 // Both the live directory and the completion hook must wait for the same
 // work. Some fields are optional on older Paseo hosts.
 export type Work = {
@@ -7,12 +9,22 @@ export type Work = {
   backgroundWork?: { runningCount?: number; count?: number };
 };
 
-export function hasWork(agent: Work) {
+export function countedJobs(agent: Work) {
+  return agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0;
+}
+
+// waitingOn includes counted background jobs AND agents awaited by this
+// session. A service accounts for one in both, never for another wait.
+export function hasWork(agent: Work, jobs?: readonly Job[] | null) {
+  const counted = countedJobs(agent);
+  const waiting = agent.waitingOn ?? 0;
+  const services =
+    jobs?.length === counted ? jobs.filter((job) => job.service).length : 0;
   return (
     !!agent.activeTurn ||
     !!agent.nextTurnPending ||
-    (agent.waitingOn ?? 0) > 0 ||
-    (agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0) > 0
+    (waiting > 0 && waiting !== services) ||
+    counted > services
   );
 }
 
