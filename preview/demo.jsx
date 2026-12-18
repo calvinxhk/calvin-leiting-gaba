@@ -161,6 +161,9 @@ const cleanup = contribute({
     pills.push(item);
     return () => {};
   },
+  // Chat timelines live in Paseo itself, so the sample only accepts these.
+  addTimelineRenderer: () => () => {},
+  addTimelineTransformer: () => () => {},
   addSidebarView: (v) => {
     sidebar = v.Component;
     return () => {};

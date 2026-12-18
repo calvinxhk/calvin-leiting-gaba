@@ -311,3 +311,7 @@ Modal.Content = function Content({
   );
 };
 export { FlatList, ScrollView, TextInput } from "react-native";
+// Paseo's Markdown renderer; the sample shows the source text as is.
+export const Markdown = ({ children }) => (
+  <div style={{ whiteSpace: "pre-wrap" }}>{children}</div>
+);

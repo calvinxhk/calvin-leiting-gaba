@@ -25,6 +25,17 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
             },
             (args) => ({ path: args.path, namespace: "views" }),
           );
+          // Paseo injects its UI kit at runtime; the package only ships types.
+          builder.onResolve(
+            { filter: /^@getpaseo\/plugin\/client\/ui$/ },
+            () => ({
+              path: "ui",
+              namespace: "host-ui",
+            }),
+          );
+          builder.onLoad({ filter: /.*/, namespace: "host-ui" }, () => ({
+            contents: "export const Markdown = () => null;",
+          }));
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
               "export const Directory = () => null, Space = () => null, Colors = {Provider: () => null}, Metrics = {Provider: () => null}, BrandRow = () => null, FuelRow = () => null, FuelPill = () => null, OrbitColors = () => null, WorklinePanel = () => null, openProjectSettings = (ref) => { globalThis.projectSettingsOpened = ref; };",
@@ -78,6 +89,8 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     }),
     addTheme: keep("theme"),
     addWorkspacePanel: keep("panel"),
+    addTimelineRenderer: (item) => keep("renderer")({ ...item, id: item.kind }),
+    addTimelineTransformer: keep("transformer"),
     addAction: keep("action"),
     addKeybinding: keep("key"),
     addCommandCenterItem: keep("command"),
@@ -204,9 +217,29 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     "key:tower.open",
     "key:workline.open",
     "panel:workline",
+    "renderer:codex-file-citation",
     "theme:deep-space",
     "theme:harbour-dawn",
+    "transformer:codex-file-citation",
   ]);
+  // Only assistant replies carrying a Codex file citation are redrawn.
+  const citation = registered.get("transformer:codex-file-citation");
+  assert.equal(citation.query.itemType, "assistant_message");
+  assert.equal(
+    citation.transform({ item: { text: "普通回复" }, phase: "complete" }),
+    undefined,
+  );
+  const [cited] = citation.transform({
+    item: {
+      text: ':codex-file-citation{path="/Users/demo/out/plan.pdf" purpose="output"}',
+    },
+    phase: "complete",
+  }).items;
+  assert.equal(cited.kind, "codex-file-citation");
+  assert.equal(
+    cited.data.markdown,
+    "[plan.pdf](file:///Users/demo/out/plan.pdf)",
+  );
   assert.equal(registered.get("key:tower.open").combo, "Mod+Shift+O");
   assert.equal(registered.get("key:workline.open").combo, "Mod+Shift+L");
   for (const id of ["tower", "fuel", "workline"])
