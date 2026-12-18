@@ -1162,7 +1162,7 @@ const sampleOutcomes = async ({ days }) => {
   if (["missing", "failed", "login"].includes(mode)) return { status: mode };
   if (mode === "slow")
     await new Promise((done) => setTimeout(done, days === "7" ? 500 : 50));
-  const [commits, opened, merged, completed] =
+  const [commits, opened, merged, issues] =
     mode === "zero"
       ? [0, 0, 0, 0]
       : mode === "large"
@@ -1170,14 +1170,24 @@ const sampleOutcomes = async ({ days }) => {
         : { 7: [38, 12, 9, 6], 30: [146, 48, 42, 27], 90: [395, 117, 108, 79] }[
             days
           ];
+  const activity = (total, fraction) => {
+    const visible = Math.round(total * fraction);
+    return {
+      total,
+      breakdown:
+        mode === "unsplit"
+          ? null
+          : { public: visible, private: total - visible },
+    };
+  };
   return {
     status: "ready",
     login: "orbit-pilot",
     asOf: Date.now(),
-    commits,
-    opened,
-    merged,
-    completed,
+    commits: mode === "partial" ? null : activity(commits, 0.32),
+    opened: activity(opened, 0.25),
+    merged: activity(merged, 0.25),
+    issues: activity(issues, 0),
   };
 };
 export function useRpc(contract) {

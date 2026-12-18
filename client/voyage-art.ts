@@ -3,25 +3,33 @@
 export const routes = {
   commits: {
     name: "代码提交",
+    unit: "次提交",
+    detail: "本人在默认分支的提交（含合并）",
     icon: "commit",
     planet: "土星",
     hues: ["#fff0bc", "#f8b366", "#a9594b", "#41274b"],
   },
   opened: {
     name: "发起 PR",
+    unit: "个 PR",
+    detail: "本人在此期间发起的全部 PR",
     icon: "pull",
     planet: "火星",
     hues: ["#ffcf98", "#fa794c", "#a8324e", "#391e4a"],
   },
   merged: {
-    name: "合并 PR",
+    name: "已合并 PR",
+    unit: "个 PR",
+    detail: "本人发起且在此期间合并的 PR",
     icon: "merge",
     planet: "木星",
     hues: ["#ffedcb", "#e99c83", "#986488", "#40275b"],
   },
-  completed: {
-    name: "解决 Issue",
-    icon: "resolved",
+  issues: {
+    name: "创建 Issue",
+    unit: "个 Issue",
+    detail: "本人在此期间创建的全部 Issue",
+    icon: "circle",
     planet: "海王星",
     hues: ["#afffea", "#4cdbeb", "#4772ec", "#271a69"],
   },

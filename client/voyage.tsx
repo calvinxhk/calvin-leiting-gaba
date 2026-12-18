@@ -13,6 +13,7 @@ import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import {
   outcomes,
   periods,
+  type ActivityCount,
   type Outcomes,
   type Period,
 } from "../shared/outcomes";
@@ -285,7 +286,7 @@ function Counter({
     commits: ink.trace,
     opened: ink.tones.待回答,
     merged: ink.tokens.output,
-    completed: ink.tones.本轮结束,
+    issues: ink.tones.本轮结束,
   }[metric];
   return (
     <Pressable
@@ -343,6 +344,73 @@ function Counter({
   );
 }
 
+function Visibility({
+  activity,
+  metric,
+}: {
+  activity: ActivityCount;
+  metric: Metric;
+}) {
+  const ink = useInk();
+  const sizes = useSizes();
+  const { breakdown, total } = activity;
+  if (!breakdown)
+    return (
+      <T lines={2} size={sizes.control} color={ink.soft}>
+        仓库分布暂不可用，请刷新重试
+      </T>
+    );
+  const parts = [
+    { name: "公开仓库", count: breakdown.public, color: ink.trace },
+    { name: "私有仓库", count: breakdown.private, color: ink.tones.本轮结束 },
+  ];
+  return (
+    <View role="group" aria-label="仓库分布" style={{ gap: 6 }}>
+      <View style={{ ...wrap, columnGap: 18, rowGap: 4 }}>
+        {parts.map(({ name, count, color }) => (
+          <View key={name} style={{ ...row, gap: 5 }}>
+            <View
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: color,
+              }}
+            />
+            <T tabular bold color={ink.paper} size={sizes.control}>
+              {name} {count.toLocaleString("en-US")} {routes[metric].unit}
+            </T>
+          </View>
+        ))}
+      </View>
+      {total > 0 && (
+        <View
+          style={{
+            flexDirection: "row",
+            height: 5,
+            borderRadius: 4,
+            overflow: "hidden",
+          }}
+        >
+          {parts.map(
+            ({ name, count, color }) =>
+              count > 0 && (
+                <View
+                  key={name}
+                  style={{
+                    flexGrow: count / total,
+                    flexBasis: 0,
+                    backgroundColor: color,
+                  }}
+                />
+              ),
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 const errors = {
   missing: "GitHub CLI 未安装",
   login: "GitHub 未登录",
@@ -352,7 +420,7 @@ const errors = {
 export function Voyage({ reveal }: { reveal: () => void }) {
   const ink = useInk();
   const sizes = useSizes();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height } = useWindowDimensions();
   const [width, resize] = useState(0);
   const [days, period] = useState<Period>("7");
   const [metric, select] = useState<Metric>();
@@ -393,8 +461,12 @@ export function Voyage({ reveal }: { reveal: () => void }) {
   }, [days, refresh, fetch]);
   const report = result?.days === days ? result.row : undefined;
   const record = report?.status === "ready" ? report : undefined;
-  const flight = record && metric ? milestone(record[metric]) : undefined;
+  const activity = metric && record?.[metric];
+  const flight = activity ? milestone(activity.total) : undefined;
   const wide = !!flight && width >= 1080 * Math.max(1, fontScale);
+  // A full-width scene can push the breakdown above a landscape phone.
+  const landscape =
+    !wide && height < 500 && width >= 450 * Math.max(1, fontScale);
   const pair = width < (sizes.finger ? 580 : 520) * Math.max(1, fontScale);
   const groups = pair ? [metrics.slice(0, 2), metrics.slice(2)] : [metrics];
   const controls = (
@@ -441,12 +513,12 @@ export function Voyage({ reveal }: { reveal: () => void }) {
             <Counter
               key={key}
               metric={key}
-              count={record?.[key]}
+              count={record?.[key]?.total}
               select={() => {
-                revealOnLayout.current = !metric;
+                revealOnLayout.current = !flight;
                 select(key === metric ? undefined : key);
               }}
-              selected={!!record && key === metric}
+              selected={!!record?.[key] && key === metric}
             />
           ))}
         </View>
@@ -454,9 +526,18 @@ export function Voyage({ reveal }: { reveal: () => void }) {
     </View>
   );
   const picture = flight && metric && (
-    <CardBoundary name="星际航线">
-      <Flight metric={metric} progress={flight.progress} />
-    </CardBoundary>
+    <View
+      onLayout={() => {
+        if (!revealOnLayout.current) return;
+        revealOnLayout.current = false;
+        reveal();
+      }}
+      style={wide || landscape ? { width: "43%", maxWidth: 600 } : undefined}
+    >
+      <CardBoundary name="星际航线">
+        <Flight metric={metric} progress={flight.progress} />
+      </CardBoundary>
+    </View>
   );
   return (
     <View
@@ -487,29 +568,51 @@ export function Voyage({ reveal }: { reveal: () => void }) {
             </T>
           </View>
         )}
-        {flight && metric && (
+        {record && !record.commits && (
           <View style={row}>
-            <Icon name="rocket" color={ink.trace} role="symbol" />
-            <T flex lines={2} tabular size={sizes.control} color={ink.trace}>
-              {routes[metric].planet}航线 · 下一刻度{" "}
-              {flight.target.toLocaleString("en-US")}
+            <Icon name="warn" color={ink.fuel.warning} />
+            <T flex lines={2} size={sizes.control} color={ink.soft}>
+              提交统计暂不可用，请刷新重试
             </T>
-            <Tool icon="close" label="收起航线" on={() => select(undefined)} />
+          </View>
+        )}
+        {flight && metric && activity && (
+          <View style={landscape ? { ...row, gap: 14 } : { gap: 10 }}>
+            <View
+              style={{ flex: landscape ? 1 : undefined, gap: 5, minWidth: 0 }}
+            >
+              <Visibility activity={activity} metric={metric} />
+              <View style={row}>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <T lines={3} size={sizes.control} color={ink.soft}>
+                    {routes[metric].detail}
+                  </T>
+                  <View style={{ ...row, gap: 5 }}>
+                    <Icon name="rocket" color={ink.trace} />
+                    <T
+                      flex
+                      lines={2}
+                      tabular
+                      size={sizes.secondary}
+                      color={ink.trace}
+                    >
+                      {routes[metric].planet}航线 · 下一刻度{" "}
+                      {flight.target.toLocaleString("en-US")}
+                    </T>
+                  </View>
+                </View>
+                <Tool
+                  icon="close"
+                  label="收起航线"
+                  on={() => select(undefined)}
+                />
+              </View>
+            </View>
+            {!wide && picture}
           </View>
         )}
       </View>
-      {picture && (
-        <View
-          onLayout={() => {
-            if (!revealOnLayout.current) return;
-            revealOnLayout.current = false;
-            reveal();
-          }}
-          style={wide ? { width: "43%", maxWidth: 600 } : undefined}
-        >
-          {picture}
-        </View>
-      )}
+      {wide && picture}
     </View>
   );
 }
