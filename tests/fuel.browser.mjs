@@ -364,6 +364,14 @@ for (const [engine, width, height] of [
       await button(page, /^模拟跳转/).click();
       await hit(button(main, "收起上下文明细"));
       assert.equal(await targets.count(), 0);
+      const cost = main.getByText(/^费用估算 .* · 仅含 \d+ 个上报费用的会话$/);
+      assert.equal(await cost.count(), 0);
+      assert.equal(await main.getByText(/^缓存命中率 /).count(), 0);
+      await hit(button(main, "展开最近一轮 token"));
+      await main.getByText(/^缓存命中率 /).waitFor();
+      await cost.waitFor();
+      await hit(button(main, "收起最近一轮 token"));
+      await cost.waitFor({ state: "detached" });
       assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -610,14 +618,14 @@ for (const engine of [chromium, webkit]) {
       await hit(button(pop, "在塔台查看燃料舱"));
       await deck.getByText("pilot@example.org").waitFor();
       assert.equal(await deck.getByText("Business").count(), 0);
-      const hero = button(page.locator("main"), "查看燃料");
-      await hero.getByText("剩余 42%", { exact: true }).waitFor();
+      assert.equal(await button(page.locator("main"), "查看燃料").count(), 0);
+      await button(deck, /^每周，剩余 42%/).waitFor();
       await page.reload();
       await deck.getByText("只看 Mac mini · Codex", { exact: true }).waitFor();
       await hit(button(deck, "燃料显示范围"));
       await hit(button(deck, "恢复全部"));
       await hit(button(deck, "完成"));
-      await hero.getByText("剩余 97%", { exact: true }).waitFor();
+      await button(deck, /^5 小时，剩余 97%/).waitFor();
       await single(deck.getByText("Business", { exact: true }));
       await hit(button(page, "侧边栏"));
       await single(value("剩余 97%"));

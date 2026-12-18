@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from "react";
+import React, { memo, useEffect, useRef, useState } from "react";
 import {
   Animated,
   AppState,
@@ -293,8 +293,8 @@ function Counter({
       accessibilityLabel={
         route.name + " " + (count ?? "—") + " · " + route.planet
       }
-      aria-pressed={selected}
-      accessibilityState={{ selected, disabled: count === undefined }}
+      aria-expanded={selected}
+      accessibilityState={{ expanded: selected, disabled: count === undefined }}
       onPress={select}
       disabled={count === undefined}
       onHoverIn={() => hovered(true)}
@@ -306,7 +306,7 @@ function Counter({
         minWidth: 0,
         minHeight: Math.max(65, sizes.hit),
         paddingVertical: 7,
-        paddingHorizontal: 10,
+        paddingHorizontal: 8,
         gap: 3,
         borderWidth: 1,
         borderColor: focused ? ink.paper : selected ? color : ink.edge,
@@ -327,6 +327,9 @@ function Counter({
         >
           {route.name}
         </T>
+        {count !== undefined && (
+          <Icon name={selected ? "down" : "right"} color={ink.soft} />
+        )}
       </View>
       <T
         tabular
@@ -346,13 +349,16 @@ const errors = {
   failed: "GitHub 读取失败",
 };
 
-export function Voyage() {
+export function Voyage({ reveal }: { reveal: () => void }) {
   const ink = useInk();
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
   const [width, resize] = useState(0);
   const [days, period] = useState<Period>("7");
-  const [metric, select] = useState<Metric>("commits");
+  const [metric, select] = useState<Metric>();
+  // Opening a route at the foot of a short screen would leave it below
+  // the fold. Only reveal it on request, never on a background refresh.
+  const revealOnLayout = useRef(false);
   const [refresh, reload] = useState(0);
   const fetch = useRpc(outcomes);
   const [result, set] = useState<{ days: Period; row: Outcomes }>();
@@ -387,10 +393,9 @@ export function Voyage() {
   }, [days, refresh, fetch]);
   const report = result?.days === days ? result.row : undefined;
   const record = report?.status === "ready" ? report : undefined;
-  const count = record?.[metric];
-  const { target, progress } = milestone(count ?? 0);
-  const wide = width >= 820 * Math.max(1, fontScale);
-  const pair = (wide ? width * 0.53 : width) < 486 * fontScale;
+  const flight = record && metric ? milestone(record[metric]) : undefined;
+  const wide = !!flight && width >= 1080 * Math.max(1, fontScale);
+  const pair = width < (sizes.finger ? 580 : 520) * Math.max(1, fontScale);
   const groups = pair ? [metrics.slice(0, 2), metrics.slice(2)] : [metrics];
   const controls = (
     <View style={{ ...row, gap: 2 }}>
@@ -437,67 +442,20 @@ export function Voyage() {
               key={key}
               metric={key}
               count={record?.[key]}
-              select={() => select(key)}
-              selected={key === metric}
+              select={() => {
+                revealOnLayout.current = !metric;
+                select(key === metric ? undefined : key);
+              }}
+              selected={!!record && key === metric}
             />
           ))}
         </View>
       ))}
     </View>
   );
-  const tight = count !== undefined && count > 9999 && width < 430 * fontScale;
-  const course = (
-    <View style={{ ...wrap, gap: 7, minHeight: 24 }}>
-      {record ? (
-        <>
-          <Icon name="rocket" color={ink.trace} role="symbol" />
-          <T bold size={sizes.control} color={ink.trace}>
-            {routes[metric].planet}航线
-          </T>
-          {tight && (
-            <T flex tabular size={sizes.control} color={ink.paper}>
-              {count} / {target}
-            </T>
-          )}
-          <View
-            style={{
-              flex: tight ? undefined : 1,
-              width: tight ? "100%" : undefined,
-              height: 5,
-              borderRadius: 4,
-              backgroundColor: ink.cell,
-              overflow: "hidden",
-            }}
-          >
-            <View
-              style={{
-                width: `${progress * 100}%`,
-                height: 5,
-                backgroundColor: ink.trace,
-              }}
-            />
-          </View>
-          {!tight && (
-            <T tabular lines={2} size={sizes.control} color={ink.paper}>
-              {routes[metric].name} {count} / {target}
-            </T>
-          )}
-        </>
-      ) : (
-        <>
-          <Icon name={report ? "warn" : "clock"} color={ink.soft} />
-          <T flex lines={2} size={sizes.control} color={ink.soft}>
-            {!report || report.status === "ready"
-              ? "正在读取成果…"
-              : errors[report.status]}
-          </T>
-        </>
-      )}
-    </View>
-  );
-  const picture = (
+  const picture = flight && metric && (
     <CardBoundary name="星际航线">
-      <Flight metric={metric} progress={progress} />
+      <Flight metric={metric} progress={flight.progress} />
     </CardBoundary>
   );
   return (
@@ -516,22 +474,41 @@ export function Voyage() {
         alignItems: wide ? "center" : "stretch",
       }}
     >
-      {wide ? (
-        <>
-          <View style={{ flex: 1, minWidth: 0, gap: 14 }}>
-            {title}
-            {counters}
-            {course}
+      <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 10 }}>
+        {title}
+        {counters}
+        {!record && (
+          <View style={row}>
+            <Icon name={report ? "warn" : "clock"} color={ink.soft} />
+            <T flex lines={2} size={sizes.control} color={ink.soft}>
+              {!report || report.status === "ready"
+                ? "正在读取成果…"
+                : errors[report.status]}
+            </T>
           </View>
-          <View style={{ width: "45%", maxWidth: 660 }}>{picture}</View>
-        </>
-      ) : (
-        <>
-          {title}
+        )}
+        {flight && metric && (
+          <View style={row}>
+            <Icon name="rocket" color={ink.trace} role="symbol" />
+            <T flex lines={2} tabular size={sizes.control} color={ink.trace}>
+              {routes[metric].planet}航线 · 下一刻度{" "}
+              {flight.target.toLocaleString("en-US")}
+            </T>
+            <Tool icon="close" label="收起航线" on={() => select(undefined)} />
+          </View>
+        )}
+      </View>
+      {picture && (
+        <View
+          onLayout={() => {
+            if (!revealOnLayout.current) return;
+            revealOnLayout.current = false;
+            reveal();
+          }}
+          style={wide ? { width: "43%", maxWidth: 600 } : undefined}
+        >
           {picture}
-          {course}
-          {counters}
-        </>
+        </View>
       )}
     </View>
   );

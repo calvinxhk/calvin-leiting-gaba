@@ -1,15 +1,9 @@
 import React, { useState, type ReactNode } from "react";
-import { View } from "react-native";
-import {
-  busiestProject,
-  type Lead,
-  type Pulse,
-  type Severity,
-} from "./foresight";
+import { Pressable, View } from "react-native";
+import { type Lead, type Pulse, type Severity } from "./foresight";
 import { Icon } from "./icons";
 import { signals } from "./signals";
-import { span } from "./usage";
-import { Button, T, row, wrap, useInk, useSizes } from "./ui";
+import { Button, T, keyboardFocus, row, wrap, useInk, useSizes } from "./ui";
 
 export function Card({
   children,
@@ -115,7 +109,13 @@ export function LeadList({
   const sizes = useSizes();
   const tint = useSeverity();
   const [all, expand] = useState(false);
-  const visible = all ? leads : leads.slice(0, shown);
+  // Informational items stay available without displacing project work on
+  // short screens. The feed is sorted by severity before it reaches here.
+  const first = Math.min(
+    shown,
+    leads.filter((lead) => lead.severity !== "info").length,
+  );
+  const visible = all ? leads : leads.slice(0, first);
   return (
     <Card label="先机">
       <Heading name="先机">
@@ -148,6 +148,13 @@ export function LeadList({
           : lead.fuel && fuel
             ? "看燃料舱"
             : "";
+        const icon = !!action && (
+          <Icon
+            name={lead.target ? "open" : "gauge"}
+            color={ink.trace}
+            role="symbol"
+          />
+        );
         return (
           <View
             key={lead.key}
@@ -160,61 +167,68 @@ export function LeadList({
             ]
               .filter(Boolean)
               .join(" · ")}
-            style={{
-              ...wrap,
-              gap: 10,
-              padding: 10,
-              paddingLeft: 12,
-              borderRadius: 12,
-              backgroundColor: ink.panel,
-              borderLeftWidth: 3,
-              borderLeftColor: color,
-            }}
           >
-            <View
-              style={{ flexGrow: 1, flexShrink: 1, flexBasis: 220, gap: 3 }}
+            <TowerLine
+              accent={color}
+              label={action ? action + " · " + lead.title : lead.title}
+              on={
+                action
+                  ? () => (lead.target ? open(lead) : fuel?.(lead.fuel))
+                  : undefined
+              }
             >
-              <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
-                <View style={{ paddingTop: 2 }}>
-                  <T bold size={sizes.secondary} color={color}>
-                    {lead.kind}
-                  </T>
+              <View style={{ ...row, gap: 10 }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ ...row, gap: 8, alignItems: "flex-start" }}>
+                    <View style={{ paddingTop: 2 }}>
+                      <T bold size={sizes.secondary} color={color}>
+                        {lead.kind}
+                      </T>
+                    </View>
+                    <T flex bold lines={2} color={ink.paper}>
+                      {lead.title}
+                    </T>
+                    {sizes.finger && icon}
+                  </View>
+                  {!!lead.detail && (
+                    <T lines={3} size={sizes.control} color={ink.soft}>
+                      {lead.detail}
+                    </T>
+                  )}
+                  {lead.alternate && (
+                    <View style={{ ...row, gap: 5 }}>
+                      <Icon name="resolved" color={ink.fuel.ok} />
+                      <T flex size={sizes.control} color={ink.trace} lines={3}>
+                        {lead.alternate}
+                      </T>
+                    </View>
+                  )}
                 </View>
-                <T flex bold lines={2} color={ink.paper}>
-                  {lead.title}
-                </T>
+                {!!action && !sizes.finger && (
+                  <View style={{ ...row, gap: 3 }}>
+                    <T size={sizes.control} color={ink.trace}>
+                      {action}
+                    </T>
+                    {icon}
+                  </View>
+                )}
               </View>
-              {!!lead.detail && (
-                <T lines={3} size={sizes.control} color={ink.soft}>
-                  {lead.detail}
-                </T>
-              )}
-              {lead.alternate && (
-                <View style={{ ...row, gap: 5 }}>
-                  <Icon name="resolved" color={ink.fuel.ok} />
-                  <T flex size={sizes.control} color={ink.trace} lines={3}>
-                    {lead.alternate}
-                  </T>
-                </View>
-              )}
-            </View>
-            {!!action && (
-              <Button
-                small
-                label={action}
-                help={action + " · " + lead.title}
-                on={() => (lead.target ? open(lead) : fuel?.(lead.fuel))}
-              />
-            )}
+            </TowerLine>
           </View>
         );
       })}
-      {leads.length > shown && (
+      {leads.length > first && (
         <View style={row}>
           <Button
             small
             quiet
-            label={all ? "收起" : "再看 " + (leads.length - shown) + " 条"}
+            label={
+              all
+                ? "收起"
+                : first
+                  ? "再看 " + (leads.length - first) + " 条"
+                  : "查看 " + leads.length + " 条动态"
+            }
             on={() => expand(!all)}
           />
         </View>
@@ -257,152 +271,54 @@ export function Mix({
   );
 }
 
-const projectsShown = 6;
-
-function since(age: number | undefined) {
-  if (age === undefined) return "时间未知";
-  return age < 60_000 ? "刚刚" : span(age) + "前";
-}
-
-// The only per-project view in the tower: what each project is made of now,
-// and how fresh its activity is.
-export function PulseCard({ rows, empty }: { rows: Pulse[]; empty: string }) {
+export function TowerLine({
+  label,
+  on,
+  expanded,
+  accent,
+  children,
+}: {
+  label: string;
+  on?: () => void;
+  expanded?: boolean;
+  accent?: string;
+  children: React.ReactNode;
+}) {
   const ink = useInk();
   const sizes = useSizes();
-  const [all, expand] = useState(false);
-  const [width, measure] = useState(0);
-  const single = width >= 560;
-  const visible = all ? rows : rows.slice(0, projectsShown);
-  const busiest = busiestProject(rows);
+  const [hover, setHover] = useState(false);
+  const [focused, focus] = useState(false);
+  const style = {
+    gap: 4,
+    minHeight: Math.max(44, sizes.hit),
+    justifyContent: "center" as const,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: focused ? ink.trace : expanded ? ink.chipEdge : "transparent",
+    ...(accent ? { borderLeftWidth: 3, borderLeftColor: accent } : {}),
+    backgroundColor: hover ? ink.hover : expanded ? ink.chip : ink.panel,
+  };
+  if (!on) return <View style={style}>{children}</View>;
   return (
-    <Card label="项目动向">
-      <Heading name="项目动向">
-        <T tabular size={sizes.control} color={ink.trace}>
-          {rows.length} 个项目
-        </T>
-      </Heading>
-      {!rows.length && (
-        <T lines={3} size={sizes.control} color={ink.soft}>
-          {empty}
-        </T>
-      )}
-      <View
-        onLayout={(event) => measure(event.nativeEvent.layout.width)}
-        style={{ gap: 6 }}
-      >
-        {visible.map((item) => {
-          const figures = [
-            item.need ? "等你 " + item.need : "",
-            item.running ? "在跑 " + item.running : "",
-            "近 1 小时 " + item.hour,
-            "共 " + item.total,
-          ].filter(Boolean);
-          const label =
-            item.name +
-            " · " +
-            figures.join("，") +
-            " · " +
-            item.hosts +
-            " 台主机 · 最后活动 " +
-            since(item.latest);
-          const name = (
-            <View style={{ ...row, gap: 6, flex: single ? 1 : undefined }}>
-              <T bold flex lines={1} color={ink.paper}>
-                {item.name}
-              </T>
-              {item === busiest && (
-                <T size={sizes.secondary} color={ink.trace}>
-                  最活跃
-                </T>
-              )}
-              {item.quiet && (
-                <T size={sizes.secondary} color={ink.soft}>
-                  沉寂
-                </T>
-              )}
-            </View>
-          );
-          const facts = (
-            <View style={{ ...wrap, columnGap: 10, rowGap: 3 }}>
-              {!!item.need && (
-                <T tabular bold size={sizes.control} color={ink.fuel.warning}>
-                  等你 {item.need}
-                </T>
-              )}
-              {!!item.running && (
-                <T tabular size={sizes.control} color={ink.tones["执行中"]}>
-                  在跑 {item.running}
-                </T>
-              )}
-              <T tabular size={sizes.control} color={ink.soft}>
-                近 1 小时 {item.hour} · 共 {item.total}
-              </T>
-              <T tabular size={sizes.secondary} color={ink.soft}>
-                {since(item.latest)}
-              </T>
-            </View>
-          );
-          return (
-            <View
-              key={item.key}
-              role="group"
-              aria-label={label}
-              style={{
-                gap: 6,
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 10,
-                backgroundColor: ink.panel,
-              }}
-            >
-              {single ? (
-                <View style={{ ...row, gap: 14 }}>
-                  {name}
-                  <View style={{ width: 140 }}>
-                    <Mix parts={item.parts} total={item.total} />
-                  </View>
-                  {facts}
-                </View>
-              ) : (
-                <>
-                  {name}
-                  <Mix parts={item.parts} total={item.total} />
-                  {facts}
-                </>
-              )}
-            </View>
-          );
-        })}
-      </View>
-      {rows.length > projectsShown && (
-        <View style={row}>
-          <Button
-            small
-            quiet
-            label={all ? "收起" : "显示全部 " + rows.length + " 个项目"}
-            on={() => expand(!all)}
-          />
-        </View>
-      )}
-      {!!rows.length && (
-        <View style={{ ...wrap, columnGap: 12, rowGap: 4 }}>
-          {signals.map((name) => (
-            <View key={name} style={{ ...row, gap: 5 }}>
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: ink.tones[name],
-                }}
-              />
-              <T size={sizes.secondary} color={ink.soft}>
-                {name}
-              </T>
-            </View>
-          ))}
-        </View>
-      )}
-    </Card>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded }}
+      aria-expanded={expanded}
+      onPress={on}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      onFocus={() => keyboardFocus() && focus(true)}
+      onBlur={() => focus(false)}
+      style={({ pressed }) => ({
+        ...style,
+        cursor: "pointer",
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      {children}
+    </Pressable>
   );
 }

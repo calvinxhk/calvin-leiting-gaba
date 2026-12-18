@@ -69,42 +69,63 @@ for (const [engine, w, h] of [
       h +
       " 航线切换与统计周期，触摸、键盘、减弱动效和返回路径",
     async (step) => {
-      const { page, report, main, hit, verify } = await launch(
-        step,
-        engine,
-        w,
-        h,
-      );
-      await report.getByText("代码提交 38 / 50").waitFor();
+      const { page, report, hit, verify } = await launch(step, engine, w, h);
+      const commits = button(report, "代码提交 38 · 土星");
+      await commits.waitFor();
+      assert.equal(await commits.getAttribute("aria-expanded"), "false");
+      assert.equal(await report.getByRole("img").count(), 0);
+      assert.equal(await report.getByText(/下一刻度/).count(), 0);
+      await hit(report, "代码提交 38 · 土星");
+      await report.getByText("土星航线 · 下一刻度 50").waitFor();
+      assert.equal(await commits.getAttribute("aria-expanded"), "true");
       await report.getByRole("img", { name: "土星航线" }).waitFor();
+      await page.waitForFunction(() => {
+        const image = document
+          .querySelector('[data-testid="flight"]')
+          ?.getBoundingClientRect();
+        const frame = document.querySelector("main").getBoundingClientRect();
+        return (
+          image?.height > 0 &&
+          image.top >= frame.top &&
+          image.bottom <= frame.bottom + 1
+        );
+      });
       const shuttle = report.getByTestId("shuttle");
       const frame = () => shuttle.evaluate((el) => el.style.transform);
       const start = await frame();
       assert.equal(await report.getByTestId("waypoint").count(), 3);
       await hit(report, "发起 PR 12 · 火星", "Space");
-      await report.getByText("发起 PR 12 / 20").waitFor();
+      await button(report, "发起 PR 12 · 火星").waitFor();
+      await report.getByText("火星航线 · 下一刻度 20").waitFor();
       await report.getByRole("img", { name: "火星航线" }).waitFor();
       assert.notEqual(await frame(), start);
       assert.equal(await report.getByTestId("waypoint").count(), 2);
       await hit(report, "合并 PR 9 · 木星");
-      await report.getByText("合并 PR 9 / 10").waitFor();
+      await button(report, "合并 PR 9 · 木星").waitFor();
+      await report.getByText("木星航线 · 下一刻度 10").waitFor();
       await hit(report, "解决 Issue 6 · 海王星");
-      await report.getByText("解决 Issue 6 / 10").waitFor();
+      await button(report, "解决 Issue 6 · 海王星").waitFor();
+      await report.getByText("海王星航线 · 下一刻度 10").waitFor();
       await hit(report, "近 30 天");
-      await report.getByText("解决 Issue 27 / 50").waitFor();
+      await button(report, "解决 Issue 27 · 海王星").waitFor();
+      await report.getByText("海王星航线 · 下一刻度 50").waitFor();
       await hit(report, "近 90 天");
-      await report.getByText("解决 Issue 79 / 100").waitFor();
+      await button(report, "解决 Issue 79 · 海王星").waitFor();
+      await report.getByText("海王星航线 · 下一刻度 100").waitFor();
       await hit(report, "近 7 天");
-      await report.getByText("解决 Issue 6 / 10").waitFor();
+      await button(report, "解决 Issue 6 · 海王星").waitFor();
+      await report.getByText("海王星航线 · 下一刻度 10").waitFor();
       await hit(report, "刷新 GitHub 成果");
       await hit(page, "切换主题");
       const still = await frame();
       await page.waitForTimeout(115);
       assert.equal(await frame(), still);
-      const end = main
-        .getByRole("region", { name: "项目动向" })
-        .getByText("空闲 / 休眠", { exact: true });
-      await end.scrollIntoViewIfNeeded();
+      await hit(report, "收起航线");
+      await shuttle.waitFor({ state: "detached" });
+      await hit(report, "解决 Issue 6 · 海王星");
+      await report.getByRole("img", { name: "海王星航线" }).waitFor();
+      await hit(report, "解决 Issue 6 · 海王星", "Space");
+      await shuttle.waitFor({ state: "detached" });
       await hit(page, "侧边栏");
       await hit(page.locator("aside"), "塔台");
       await report.getByText("星辰大海").waitFor();
@@ -114,9 +135,9 @@ for (const [engine, w, h] of [
 }
 
 test("航线启用动效时沿航迹飞行，开启减少动态效果后停在准确进度", async (step) => {
-  const { page, report, verify } = await launch(step, chromium, 1330, 860);
+  const { page, report, hit, verify } = await launch(step, chromium, 1330, 860);
   const ship = report.getByTestId("shuttle");
-  await report.getByText("代码提交 38 / 50").waitFor();
+  await hit(report, "代码提交 38 · 土星");
   const frame = () => ship.evaluate((node) => node.style.transform);
   const still = await frame();
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -150,22 +171,24 @@ test("GitHub 失败可重试，切换周期时过滤迟到响应，0 与不可�
   await report.getByText("GitHub 读取失败").waitFor();
   assert.equal(await report.getByText("0", { exact: true }).count(), 0);
   await hit(report, "刷新 GitHub 成果");
-  await report.getByText("代码提交 38 / 50").waitFor();
+  await button(report, "代码提交 38 · 土星").waitFor();
   for (const [mode, label] of [
     ["missing", "GitHub CLI 未安装"],
     ["login", "GitHub 未登录"],
-    ["zero", "代码提交 0 / 1"],
+    ["zero", "土星航线 · 下一刻度 1"],
     ["large", "123,456"],
   ]) {
     await page.goto(preview + "?outcomes=" + mode);
+    if (mode === "zero") await hit(report, "代码提交 0 · 土星");
     await report.getByText(label, { exact: true }).waitFor();
     await verify();
   }
   await page.goto(preview + "?outcomes=slow");
   await hit(report, "近 30 天");
-  await report.getByText("代码提交 146 / 200").waitFor();
+  await hit(report, "代码提交 146 · 土星");
+  await report.getByText("土星航线 · 下一刻度 200").waitFor();
   await page.waitForTimeout(550);
-  assert.ok(await report.getByText("代码提交 146 / 200").isVisible());
+  assert.ok(await button(report, "代码提交 146 · 土星").isVisible());
   await verify();
 });
 

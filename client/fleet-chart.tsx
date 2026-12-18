@@ -19,21 +19,15 @@ import {
   type Planet,
   type Station,
 } from "./fleet-map";
-import { accountName, quotaForecast } from "./foresight";
-import { Icon } from "./icons";
+import { accountName } from "./foresight";
+import { Icon, Tool } from "./icons";
+import { OrbitMark } from "./orbit";
+import { ProjectSessions } from "./project-pulse";
 import { connectionNames } from "./hosts";
-import type { Host } from "./model";
+import type { A, Host } from "./model";
 import { signals } from "./signals";
-import { Card, Heading, Mix } from "./tower";
-import {
-  span,
-  creditPool,
-  balanceHeadline,
-  headline,
-  remaining,
-  depleted,
-  type QuotaAccount,
-} from "./usage";
+import { Card, Heading, Mix, TowerLine } from "./tower";
+import { span, type QuotaAccount } from "./usage";
 import {
   Button,
   T,
@@ -88,8 +82,8 @@ function stationText(station: Station) {
     " · 在线 · " +
     station.total +
     " 个会话" +
-    (station.need ? "，等你 " + station.need : "") +
-    (station.running ? "，在跑 " + station.running : "")
+    (station.need ? "，待应答 " + station.need : "") +
+    (station.running ? "，航行中 " + station.running : "")
   );
 }
 
@@ -100,8 +94,8 @@ function planetText(planet: Planet) {
     " · " +
     planet.total +
     " 个会话" +
-    (planet.need ? "，等你 " + planet.need : "") +
-    (planet.running ? "，在跑 " + planet.running : "") +
+    (planet.need ? "，待应答 " + planet.need : "") +
+    (planet.running ? "，航行中 " + planet.running : "") +
     " · " +
     planet.hosts.size +
     " 台主机"
@@ -164,15 +158,23 @@ const Sky = memo(function Sky({
       style={{ width: size, height: size }}
     >
       <Graphic icon={art} size={size} color={ink.trace} />
-      <Animated.View
+      <View
         pointerEvents="none"
-        style={[
-          { position: "absolute", left: 0, top: 0, width: size, height: size },
-          motion ? spin(sweep) : { transform: [{ rotate: "-35deg" }] },
-        ]}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: size,
+          height: size,
+          overflow: "hidden",
+        }}
       >
-        <Graphic icon={beam} size={size} color={ink.trace} />
-      </Animated.View>
+        <Animated.View
+          style={motion ? spin(sweep) : { transform: [{ rotate: "-35deg" }] }}
+        >
+          <Graphic icon={beam} size={size} color={ink.trace} />
+        </Animated.View>
+      </View>
       {map.planets.map((planet, index) => {
         const side = moons[index].side * scale;
         return (
@@ -246,12 +248,7 @@ const Sky = memo(function Sky({
           justifyContent: "center",
         }}
       >
-        <T bold tabular size={Math.max(14, at(17))} color={ink.paper}>
-          {map.total}
-        </T>
-        <T size={Math.max(10, at(8.5))} color={ink.soft}>
-          会话
-        </T>
+        <OrbitMark size={at(42)} />
       </View>
       {map.planets.map((planet) => {
         const width = Math.min(110, Math.round(size * 0.27));
@@ -417,90 +414,6 @@ function Dot({ color, size = 8 }: { color: string; size?: number }) {
   );
 }
 
-function Line({
-  label,
-  on,
-  children,
-}: {
-  label: string;
-  on?: () => void;
-  children: React.ReactNode;
-}) {
-  const ink = useInk();
-  const sizes = useSizes();
-  const [hover, setHover] = useState(false);
-  const [focused, focus] = useState(false);
-  const style = {
-    gap: 4,
-    minHeight: sizes.hit,
-    justifyContent: "center" as const,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: focused ? ink.trace : "transparent",
-    backgroundColor: hover ? ink.hover : ink.panel,
-  };
-  if (!on)
-    return (
-      <View role="group" aria-label={label} style={style}>
-        {children}
-      </View>
-    );
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={on}
-      onHoverIn={() => setHover(true)}
-      onHoverOut={() => setHover(false)}
-      onFocus={() => keyboardFocus() && focus(true)}
-      onBlur={() => focus(false)}
-      style={({ pressed }) => ({
-        ...style,
-        cursor: "pointer",
-        opacity: pressed ? 0.7 : 1,
-      })}
-    >
-      {children}
-    </Pressable>
-  );
-}
-
-// Use the same available plan as the sidebar, scoped to this station.
-function hostQuota(id: string, accounts: readonly QuotaAccount[]) {
-  const mine = accounts.filter((account) => account.hosts.includes(id));
-  const top = headline(mine);
-  if (top)
-    return {
-      text: [
-        accountName(top.account),
-        top.window.name,
-        "剩余 " + remaining(top.window.used),
-        creditPool(top.account)?.value,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      tone: top.window.tone,
-    };
-  const available = balanceHeadline(mine);
-  if (available)
-    return {
-      text: accountName(available.account) + " · " + available.balance.text,
-      tone: available.balance.tone,
-    };
-  const account = mine[0];
-  if (!account) return;
-  return {
-    text: account.problem
-      ? "燃料暂不可用"
-      : accountName(account) +
-        " · " +
-        (depleted(account) ? "已用尽" : "部分待更新"),
-    tone: "warning" as const,
-  };
-}
-
 function Figures({
   need,
   running,
@@ -518,12 +431,12 @@ function Figures({
     <View style={{ ...wrap, columnGap: 10, rowGap: 2 }}>
       {!!need && (
         <T tabular bold size={sizes.control} color={ink.tones.待回答}>
-          等你 {need}
+          待应答 {need}
         </T>
       )}
       {!!running && (
         <T tabular size={sizes.control} color={ink.tones.执行中}>
-          在跑 {running}
+          航行中 {running}
         </T>
       )}
       <T tabular size={sizes.control} color={ink.soft}>
@@ -538,12 +451,10 @@ function Figures({
 function FleetReadout({
   map,
   hosts,
-  accounts,
   choose,
 }: {
   map: FleetMap;
   hosts: readonly Pick<Host, "serverId" | "label" | "status">[];
-  accounts: readonly QuotaAccount[];
   choose: (next: MapFocus) => void;
 }) {
   const ink = useInk();
@@ -558,29 +469,18 @@ function FleetReadout({
       {hosts.map((host) => {
         const station = stations.get(host.serverId);
         const color = stationColor(host.status, ink);
-        const quota = hostQuota(host.serverId, accounts);
         const live = host.status === "online";
-        const quotaColor =
-          quota && quota.tone !== "ok" ? ink.fuel[quota.tone] : ink.soft;
-        const label =
-          host.label +
-          " · " +
-          connectionNames[host.status] +
-          (station && live && !station.total ? " · 暂无会话" : "") +
-          (station && live && station.total
-            ? " · " +
-              station.total +
-              " 个会话，等你 " +
-              station.need +
-              "，在跑 " +
-              station.running +
-              "，" +
-              station.projects +
-              " 个项目"
-            : "") +
-          (quota ? " · " + quota.text : "");
+        const status = connectionNames[host.status];
+        const label = [
+          host.label,
+          status,
+          live && station && "航行中 " + station.running,
+          live && station && "异常 " + station.error,
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return (
-          <Line
+          <TowerLine
             key={host.serverId}
             label={station ? "查看主机 " + label : label}
             on={
@@ -589,42 +489,36 @@ function FleetReadout({
                 : undefined
             }
           >
-            <View style={{ ...row, gap: 8 }}>
+            <View style={{ ...row, gap: 7 }}>
               <Dot color={color} />
-              <T flex bold color={live ? ink.paper : ink.soft}>
+              <T flex bold lines={2} color={live ? ink.paper : ink.soft}>
                 {host.label}
               </T>
-              {live && station && station.total > 0 ? (
-                <T tabular bold color={ink.paper}>
-                  {station.total} 会话
-                </T>
-              ) : live ? (
-                <T size={sizes.control} color={ink.soft}>
-                  在线 · 暂无会话
-                </T>
-              ) : (
-                <T size={sizes.control} color={color}>
-                  {connectionNames[host.status]}
-                </T>
+              <T size={sizes.control} color={color}>
+                {status}
+              </T>
+              {live && station && (
+                <>
+                  <T
+                    tabular
+                    size={sizes.control}
+                    color={station.running ? ink.tones.执行中 : ink.soft}
+                  >
+                    航行中 {station.running}
+                  </T>
+                  <T
+                    tabular
+                    bold={!!station.error}
+                    size={sizes.control}
+                    color={station.error ? ink.tones.异常 : ink.soft}
+                  >
+                    异常 {station.error}
+                  </T>
+                </>
               )}
               {station && <Icon name="right" color={ink.soft} />}
             </View>
-            {live && station && station.total > 0 && (
-              <Mix parts={station.parts} total={station.total} />
-            )}
-            {live && station && station.total > 0 && (
-              <Figures
-                need={station.need}
-                running={station.running}
-                extra={station.projects + " 个项目"}
-              />
-            )}
-            {!!quota && (
-              <T size={sizes.control} lines={2} color={quotaColor}>
-                {quota.text}
-              </T>
-            )}
-          </Line>
+          </TowerLine>
         );
       })}
     </View>
@@ -639,13 +533,13 @@ function HostReadout({
   station,
   map,
   accounts,
-  now,
+  fuel,
   choose,
 }: {
   station: Station;
   map: FleetMap;
   accounts: readonly QuotaAccount[];
-  now: number;
+  fuel: (key: string) => void;
   choose: (next: MapFocus) => void;
 }) {
   const ink = useInk();
@@ -691,7 +585,7 @@ function HostReadout({
         const planet = planets.get(route.project);
         if (!planet) return null;
         return (
-          <Line
+          <TowerLine
             key={route.project}
             label={
               "查看项目 " +
@@ -699,7 +593,7 @@ function HostReadout({
               " · 这台主机上 " +
               route.count +
               " 个会话" +
-              (route.need ? "，等你 " + route.need : "")
+              (route.need ? "，待应答 " + route.need : "")
             }
             on={() => choose({ kind: "project", key: planet.key })}
           >
@@ -710,7 +604,7 @@ function HostReadout({
               </T>
               {!!route.need && (
                 <T tabular size={sizes.control} color={ink.tones.待回答}>
-                  等你 {route.need}
+                  待应答 {route.need}
                 </T>
               )}
               <T tabular color={ink.paper}>
@@ -718,7 +612,7 @@ function HostReadout({
               </T>
               <Icon name="right" color={ink.soft} />
             </View>
-          </Line>
+          </TowerLine>
         );
       })}
       {!!mine.length && (
@@ -726,47 +620,24 @@ function HostReadout({
           套餐燃料
         </T>
       )}
-      {mine.map((account) => {
-        const forecast = account.problem
-          ? undefined
-          : quotaForecast(account, now);
-        const reserves = [
-          ...account.windows
-            .filter((w) => w.used !== undefined)
-            .map((w) => w.name + " 剩余 " + remaining(w.used)),
-          ...account.balances.map((b) => b.label + " " + b.text),
-        ].join(" · ");
-        const tone = account.problem
-          ? ink.fuel.warning
-          : forecast?.severity === "danger"
-            ? ink.fuel.danger
-            : forecast?.severity === "warning"
-              ? ink.fuel.warning
-              : ink.soft;
-        const text = account.problem || reserves || "暂无读数";
-        return (
-          <Line key={account.key} label={accountName(account) + " · " + text}>
-            <T bold color={ink.paper}>
+      {mine.map((account) => (
+        <TowerLine
+          key={account.key}
+          label={"在燃料舱查看 " + accountName(account)}
+          on={() => fuel(account.key)}
+        >
+          <View style={row}>
+            <Icon name="gauge" color={ink.trace} />
+            <T flex bold lines={2} color={ink.paper}>
               {accountName(account)}
             </T>
-            <T
-              size={sizes.control}
-              lines={Math.max(
-                2,
-                account.windows.length + account.balances.length,
-              )}
-              color={tone}
-            >
-              {text}
+            <T size={sizes.control} color={ink.trace}>
+              看燃料舱
             </T>
-            {forecast?.window.runsOutAt && forecast.severity !== "info" ? (
-              <T size={sizes.secondary} color={tone}>
-                {forecast.text}
-              </T>
-            ) : null}
-          </Line>
-        );
-      })}
+            <Icon name="up" color={ink.trace} />
+          </View>
+        </TowerLine>
+      ))}
     </View>
   );
 }
@@ -775,16 +646,19 @@ function ProjectReadout({
   planet,
   map,
   names,
+  open,
   choose,
 }: {
   planet: Planet;
   map: FleetMap;
   names: ReadonlyMap<string, string>;
+  open: (agent: A) => void;
   choose: (next: MapFocus) => void;
 }) {
   const ink = useInk();
   const sizes = useSizes();
   const stations = new Map(map.stations.map((s) => [s.id, s]));
+  const [sessions, toggle] = useState(false);
   const hosts = [...planet.hosts].sort((a, b) => b[1] - a[1]);
   const kinds = signals.filter((name) => planet.parts[name]);
   return (
@@ -803,12 +677,6 @@ function ProjectReadout({
           : " · 最后活动 " +
             (planet.latest < 60_000 ? "刚刚" : span(planet.latest) + "前")}
       </T>
-      <Mix parts={planet.parts} total={planet.total} />
-      <Figures
-        need={planet.need}
-        running={planet.running}
-        total={planet.total}
-      />
       <View style={{ ...wrap, columnGap: 10, rowGap: 4 }}>
         {kinds.map((name) => (
           <View key={name} style={{ ...row, gap: 5 }}>
@@ -826,7 +694,7 @@ function ProjectReadout({
         const station = stations.get(id);
         const name = station?.label ?? names.get(id) ?? id;
         return (
-          <Line
+          <TowerLine
             key={id}
             label={
               "查看主机 " + name + " · 这个项目在上面有 " + count + " 个会话"
@@ -843,9 +711,25 @@ function ProjectReadout({
               </T>
               {station && <Icon name="right" color={ink.soft} />}
             </View>
-          </Line>
+          </TowerLine>
         );
       })}
+      <TowerLine
+        label={(sessions ? "收起 " : "查看 ") + planet.name + " 的会话"}
+        expanded={sessions}
+        on={() => toggle(!sessions)}
+      >
+        <View style={row}>
+          <Icon name="agent" color={ink.trace} />
+          <T flex bold color={ink.trace}>
+            {sessions ? "收起会话" : "查看会话"} · {planet.total}
+          </T>
+          <Icon name={sessions ? "down" : "right"} color={ink.trace} />
+        </View>
+      </TowerLine>
+      {sessions && (
+        <ProjectSessions project={planet.project} names={names} open={open} />
+      )}
     </View>
   );
 }
@@ -857,22 +741,26 @@ export function FleetChart({
   hosts,
   accounts,
   names,
-  now,
+  open,
+  fuel,
 }: {
   map: FleetMap;
   hosts: readonly Pick<Host, "serverId" | "label" | "status">[];
   accounts: readonly QuotaAccount[];
   names: ReadonlyMap<string, string>;
-  now: number;
+  open: (agent: A) => void;
+  fuel: (key: string) => void;
 }) {
   const ink = useInk();
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
   const [width, measure] = useState(0);
   const [focus, choose] = useState<MapFocus>(null);
+  const [preference, setExpanded] = useState<boolean>();
+  const expanded = preference ?? hosts.length > 1;
   const beside = width >= 720 * Math.max(1, fontScale);
   const size = Math.floor(
-    beside ? Math.min(540, width * 0.56) : Math.min(width, 480),
+    beside ? Math.min(460, width * 0.51) : Math.min(width, 480),
   );
   const station =
     focus?.kind === "host"
@@ -891,13 +779,20 @@ export function FleetChart({
       station={station}
       map={map}
       accounts={accounts}
-      now={now}
+      fuel={fuel}
       choose={choose}
     />
   ) : planet ? (
-    <ProjectReadout planet={planet} map={map} names={names} choose={choose} />
+    <ProjectReadout
+      key={planet.key}
+      open={open}
+      planet={planet}
+      map={map}
+      names={names}
+      choose={choose}
+    />
   ) : (
-    <FleetReadout map={map} hosts={hosts} accounts={accounts} choose={choose} />
+    <FleetReadout map={map} hosts={hosts} choose={choose} />
   );
   const overflow = [
     map.hiddenHosts && map.hiddenHosts + " 台主机",
@@ -922,38 +817,45 @@ export function FleetChart({
               {map.planets.length + map.hiddenProjects} 个项目
             </T>
           </View>
-          <View style={{ ...row, gap: 5 }}>
-            <Dot color={ink.tones.待回答} />
-            <T tabular size={sizes.control} color={ink.soft}>
-              {map.total} 个会话
-            </T>
-          </View>
         </View>
+        <Tool
+          label={expanded ? "收起舰队星图" : "展开舰队星图"}
+          icon={expanded ? "down" : "right"}
+          caption={expanded ? "收起" : "展开"}
+          expanded={expanded}
+          on={() => setExpanded(!expanded)}
+        />
       </Heading>
-      {!!overflow && (
-        <T size={sizes.secondary} lines={2} color={ink.soft}>
-          图外 · {overflow}
-        </T>
+      {expanded && (
+        <>
+          {!!overflow && (
+            <T size={sizes.secondary} lines={2} color={ink.soft}>
+              图外 · {overflow}
+            </T>
+          )}
+          <View
+            onLayout={(event) => measure(event.nativeEvent.layout.width)}
+            style={{
+              flexDirection: beside ? "row" : "column",
+              alignItems: beside ? "flex-start" : "center",
+              gap: 16,
+            }}
+          >
+            {size > 0 && (
+              <Sky map={map} size={size} focus={focus} choose={choose} />
+            )}
+            <View
+              style={
+                beside
+                  ? { flex: 1, minWidth: 0 }
+                  : { width: "100%", minWidth: 0 }
+              }
+            >
+              {readout}
+            </View>
+          </View>
+        </>
       )}
-      <View
-        onLayout={(event) => measure(event.nativeEvent.layout.width)}
-        style={{
-          flexDirection: beside ? "row" : "column",
-          alignItems: beside ? "flex-start" : "center",
-          gap: 16,
-        }}
-      >
-        {size > 0 && (
-          <Sky map={map} size={size} focus={focus} choose={choose} />
-        )}
-        <View
-          style={
-            beside ? { flex: 1, minWidth: 0 } : { width: "100%", minWidth: 0 }
-          }
-        >
-          {readout}
-        </View>
-      </View>
     </Card>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useState, type ReactNode } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { ProviderIcon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ActionRow } from "./action-row";
 import { deckPlan } from "./fuel-art";
 import { FuelGauge } from "./fuel-gauge";
 import { useFuelControls, type FuelDisplay } from "./fuel-scope";
@@ -639,7 +640,18 @@ function ContextBay({
   const [focused, focus] = useState<string>();
   const [list, expand] = useState(false);
   const [limit, more] = useState(10);
-  const room = Math.max(1, Math.floor((width - 38 + 3) / barPitch));
+  // Leave room for both threshold labels and the number of hidden bars.
+  const { fontScale } = useWindowDimensions();
+  const capacity = Math.floor((width - 26) / barPitch);
+  const moreWidth =
+    (1 + String(loads.length).length) *
+    sizes.secondary *
+    0.75 *
+    Math.max(1, fontScale);
+  const room =
+    loads.length <= capacity
+      ? capacity
+      : Math.max(1, Math.floor((width - 26 - moreWidth) / barPitch));
   const bars = loads.slice(0, room);
   const rest = loads.length - bars.length;
   const full = loads.filter(({ load }) => load >= crowded).length;
@@ -902,6 +914,7 @@ function Part({
 function TokenMix({ fleet }: { fleet: FleetUsage }) {
   const ink = useInk();
   const sizes = useSizes();
+  const [details, toggle] = useState(false);
   const fresh = Math.max(0, fleet.prompt - fleet.cached);
   const parts = [
     { name: "缓存命中", value: fleet.cached, color: ink.tokens.cached },
@@ -911,77 +924,84 @@ function TokenMix({ fleet }: { fleet: FleetUsage }) {
   const total = fleet.prompt + fleet.output;
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ ...row, gap: 8 }}>
+      <ActionRow
+        label={(details ? "收起" : "展开") + "最近一轮 token"}
+        on={() => toggle(!details)}
+        expanded={details}
+      >
         <T bold size={sizes.title} color={ink.paper}>
           最近一轮 token
         </T>
-        <T flex tabular size={sizes.secondary} color={ink.soft}>
+        <T flex tabular lines={2} size={sizes.secondary} color={ink.soft}>
           {fleet.metered ? fleet.metered + " 个会话" : ""}
         </T>
-      </View>
-      {fleet.metered ? (
-        <>
-          <View style={{ ...row, alignItems: "flex-end", gap: 10 }}>
-            <Text
-              allowFontScaling={false}
+        <Icon name={details ? "down" : "right"} color={ink.trace} />
+      </ActionRow>
+      {details &&
+        (fleet.metered ? (
+          <>
+            <View style={{ ...row, alignItems: "flex-end", gap: 10 }}>
+              <Text
+                allowFontScaling={false}
+                style={{
+                  color: ink.paper,
+                  fontSize: 26,
+                  lineHeight: 30,
+                  fontWeight: "800",
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {compact(total)}
+              </Text>
+              {fleet.hit !== undefined && (
+                <T flex tabular lines={2} size={sizes.control} color={ink.soft}>
+                  缓存命中率 {Math.round(fleet.hit * 100)}%
+                </T>
+              )}
+            </View>
+            <View
               style={{
-                color: ink.paper,
-                fontSize: 26,
-                lineHeight: 30,
-                fontWeight: "800",
-                fontVariant: ["tabular-nums"],
+                flexDirection: "row",
+                height: 10,
+                gap: 2,
+                borderRadius: 5,
+                overflow: "hidden",
               }}
             >
-              {compact(total)}
-            </Text>
-            <View style={{ flex: 1, minWidth: 0, paddingBottom: 3 }}>
-              <T tabular size={sizes.secondary} color={ink.soft}>
-                {[
-                  fleet.hit === undefined
-                    ? ""
-                    : "缓存命中率 " + Math.round(fleet.hit * 100) + "%",
-                  fleet.priced ? "费用估算 " + money(fleet.cost) : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </T>
+              {parts.map(
+                ({ name, value, color }) =>
+                  value > 0 && (
+                    <View
+                      key={name}
+                      style={{
+                        flexGrow: value,
+                        flexBasis: 0,
+                        minWidth: 4,
+                        backgroundColor: color,
+                      }}
+                    />
+                  ),
+              )}
             </View>
-          </View>
-          <View
-            style={{
-              flexDirection: "row",
-              height: 10,
-              gap: 2,
-              borderRadius: 5,
-              overflow: "hidden",
-            }}
-          >
-            {parts.map(
-              ({ name, value, color }) =>
-                value > 0 && (
-                  <View
-                    key={name}
-                    style={{
-                      flexGrow: value,
-                      flexBasis: 0,
-                      minWidth: 4,
-                      backgroundColor: color,
-                    }}
-                  />
-                ),
+            <View
+              style={{ ...row, flexWrap: "wrap", columnGap: 12, rowGap: 2 }}
+            >
+              {parts.map((part) => (
+                <Part key={part.name} {...part} />
+              ))}
+            </View>
+            {!!fleet.priced && (
+              <T tabular lines={2} size={sizes.secondary} color={ink.soft}>
+                费用估算 {money(fleet.cost)} · 仅含 {fleet.priced}{" "}
+                个上报费用的会话
+              </T>
             )}
-          </View>
-          <View style={{ ...row, flexWrap: "wrap", columnGap: 12, rowGap: 2 }}>
-            {parts.map((part) => (
-              <Part key={part.name} {...part} />
-            ))}
-          </View>
-        </>
-      ) : (
-        <T lines={2} size={sizes.control} color={ink.soft}>
-          暂无 token 读数
-        </T>
-      )}
+          </>
+        ) : (
+          <T lines={2} size={sizes.control} color={ink.soft}>
+            暂无 token 读数
+          </T>
+        ))}
     </View>
   );
 }
@@ -1055,6 +1075,7 @@ export function FuelDeck({
         flex: plan.beside ? 1 : undefined,
         minWidth: 0,
         flexDirection: split ? "column" : "row",
+        alignItems: split ? "stretch" : "flex-start",
         gap: 12,
       }}
     >

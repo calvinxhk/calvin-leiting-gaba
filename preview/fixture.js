@@ -166,9 +166,12 @@ for (let i = 0; i < 6; i++)
       });
     }
   }
+const fleetScenario = new URLSearchParams(globalThis.location?.search).get(
+  "fleet",
+);
 // ?fleet=small mirrors a light day: four machines, a handful of sessions and
 // sibling repositories that share a leading word.
-if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
+if (fleetScenario === "small") {
   hosts = ["工作笔记本", "构建机", "Mac mini", "测试机"].map((label, i) => ({
     serverId: ["laptop", "linux", "mini", "test"][i],
     label,
@@ -275,6 +278,10 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
       });
     },
   );
+} else if (fleetScenario === "single") {
+  hosts = hosts.slice(0, 1);
+  ws = ws.filter((item) => item.ref.hostId === hosts[0].serverId);
+  agents = agents.filter((item) => item.ref.hostId === hosts[0].serverId);
 }
 const listeners = new Set(),
   subscribe = (f) => {
