@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import contribute from "../index.client";
 import { alertSettings } from "../shared/attention";
 import { PreviewRoot } from "./icons";
+import { Timeline, timelineHost } from "./timeline";
 import {
   useHosts,
   flip,
@@ -58,7 +59,8 @@ const themeColors = (theme, base) => ({
   foregroundMuted: theme.colors.mutedForeground,
   accent: theme.colors.accent,
 });
-const screens = {};
+const showTimeline = new URLSearchParams(location.search).has("timeline");
+const screens = { timeline: Timeline };
 // The plugin's rows in the host's own sidebar header and footer.
 const rows = { header: [], footer: [] };
 // The plugin's pills above a session's composer.
@@ -161,9 +163,7 @@ const cleanup = contribute({
     pills.push(item);
     return () => {};
   },
-  // Chat timelines live in Paseo itself, so the sample only accepts these.
-  addTimelineRenderer: () => () => {},
-  addTimelineTransformer: () => () => {},
+  ...timelineHost,
   addSidebarView: (v) => {
     sidebar = v.Component;
     return () => {};
@@ -175,7 +175,7 @@ const cleanup = contribute({
   openScreen: (p) => go(p.screenId, p.params),
 });
 function Demo() {
-  const [id, set] = useState("space"),
+  const [id, set] = useState(showTimeline ? "timeline" : "space"),
     [params, setParams] = useState({}),
     [dark, theme] = useState(true),
     [orbitTheme, setOrbitTheme] = useState(false),
@@ -341,6 +341,9 @@ function Demo() {
         <span>样例数据</span>
         <button onClick={() => go("side")}>侧边栏</button>
         <button onClick={() => go("space")}>塔台</button>
+        {showTimeline && (
+          <button onClick={() => go("timeline")}>会话样例</button>
+        )}
         <button onClick={() => theme(!dark)}>切换主题</button>
         <button
           aria-pressed={orbitTheme}
@@ -359,7 +362,15 @@ function Demo() {
         <button onClick={flip}>
           构建机{hosts[1].status === "online" ? "离线" : "上线"}
         </button>
-        <button onClick={change}>模拟进度</button>
+        <button
+          onClick={
+            Screen === Timeline
+              ? () => setParams({ complete: !params.complete })
+              : change
+          }
+        >
+          模拟进度
+        </button>
       </header>
       {opened && (
         <button
