@@ -30,6 +30,11 @@ const {
   createSession,
   workspacePath,
   createdAgent,
+  createWorkspace,
+  createdWorkspace,
+  branchFromTitle,
+  branchProblem,
+  workspaceProblem,
   loadModels,
   insertionSlot,
   reorderProject,
@@ -495,4 +500,110 @@ test("单机范围复用主机分支，各种排序的项目顺序和计数与�
       );
     }
   }
+});
+
+test("面板内新建工作区：名称由人填写，分支名合规，首条消息不参与命名", async () => {
+  // Names suggest a branch when they carry Latin letters or digits.
+  assert.equal(branchFromTitle("2.0"), "2.0");
+  assert.equal(branchFromTitle("Release 点点 1.0.9"), "release-1.0.9");
+  assert.equal(
+    branchFromTitle("  Feature/Payments..Retry  "),
+    "feature/payments.retry",
+  );
+  assert.equal(branchFromTitle("Café déjà vu"), "cafe-deja-vu");
+  assert.equal(branchFromTitle("点点发版"), "");
+  assert.equal(branchFromTitle("-.hidden/.dot."), "hidden/dot");
+  for (const ok of ["release/2.0", "calvin/diandian-2", "v2.0"])
+    assert.equal(branchProblem(ok), "", ok);
+  for (const bad of [
+    "",
+    "a b",
+    "a..b",
+    "-x",
+    "x/",
+    "x.lock",
+    "a//b",
+    "a/.b",
+    "a~1",
+    "@",
+  ])
+    assert.notEqual(branchProblem(bad), "", bad);
+
+  const [location] = projectLocations(ws.slice(0, 1));
+  assert.equal(location.worktrees, true);
+  const plain = projectLocations([{ ...ws[0], projectKind: "directory" }])[0];
+  assert.equal(plain.worktrees, false);
+  const draft = {
+    title: "  2.0  ",
+    mode: "worktree",
+    branch: "release/2.0",
+    base: "",
+  };
+  assert.equal(
+    workspaceProblem(location, { ...draft, title: " " }),
+    "请填写工作区名称",
+  );
+  assert.match(workspaceProblem(plain, draft), /不是 Git 仓库/);
+  assert.equal(workspaceProblem(plain, { ...draft, mode: "directory" }), "");
+
+  const calls = [];
+  const client = (hostId) => ({
+    workspaces: {
+      async create(request) {
+        calls.push({ hostId, request });
+        return { id: "wks-new" };
+      },
+    },
+  });
+  assert.equal(
+    await createWorkspace(location, draft, "key-1", client),
+    "wks-new",
+  );
+  // The title and branch are explicit, and no first prompt is sent, so the
+  // host has nothing to rename the workspace or its branch from.
+  assert.deepEqual(calls[0], {
+    hostId: dev,
+    request: {
+      idempotencyKey: "key-1",
+      title: "2.0",
+      source: {
+        kind: "worktree",
+        projectId: "Alpha",
+        cwd: "/same",
+        action: "branch-off",
+        branchName: "release/2.0",
+      },
+    },
+  });
+  await createWorkspace(
+    location,
+    { ...draft, base: " develop " },
+    "key-2",
+    client,
+  );
+  assert.equal(calls[1].request.source.refName, "develop");
+  await createWorkspace(
+    plain,
+    { ...draft, mode: "directory" },
+    "key-3",
+    client,
+  );
+  assert.deepEqual(calls[2].request.source, {
+    kind: "directory",
+    projectId: "Alpha",
+    path: "/same",
+  });
+  await assert.rejects(
+    createWorkspace(location, { ...draft, branch: "a b" }, "key-4", client),
+    /空格/,
+  );
+  assert.equal(calls.length, 3);
+
+  // The new workspace is matched on its host as well as its ID.
+  assert.equal(createdWorkspace(ws, lab, "a"), ws[1]);
+  assert.equal(
+    createdWorkspace([{ ...ws[1], pending: true }], lab, "a"),
+    undefined,
+  );
+  assert.equal(createdWorkspace(ws, lab, "b"), undefined);
 });

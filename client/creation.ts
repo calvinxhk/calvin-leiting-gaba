@@ -1,5 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { A, Host, W } from "./model";
+import { cleanTitle } from "./rename";
 
 type ClientForHost = typeof getPaseoClient;
 type Snapshot = Awaited<
@@ -9,6 +10,8 @@ export type ProjectLocation = {
   ref: NonNullable<W["project"]>;
   name: string;
   root: string;
+  // False only when the host says the project is not a git repository.
+  worktrees: boolean;
 };
 
 // Resolve against live snapshots each time. Never choose a different host or
@@ -87,6 +90,9 @@ export function projectLocations(workspaces: W[]) {
         ref,
         name: workspace.projectDisplayName,
         root: workspace.projectRootPath,
+        worktrees:
+          workspace.projectKind !== "non_git" &&
+          workspace.projectKind !== "directory",
       });
   }
   return [...locations.values()];
@@ -185,5 +191,97 @@ export function createdAgent(agents: A[], target: W, id: string) {
       agent.ref.hostId === target.ref.hostId &&
       agent.workspace.hostId === target.ref.hostId &&
       agent.workspace.id === target.ref.id,
+  );
+}
+
+// A workspace is a line of work that outlives its first session, like a
+// version, a module or a person's branch. The user names it here; the first
+// message of a session only ever names that session.
+export type WorkspaceDraft = {
+  title: string;
+  mode: "worktree" | "directory";
+  branch: string;
+  base: string;
+};
+
+// A branch name suggested from the workspace's name. Names with no Latin
+// letters or digits suggest nothing, and the user types the branch.
+export function branchFromTitle(title: string) {
+  return title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._/-]+/g, "-")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\.{2,}/g, ".")
+    .replace(/-{2,}/g, "-")
+    .replace(/(^|\/)[-.]+/g, "$1")
+    .replace(/[-./]+$/g, "")
+    .replace(/\.lock$/g, "")
+    .slice(0, 60)
+    .replace(/[-./]+$/g, "");
+}
+
+// The rules git applies to a branch name, said in the words the form uses.
+export function branchProblem(branch: string) {
+  const name = branch.trim();
+  if (!name) return "请填写新分支名";
+  if (/[\s~^:?*[\\\u0000-\u001f\u007f]/.test(name) || name.includes("@{"))
+    return "分支名不能含空格或 ~ ^ : ? * [ \\";
+  if (name === "@" || /^[-/]|\/$|\.$|\.lock$|\.\.|\/\/|(^|\/)\./.test(name))
+    return "分支名的开头、结尾或斜杠两侧不合规";
+  return "";
+}
+
+export function workspaceProblem(
+  location: ProjectLocation,
+  draft: WorkspaceDraft,
+) {
+  if (!cleanTitle(draft.title)) return "请填写工作区名称";
+  if (draft.mode === "directory") return location.root ? "" : "项目目录未知";
+  if (!location.worktrees) return "该项目不是 Git 仓库，只能使用项目目录";
+  return branchProblem(draft.branch);
+}
+
+// Creates the workspace on the project's own host. The explicit title and
+// branch keep Paseo from renaming either after the first session's prompt.
+export async function createWorkspace(
+  location: ProjectLocation,
+  draft: WorkspaceDraft,
+  requestKey: string,
+  clientForHost: ClientForHost,
+) {
+  const problem = workspaceProblem(location, draft);
+  if (problem) throw Error(problem);
+  const base = draft.base.trim();
+  const source =
+    draft.mode === "worktree"
+      ? {
+          kind: "worktree" as const,
+          projectId: location.ref.id,
+          ...(location.root ? { cwd: location.root } : {}),
+          action: "branch-off" as const,
+          branchName: draft.branch.trim(),
+          ...(base ? { refName: base } : {}),
+        }
+      : {
+          kind: "directory" as const,
+          projectId: location.ref.id,
+          path: location.root,
+        };
+  const workspace = await clientForHost(location.ref.hostId).workspaces.create({
+    idempotencyKey: requestKey,
+    title: cleanTitle(draft.title),
+    source,
+  });
+  return workspace.id;
+}
+
+export function createdWorkspace(workspaces: W[], hostId: string, id: string) {
+  return workspaces.find(
+    (workspace) =>
+      !workspace.pending &&
+      workspace.ref.hostId === hostId &&
+      workspace.ref.id === id,
   );
 }

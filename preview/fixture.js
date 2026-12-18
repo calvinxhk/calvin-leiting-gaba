@@ -105,6 +105,8 @@ for (let i = 0; i < 6; i++)
       pinnedAt: i ? null : "2026-10-12",
       indicatorLabel: "样例",
       kind: h && !shared ? "worktree" : "local_checkout",
+      // The data platform is a plain folder, so it cannot make worktrees.
+      projectKind: i === 5 ? "directory" : "git",
     });
     for (let j = 0; j < 1 + ((i * 2 + h + 3) % 5); j++) {
       const k = (i * 3 + h * 2 + j) % 10;
@@ -249,6 +251,7 @@ if (new URLSearchParams(globalThis.location?.search).get("fleet") === "small") {
           pinnedAt: null,
           indicatorLabel: "样例",
           kind: "local_checkout",
+          projectKind: "git",
         });
       if (!title) return;
       agents.push({
@@ -794,6 +797,50 @@ export function getPaseoClient(hostId) {
       },
     },
     workspaces: {
+      // Adds the workspace to the in-memory list, the way a host reports one
+      // it has just made. A repeated request key returns the same workspace.
+      async create({ idempotencyKey, title, source }) {
+        if (
+          !hosts.some(
+            (host) => host.serverId === hostId && host.status === "online",
+          )
+        )
+          throw Error("目标主机不可用");
+        const id = "made-" + idempotencyKey;
+        if (ws.some((item) => item.ref.hostId === hostId && item.ref.id === id))
+          return { id };
+        const sibling = ws.find(
+          (item) =>
+            item.project?.hostId === hostId &&
+            item.project?.id === source.projectId,
+        );
+        if (!sibling) throw Error("项目不存在");
+        if (source.kind === "worktree" && sibling.projectKind !== "git")
+          throw Error("该项目不能创建工作树");
+        const worktree = source.kind === "worktree";
+        // A host takes a moment to report the new workspace.
+        setTimeout(() => {
+          ws = [
+            ...ws,
+            {
+              ...sibling,
+              ref: ref("workspace", hostId, id),
+              title,
+              name: title,
+              directory: worktree
+                ? sibling.projectRootPath +
+                  "/.paseo/worktrees/" +
+                  source.branchName.replace(/\//g, "-")
+                : source.path,
+              branch: worktree ? source.branchName : sibling.branch,
+              pinnedAt: null,
+              kind: worktree ? "worktree" : "local_checkout",
+            },
+          ];
+          emit();
+        }, 300);
+        return { id };
+      },
       ref(id) {
         const workspace = ws.find(
           (item) => item.ref.hostId === hostId && item.ref.id === id,

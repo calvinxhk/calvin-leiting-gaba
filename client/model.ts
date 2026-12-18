@@ -138,6 +138,7 @@ export type W = Pick<
 > & {
   project?: PluginWorkspaceSnapshot["project"];
   kind?: PluginWorkspaceSnapshot["kind"];
+  projectKind?: PluginWorkspaceSnapshot["projectKind"];
   status?: PluginWorkspaceSnapshot["status"];
   indicator?: PluginWorkspaceSnapshot["indicator"];
   pending?: boolean;
