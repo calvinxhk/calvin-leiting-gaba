@@ -7,6 +7,7 @@ import { FleetChart } from "./fleet-chart";
 import { fleetMap } from "./fleet-map";
 import { briefLine, foresight, projectPulse, type Lead } from "./foresight";
 import { FuelDeck } from "./fuel";
+import { emptyReading, useFuelDisplay } from "./fuel-scope";
 import type { Nav } from "./list";
 import {
   stageCounts,
@@ -108,13 +109,22 @@ function LiveDeck({
   return <FuelDeck {...deck} fleet={fleet} />;
 }
 
-export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
+export function Space({
+  nav,
+  fuelEntry,
+  hostId,
+}: {
+  nav: Nav;
+  fuelEntry?: string;
+  hostId: string;
+}) {
   const sizes = useSizes();
   const colors = useColors();
   const ink = useInk();
   const { fontScale } = useWindowDimensions();
   const { hosts, view, prefs } = useData();
   const quota = useQuota();
+  const display = useFuelDisplay(quota.hosts, hostId);
   const [width, resize] = useState(0);
   const [minute, tick] = useState(0);
   useEffect(() => {
@@ -166,16 +176,15 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
     if (fuelEntry) jump("deck");
   }, [fuelEntry]);
   const cfg = prefs.status === "ready" ? prefs.values : null;
-  // The tower always looks across every online host. Narrowing to one host
-  // is the sidebar's job.
+  // Project and session counts cover the whole fleet, even with fuel filters.
   const root = useMemo(
     () => (view && cfg ? visibleRoot(view.all, cfg) : undefined),
     [view, cfg],
   );
   const now = useMemo(() => Date.now(), [minute, root, quota.hosts]);
   const accounts = useMemo(
-    () => quotaAccounts(quota.hosts, "", now),
-    [quota.hosts, now],
+    () => quotaAccounts(display.reports, "", now),
+    [display.reports, now],
   );
   const sessions = useMemo(() => (root ? tasks(root) : []), [root]);
   const pulse = useMemo(
@@ -198,7 +207,6 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
       </Panel>
     );
   const { online } = view;
-  const reports = [...quota.hosts.values()];
   const deck = (
     <View
       onLayout={(event) => {
@@ -219,12 +227,12 @@ export function Space({ nav, fuelEntry }: { nav: Nav; fuelEntry?: string }) {
           <LiveDeck
             focus={focus}
             accounts={accounts}
+            display={display}
             sessions={sessions}
             names={names}
             now={now}
             titled
-            loading={!reports.length && !!online}
-            failed={reports.some((report) => report.failed)}
+            emptyText={accounts.length ? "" : emptyReading(display, hosts)}
             refresh={quota.refresh}
             open={(key) => {
               const session = sessions.find((item) => item.key === key)?.a;

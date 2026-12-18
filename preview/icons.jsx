@@ -179,7 +179,12 @@ export function SidebarRow({ icon, label, onPress, active, trailing }) {
         {Glyph && <Glyph size={15} color="currentColor" />}
         {label}
       </button>
-      {trailing}
+      {/* Paseo wraps the trailing slot in a separate, auto-sized target. */}
+      {trailing && (
+        <div style={{ display: "flex", alignItems: "center", paddingRight: 8 }}>
+          {trailing}
+        </div>
+      )}
     </div>
   );
 }

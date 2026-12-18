@@ -1,5 +1,5 @@
 import React, { useState, type ReactNode } from "react";
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 import { row, useColors, useSizes, keyboardFocus } from "./ui";
 import { tooltip } from "./icons";
 
@@ -13,6 +13,7 @@ export function ActionRow({
   fill = false,
   expanded,
   checked,
+  checkRole = "radio",
 }: {
   label: string;
   on: () => void;
@@ -21,17 +22,35 @@ export function ActionRow({
   disabled?: boolean;
   fill?: boolean;
   expanded?: boolean;
-  // Set for one option of a group; the row then reads as a radio button.
+  // A single choice uses radio buttons, multiple choices use checkboxes.
   checked?: boolean;
+  checkRole?: "radio" | "checkbox";
 }) {
   const colors = useColors();
   const sizes = useSizes();
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
+  // React Native Web activates a checkbox on Enter but reserves Space for
+  // button roles. Keep focus on this row while toggling with either key.
+  const keyboard =
+    Platform.OS === "web" && checkRole === "checkbox" && checked !== undefined
+      ? {
+          onKeyDown(event: {
+            key: string;
+            repeat: boolean;
+            preventDefault(): void;
+          }) {
+            if (event.key !== " " && event.key !== "Spacebar") return;
+            event.preventDefault();
+            if (!disabled && !event.repeat) on();
+          },
+        }
+      : {};
   return (
     <Pressable
+      {...keyboard}
       ref={tooltip(label)}
-      accessibilityRole={checked === undefined ? "button" : "radio"}
+      accessibilityRole={checked === undefined ? "button" : checkRole}
       accessibilityLabel={label}
       accessibilityState={{ selected, disabled, expanded, checked }}
       aria-checked={checked}

@@ -3,8 +3,10 @@ import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { ProviderIcon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { deckPlan } from "./fuel-art";
 import { FuelGauge } from "./fuel-gauge";
+import { useFuelControls, type FuelDisplay } from "./fuel-scope";
 import { Icon, Tool, tooltip } from "./icons";
 import {
+  accountLabel,
   compact,
   contextLoad,
   crowded,
@@ -284,6 +286,90 @@ function BalanceLine({ balance, now }: { balance: Balance; now: number }) {
   );
 }
 
+function AccountHeading({ account }: { account: QuotaAccount }) {
+  const sizes = useSizes();
+  const ink = useInk();
+  const [expanded, expand] = useState(false);
+  const [focused, focus] = useState(false);
+  const name = accountLabel(account.name);
+  const plan = planLabel(account.plan);
+  const details =
+    plan.toLowerCase() !== account.plan.toLowerCase() || plan.length > 10;
+  const tag = (
+    <View
+      style={{
+        ...row,
+        gap: 3,
+        minWidth: 0,
+        maxWidth: "100%",
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: focused ? ink.trace : ink.chipEdge,
+        backgroundColor: ink.chip,
+      }}
+    >
+      <T size={sizes.secondary} color={ink.paper}>
+        {plan}
+      </T>
+      {details && <Icon name={expanded ? "up" : "down"} color={ink.soft} />}
+    </View>
+  );
+  return (
+    <View style={{ gap: 3, minWidth: 0 }}>
+      <View style={{ ...row, gap: 6, minWidth: 0 }}>
+        <ProviderIcon
+          provider={account.provider}
+          hostId={account.hosts[0]}
+          size={16}
+          color={ink.paper}
+        />
+        <T bold flex lines={2} size={sizes.title} color={ink.paper}>
+          {name.provider}
+        </T>
+        {!!plan &&
+          (details ? (
+            <Pressable
+              ref={tooltip(account.plan)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                (expanded ? "收起" : "查看") + "完整套餐名 " + plan
+              }
+              accessibilityState={{ expanded }}
+              aria-expanded={expanded}
+              onFocus={() => focus(keyboardFocus())}
+              onBlur={() => focus(false)}
+              onPress={() => expand(!expanded)}
+              style={{
+                minHeight: sizes.hit,
+                minWidth: sizes.hit,
+                maxWidth: "55%",
+                justifyContent: "center",
+                alignItems: "flex-end",
+                cursor: "pointer",
+              }}
+            >
+              {tag}
+            </Pressable>
+          ) : (
+            <View style={{ maxWidth: "55%" }}>{tag}</View>
+          ))}
+      </View>
+      {expanded && (
+        <T selectable lines={0} size={sizes.control} color={ink.paper}>
+          {account.plan}
+        </T>
+      )}
+      {!!name.account && (
+        <T selectable lines={0} size={sizes.control} color={ink.paper}>
+          {name.account}
+        </T>
+      )}
+    </View>
+  );
+}
+
 function Account({
   account,
   names,
@@ -331,34 +417,7 @@ function Account({
       alarm={shown?.tone === "danger" && !hasBackupCredits(account)}
     >
       <View style={{ gap: 3 }}>
-        <View style={{ ...row, gap: 6 }}>
-          <ProviderIcon
-            provider={account.provider}
-            hostId={account.hosts[0]}
-            size={16}
-            color={ink.paper}
-          />
-          <T bold flex lines={2} size={sizes.title} color={ink.paper}>
-            {account.name}
-          </T>
-          {!!account.plan && (
-            <View
-              style={{
-                maxWidth: "48%",
-                paddingHorizontal: 6,
-                paddingVertical: 1,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: ink.chipEdge,
-                backgroundColor: ink.chip,
-              }}
-            >
-              <T lines={2} size={sizes.secondary} color={ink.paper}>
-                {planLabel(account.plan)}
-              </T>
-            </View>
-          )}
-        </View>
+        <AccountHeading account={account} />
         <View style={{ ...row, gap: 5 }}>
           <Icon name="host" color={ink.soft} />
           <T flex size={sizes.secondary} color={ink.soft} lines={2}>
@@ -928,6 +987,7 @@ function TokenMix({ fleet }: { fleet: FleetUsage }) {
 }
 
 export type Deck = {
+  display: FuelDisplay;
   focus?: FocusPlan;
   accounts: QuotaAccount[];
   fleet: FleetUsage;
@@ -935,9 +995,7 @@ export type Deck = {
   now: number;
   // A sheet already carries the deck's name.
   titled: boolean;
-  // No host has answered a quota request yet, or the last one failed.
-  loading: boolean;
-  failed: boolean;
+  emptyText: string;
   refresh: () => void;
   open: (key: string) => void;
 };
@@ -949,14 +1007,14 @@ function updated(accounts: QuotaAccount[], now: number) {
 }
 
 export function FuelDeck({
+  display,
   focus,
   accounts,
   fleet,
   names,
   now,
   titled,
-  loading,
-  failed,
+  emptyText,
   refresh,
   open,
 }: Deck) {
@@ -964,6 +1022,7 @@ export function FuelDeck({
   const sizes = useSizes();
   const [width, measure] = useState(0);
   const { tanks, rest, control, byReset } = usePlans(accounts, "", focus);
+  const scope = useFuelControls(display, names);
   const plan = deckPlan(width, tanks.length);
   const cluster = !!tanks.length && (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
@@ -1023,22 +1082,22 @@ export function FuelDeck({
         <T flex tabular size={sizes.secondary} color={ink.soft}>
           {["剩余燃料", updated(tanks, now)].filter(Boolean).join(" · ")}
         </T>
-        {width >= 540 && control}
+        {width >= 600 && control}
+        {width >= 600 && scope.button}
         <Tool icon="rotateRight" label="刷新燃料" on={refresh} />
       </View>
-      {width < 540 && control && (
-        <View style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
+      {width < 600 && (
+        <View style={{ ...wrap, justifyContent: "space-between" }}>
           {control}
+          {scope.button}
         </View>
       )}
+      {scope.summary}
+      {scope.panel}
       {!accounts.length && (
         <Plate>
           <T lines={3} size={sizes.control} color={ink.soft}>
-            {loading
-              ? "正在读取燃料…"
-              : failed
-                ? "燃料读取失败"
-                : "暂无燃料读数"}
+            {emptyText}
           </T>
         </Plate>
       )}
@@ -1156,36 +1215,47 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
 // then every plan, then the way to the full deck.
 export function FuelBrief({
   accounts,
+  display,
   names,
   now,
   session,
   provider = "",
-  loading,
+  emptyText,
   refresh,
   tower,
 }: {
   accounts: QuotaAccount[];
+  display?: FuelDisplay;
   names: ReadonlyMap<string, string>;
   now: number;
   session?: Usage;
   provider?: string;
-  loading: boolean;
+  emptyText: string;
   refresh: () => void;
   tower: () => void;
 }) {
   const ink = useInk();
   const sizes = useSizes();
   const { tanks, rest, control, byReset } = usePlans(accounts, provider);
+  const list = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scope = useFuelControls(display, names, () =>
+    list.current?.scrollTo({ y: 0, animated: false }),
+  );
   // Paseo caps the entire desktop surface at 440, including its own
   // padding. On a short screen leave room for the anchor and sheet header.
-  const { height } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
+  const [room, measure] = useState(0);
+  // A popover can be much narrower than the current window. Keep both
+  // sort labels readable and give the tower link priority over its timestamp.
+  const compactBar = room > 0 && room < 12 * sizes.control * fontScale + 80;
+  const stackControls = compactBar && !!(control || scope.summary);
   const maxHeight = Math.min(408, Math.max(120, height - 152));
   return (
     <View
       style={{
         gap: 10,
-        padding: sizes.finger ? 0 : 12,
-        width: sizes.finger ? undefined : 344,
+        padding: sizes.finger ? 8 : 12,
+        width: sizes.finger ? Math.min(width - 16, 390) : 344,
         maxWidth: "100%",
         maxHeight,
         minHeight: 0,
@@ -1193,12 +1263,24 @@ export function FuelBrief({
       }}
     >
       <ScrollView
+        ref={list}
         testID="quota-list"
         style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
         contentContainerStyle={{ gap: 10, paddingBottom: 2 }}
       >
         {session && <SessionCard usage={session} provider={provider} />}
-        {control}
+        {display ? (
+          <View style={stackControls ? { gap: 6 } : row}>
+            <View style={stackControls ? undefined : { flex: 1, minWidth: 0 }}>
+              {control || scope.summary}
+            </View>
+            {scope.button}
+          </View>
+        ) : (
+          control
+        )}
+        {!!control && scope.summary}
+        {scope.panel}
         {tanks.map((account) => (
           <Account
             key={account.key}
@@ -1211,7 +1293,7 @@ export function FuelBrief({
         ))}
         {!accounts.length && (
           <T lines={3} size={sizes.control} color={ink.soft}>
-            {loading ? "正在读取燃料…" : "暂无燃料读数"}
+            {emptyText}
           </T>
         )}
         <Unavailable
@@ -1221,12 +1303,18 @@ export function FuelBrief({
           only={!tanks.length}
         />
       </ScrollView>
-      <View testID="quota-actions" style={{ ...row, gap: 8, flexShrink: 0 }}>
+      <View
+        testID="quota-actions"
+        onLayout={(event) => measure(event.nativeEvent.layout.width)}
+        style={{ ...row, gap: 8, flexShrink: 0 }}
+      >
         <Button fill small label="在塔台查看燃料舱" on={tower} />
         <Tool icon="rotateRight" label="刷新燃料" on={refresh} />
-        <T tabular size={sizes.secondary} color={ink.soft}>
-          {updated(tanks, now)}
-        </T>
+        {!compactBar && (
+          <T tabular size={sizes.secondary} color={ink.soft}>
+            {updated(tanks, now)}
+          </T>
+        )}
       </View>
     </View>
   );

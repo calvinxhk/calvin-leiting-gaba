@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, useWindowDimensions } from "react-native";
 import type {
   PluginComposerPillItemProps,
   PluginComposerPillPopoverProps,
@@ -13,7 +13,8 @@ import { panelPalette } from "./contrast";
 import { useData, useQuota, useUsage } from "./data";
 import { sizesFor } from "./design";
 import { FuelBrief } from "./fuel";
-import { Icon } from "./icons";
+import { emptyReading, useFuelDisplay } from "./fuel-scope";
+import { Icon, tooltip } from "./icons";
 import { MiniGauge } from "./fuel-gauge";
 import {
   compact,
@@ -65,19 +66,23 @@ function useNow(snapshot: object) {
 
 function Brief({
   scope,
+  hostId,
   agentId,
   provider,
   close,
   openScreen,
 }: {
-  // One host's plans, or every host's when empty.
+  // The composer follows its session. The sidebar follows the saved scope.
   scope: string;
+  hostId?: string;
   agentId?: string;
   provider?: string;
   close: () => void;
   openScreen: PluginPopoverProps["openScreen"];
 }) {
   const quota = useQuota();
+  const display = useFuelDisplay(quota.hosts, hostId);
+  const reports = scope ? quota.hosts : display.reports;
   const usage = useUsage();
   const { hosts } = useData();
   const now = useNow(quota.hosts);
@@ -86,17 +91,18 @@ function Brief({
     [hosts],
   );
   const accounts = useMemo(
-    () => quotaAccounts(quota.hosts, scope, now),
-    [quota.hosts, scope, now],
+    () => quotaAccounts(reports, scope, now),
+    [reports, scope, now],
   );
   return (
     <FuelBrief
       accounts={accounts}
+      display={scope ? undefined : display}
       names={names}
       now={now}
       session={agentId ? usage.get(scope)?.get(agentId) : undefined}
       provider={provider}
-      loading={!quota.hosts.size}
+      emptyText={accounts.length ? "" : emptyReading(display, hosts, scope)}
       refresh={quota.refresh}
       tower={() => {
         // A second visit can target the same mounted tower.
@@ -110,36 +116,57 @@ function Brief({
 function QuotaPopover(props: PluginPopoverProps) {
   return (
     <Frame host={props}>
-      <Brief scope="" close={props.close} openScreen={props.openScreen} />
+      <Brief
+        scope=""
+        hostId={props.host.id}
+        close={props.close}
+        openScreen={props.openScreen}
+      />
     </Frame>
   );
 }
 
 function Figure({
   name,
+  period,
   value,
   extra,
   tone,
   open,
+  width,
 }: {
+  width: number;
   open: () => void;
   name: string;
+  period?: string;
   value: string;
   extra?: string;
   tone: Tone;
 }) {
   const ink = useInk();
   const sizes = useSizes();
-  const stack = sizes.finger && !!extra;
+  const { fontScale } = useWindowDimensions();
+  // Paseo wraps trailing content in its own auto-sized press target. A
+  // percentage of that target shrinks the figure a second time. Reserve
+  // the icon and 燃料 label from the measured width of the entire row.
+  const room = Math.max(80, (width || 260) - (sizes.finger ? 94 : 86));
+  // Drop secondary detail before shortening the provider or the reserve.
+  // The accessible name and hover title always contain the full reading.
+  const units = room / (sizes.secondary * fontScale);
+  const shownPeriod =
+    units < 10 ? "" : units < 12 ? period?.replace(" 小时", "h") : period;
+  const shownValue = units < 13 ? value.split(" / ")[0] : value;
   const label =
-    [name, value].filter(Boolean).join(" ") + (extra ? " · " + extra : "");
+    [name, period, value].filter(Boolean).join(" ") +
+    (extra ? " · " + extra : "");
   return (
     <Pressable
+      ref={tooltip(label)}
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={open}
       style={{
-        maxWidth: stack ? 186 : "70%",
+        maxWidth: room,
         minHeight: sizes.hit,
         cursor: "pointer",
         justifyContent: "center",
@@ -147,36 +174,42 @@ function Figure({
         marginRight: 6,
       }}
     >
-      <View style={{ ...row, maxWidth: "100%", gap: 5 }}>
-        {!!name && (
-          <T size={sizes.secondary} color={ink.soft}>
-            {name}
-          </T>
-        )}
-        <T
-          lines={stack ? 1 : 2}
-          tabular
-          bold
-          size={sizes.control}
-          color={tone === "ok" ? ink.paper : ink.fuel[tone]}
-        >
-          {value}
-          {extra && !stack && (
-            <T bold tabular size={sizes.control} color={ink.trace}>
-              {" "}
-              · {extra}
+      <View
+        style={{
+          ...row,
+          flexWrap: "wrap",
+          maxWidth: room,
+          justifyContent: "flex-end",
+          columnGap: 6,
+          rowGap: 0,
+        }}
+      >
+        <View style={{ ...row, maxWidth: room, gap: 5 }}>
+          {!!name && (
+            <T size={sizes.secondary} color={ink.soft}>
+              {[name, shownPeriod].filter(Boolean).join(" ")}
             </T>
           )}
-        </T>
-      </View>
-      {stack && (
-        <View style={{ ...row, gap: 4 }}>
-          <Icon name="credits" color={ink.trace} />
-          <T bold tabular size={sizes.control} color={ink.trace}>
-            {extra}
-          </T>
+          <View style={{ flexShrink: 0, maxWidth: room }}>
+            <T
+              tabular
+              bold
+              size={sizes.control}
+              color={tone === "ok" ? ink.paper : ink.fuel[tone]}
+            >
+              {shownValue}
+            </T>
+          </View>
         </View>
-      )}
+        {!!extra && (
+          <View style={{ ...row, maxWidth: room, gap: 4 }}>
+            <Icon name="credits" color={ink.trace} />
+            <T bold tabular size={sizes.control} color={ink.trace}>
+              {extra}
+            </T>
+          </View>
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -188,11 +221,13 @@ function PoolIcon() {
 // Offer the plan with the largest usable reserve. Even if every login has
 // expired, keep a way to inspect the failure and refresh the report.
 export function FuelRow(props: PluginSidebarItemProps) {
+  const [width, measure] = useState(0);
   const quota = useQuota();
+  const display = useFuelDisplay(quota.hosts);
   const now = useNow(quota.hosts);
   const accounts = useMemo(
-    () => quotaAccounts(quota.hosts, "", now),
-    [quota.hosts, now],
+    () => quotaAccounts(display.reports, "", now),
+    [display.reports, now],
   );
   const first = headline(accounts);
   const used = first?.window.used;
@@ -215,38 +250,50 @@ export function FuelRow(props: PluginSidebarItemProps) {
       },
     [used, tone, balance],
   );
-  if (!accounts.length) return null;
+  // Keep the picker reachable even if the only selected host goes offline.
+  if (
+    !accounts.length &&
+    !display.filtered &&
+    (display.prefs.status === "ready" || display.prefs.status === "loading")
+  )
+    return null;
   return (
     <Frame host={props}>
-      <SidebarRow
-        icon={Gauge}
-        label="燃料"
-        onPress={open}
-        trailing={
-          <Figure
-            open={open}
-            name={
-              first
-                ? shortProvider(first.account) + " " + first.window.name
-                : available
-                  ? shortProvider(available.account)
-                  : ""
-            }
-            extra={credits?.value}
-            value={
-              first
-                ? "剩余 " + remaining(used)
-                : (balance?.text ??
-                  (accounts.every((a) => a.problem)
-                    ? "暂不可用"
-                    : accounts.every((a) => a.problem || depleted(a))
-                      ? "已用尽"
-                      : "部分待更新"))
-            }
-            tone={tone}
-          />
-        }
-      />
+      <View onLayout={(event) => measure(event.nativeEvent.layout.width)}>
+        <SidebarRow
+          icon={Gauge}
+          label="燃料"
+          onPress={open}
+          trailing={
+            <Figure
+              width={width}
+              open={open}
+              period={first?.window.name}
+              name={
+                first
+                  ? shortProvider(first.account)
+                  : available
+                    ? shortProvider(available.account)
+                    : ""
+              }
+              extra={credits?.value}
+              value={
+                first
+                  ? "剩余 " + remaining(used)
+                  : (balance?.text ??
+                    (!accounts.length
+                      ? "暂无读数"
+                      : accounts.every((a) => a.problem)
+                        ? "暂不可用"
+                        : accounts.every((a) => a.problem || depleted(a))
+                          ? "已用尽"
+                          : "部分待更新"))
+              }
+              tone={tone}
+            />
+          }
+        />
+      </View>
     </Frame>
   );
 }

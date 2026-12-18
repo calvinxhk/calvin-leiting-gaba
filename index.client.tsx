@@ -142,7 +142,11 @@ export default function contribute(client: PluginClientContext) {
       Component: (p) => (
         <OrbitColors host={p.theme.colors}>
           <Metrics.Provider value={metrics(p.layout)}>
-            <Space nav={screenNav(p)} fuelEntry={p.params?.fuel} />
+            <Space
+              nav={screenNav(p)}
+              fuelEntry={p.params?.fuel}
+              hostId={p.host.id}
+            />
           </Metrics.Provider>
         </OrbitColors>
       ),
