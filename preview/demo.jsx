@@ -3,7 +3,15 @@ import { createRoot } from "react-dom/client";
 import contribute from "../index.client";
 import { alertSettings } from "../shared/attention";
 import { PreviewRoot } from "./icons";
-import { useHosts, flip, change, ref, readDock } from "./fixture";
+import {
+  useHosts,
+  flip,
+  change,
+  ref,
+  readDock,
+  getPaseoClient,
+  workspaceOf,
+} from "./fixture";
 const colors = {
   surface0: "#0c111b",
   surface1: "#131e2c",
@@ -30,6 +38,26 @@ const day = {
   statusWarning: "#bd6100",
   statusDanger: "#c63232",
 };
+// The plugin's tabs, themes, header buttons, actions and keys, held the way
+// Paseo holds them so the sample page can show and run each one.
+const panels = {};
+const themes = [];
+const headerButtons = new Map();
+const actions = new Map();
+const keybindings = [];
+const commandItems = [];
+let openPanel;
+// Paseo's palette keys from a contributed theme.
+const themeColors = (theme, base) => ({
+  ...base,
+  surface0: theme.colors.background,
+  surface1: theme.colors.raised,
+  surface2: theme.colors.control,
+  border: theme.colors.border,
+  foreground: theme.colors.foreground,
+  foregroundMuted: theme.colors.mutedForeground,
+  accent: theme.colors.accent,
+});
 const screens = {};
 // The plugin's rows in the host's own sidebar header and footer.
 const rows = { header: [], footer: [] };
@@ -40,7 +68,42 @@ const brandRow = new URLSearchParams(location.search).get("row") !== "0";
 let sidebar, go;
 let voice;
 const cleanup = contribute({
-  paseo: { hosts: { list: async () => ({ self: { serverId: "mini" } }) } },
+  paseo: {
+    hosts: { list: async () => ({ self: { serverId: "mini" } }) },
+    workspaces: getPaseoClient("mini").workspaces,
+  },
+  workspaceLayout: (workspaceId) => ({
+    open: ({ panelId }) => openPanel(panelId, workspaceId),
+  }),
+  addTheme: (theme) => {
+    themes.push(theme);
+    return () => {};
+  },
+  addWorkspacePanel: (panel) => {
+    panels[panel.id] = panel;
+    return () => {};
+  },
+  addAction: (action) => {
+    actions.set(action.id, action);
+    return () => actions.delete(action.id);
+  },
+  addKeybinding: (binding) => {
+    keybindings.push(binding);
+    return () => {};
+  },
+  addCommandCenterItem: (item) => {
+    commandItems.push(item);
+    return () => {};
+  },
+  addHeaderButton: ({ id, workspaceId, button }) => {
+    const key = id + ":" + workspaceId;
+    headerButtons.set(key, button);
+    return {
+      update: (patch) =>
+        headerButtons.set(key, { ...headerButtons.get(key), ...patch }),
+      remove: () => headerButtons.delete(key),
+    };
+  },
   subscribe(_, input, receive) {
     voice = receive;
     return Object.assign(
@@ -112,6 +175,9 @@ function Demo() {
   const [id, set] = useState("space"),
     [params, setParams] = useState({}),
     [dark, theme] = useState(true),
+    [orbitTheme, setOrbitTheme] = useState(false),
+    [panel, showPanel] = useState(null),
+    [, refresh] = useState(0),
     [active, select] = useState({
       agent: ref("agent", "mini", "session4-1"),
       workspace: ref("workspace", "mini", "folder4"),
@@ -133,14 +199,71 @@ function Demo() {
   go = (key, next = {}) => {
     setParams(next);
     open("");
+    showPanel(null);
     if (key === "space") select({});
     set(key);
   };
+  openPanel = (panelId, workspaceId) => {
+    open("");
+    set("");
+    showPanel({ panelId, workspaceId });
+  };
+  // Header buttons arrive once the host lists its workspaces.
+  React.useEffect(() => {
+    const timer = setTimeout(() => refresh((n) => n + 1), 50);
+    return () => clearTimeout(timer);
+  }, []);
+  const activeWorkspace = active.workspace?.id ?? panel?.workspaceId;
+  const headerButton =
+    activeWorkspace && headerButtons.get("workline:" + activeWorkspace);
+  // Run an action the way Paseo does for its keys, with the command context
+  // of what is on screen.
+  const run = (actionId) => {
+    const action = actions.get(actionId);
+    if (!action?.run) return;
+    const base = { openScreen: (p) => go(p.screenId, p.params) };
+    if (action.context === "global") return action.run(base);
+    if (!activeWorkspace) return;
+    action.run({
+      ...base,
+      workspaceLayout: {
+        open: ({ panelId }) => openPanel(panelId, activeWorkspace),
+      },
+    });
+  };
+  React.useEffect(() => {
+    const press = (event) => {
+      for (const { action, combo } of keybindings) {
+        const parts = combo.split("+");
+        const key = parts.pop();
+        const mod = parts.includes("Mod");
+        if (
+          event.key.toUpperCase() === key.toUpperCase() &&
+          mod === (event.metaKey || event.ctrlKey) &&
+          parts.includes("Shift") === event.shiftKey
+        ) {
+          event.preventDefault();
+          run(action);
+        }
+      }
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  });
   const compact = width < 800;
   const Sidebar = sidebar,
     Screen = screens[id];
+  const orbit = themes.find(
+    (item) => item.appearance === (dark ? "dark" : "light"),
+  );
+  const hostColors =
+    orbitTheme && orbit
+      ? themeColors(orbit, dark ? colors : day)
+      : dark
+        ? colors
+        : day;
   const props = {
-    theme: { colors: dark ? colors : day },
+    theme: { colors: hostColors },
     layout: { compact, platform: "web" },
     host: { id: "mini", label: "Mac mini" },
   };
@@ -195,7 +318,9 @@ function Demo() {
       ? target
       : ref(kind, target.serverId, target.agentId || target.workspaceId);
     if (kind === "agent") readDock(selected);
-    select({ [kind]: selected });
+    // A session's tab sits inside its workspace, as in Paseo.
+    const workspace = kind === "agent" ? workspaceOf(selected) : undefined;
+    select(workspace ? { agent: selected, workspace } : { [kind]: selected });
   };
   return (
     <PreviewRoot
@@ -214,6 +339,20 @@ function Demo() {
         <button onClick={() => go("side")}>侧边栏</button>
         <button onClick={() => go("space")}>塔台</button>
         <button onClick={() => theme(!dark)}>切换主题</button>
+        <button
+          aria-pressed={orbitTheme}
+          onClick={() => setOrbitTheme(!orbitTheme)}
+        >
+          {orbit ? orbit.name : "星港主题"}
+        </button>
+        {headerButton && (
+          <button
+            aria-label={headerButton.title}
+            onClick={() => headerButton.behavior.onPress()}
+          >
+            工作线
+          </button>
+        )}
         <button onClick={flip}>
           构建机{hosts[1].status === "online" ? "离线" : "上线"}
         </button>
@@ -229,7 +368,7 @@ function Demo() {
         </button>
       )}
       <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        {(!compact || !Screen) && (
+        {(!compact || (!Screen && !panel)) && (
           <aside
             style={{
               display: "flex",
@@ -282,7 +421,36 @@ function Demo() {
             )}
           </aside>
         )}
-        {Screen && (
+        {panel && panels[panel.panelId] && (
+          <main
+            aria-label={"标签页 " + panels[panel.panelId].title}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {React.createElement(panels[panel.panelId].Component, {
+              ...props,
+              workspaceId: panel.workspaceId,
+              params: {},
+              revision: 0,
+              tab: {
+                id: "tab-" + panel.panelId,
+                setTitle: (title) => {
+                  document.title = title || "星港 ORBIT";
+                },
+                setModified() {},
+                setState() {},
+                state: undefined,
+              },
+              navigation: { openAgent: nav, openWorkspace: nav },
+              openScreen: (p) => go(p.screenId, p.params),
+            })}
+          </main>
+        )}
+        {Screen && !panel && (
           <main
             style={{
               display: "flex",

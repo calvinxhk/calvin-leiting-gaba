@@ -1,6 +1,7 @@
 import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import { watchAttention } from "./server/attention";
 import { createOutcomes } from "./server/outcomes";
+import { watchNaming } from "./server/naming";
 import { outcomes } from "./shared/outcomes";
 
 export default function contribute(server: PluginServerContext) {
@@ -14,5 +15,10 @@ export default function contribute(server: PluginServerContext) {
       }),
     ),
   );
-  return watchAttention(server);
+  const stopNaming = watchNaming(server);
+  const stopAttention = watchAttention(server);
+  return async () => {
+    stopNaming();
+    await stopAttention();
+  };
 }

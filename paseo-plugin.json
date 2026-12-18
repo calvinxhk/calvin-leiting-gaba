@@ -2,6 +2,9 @@
   "id": "calvin-leiting-gaba",
   "name": "星港 ORBIT",
   "icon": "client/orbit.png",
-  "description": "跨主机管理会话，接收靠港和待应答的通知与语音，查看靠港未读、剩余燃料、点数余额、舰队星图与 GitHub 成果",
-  "requirements": { "paseo": ">=0.20.2", "app": ">=0.20.2" }
+  "description": "跨主机管理会话，接收靠港和待应答的通知与语音；在主窗口提供工作线标签页、星港主题和快捷键，查看剩余燃料、舰队星图与 GitHub 成果",
+  "requirements": {
+    "paseo": ">=0.20.2",
+    "app": ">=0.20.2"
+  }
 }
