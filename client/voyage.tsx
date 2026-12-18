@@ -1,270 +1,22 @@
-import React, { memo, useEffect, useRef, useState } from "react";
-import {
-  Animated,
-  AppState,
-  Easing,
-  Platform,
-  Pressable,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon as Graphic } from "@getpaseo/plugin/client/ui";
 import {
   outcomes,
   periods,
   type ActivityCount,
+  type Report,
   type Outcomes,
   type Period,
 } from "../shared/outcomes";
 import { Icon, Tool } from "./icons";
 import { CardBoundary } from "./tower";
-import {
-  keyboardFocus,
-  row,
-  T,
-  useColors,
-  useInk,
-  useMotion,
-  useSizes,
-  wrap,
-} from "./ui";
-import {
-  beacon,
-  flightPoint,
-  metrics,
-  milestone,
-  routes,
-  sceneArt,
-  sceneHeight,
-  sceneWidth,
-  shuttle,
-  type Metric,
-} from "./voyage-art";
-
-const native = Platform.OS !== "web";
-const stops = Array.from({ length: 21 }, (_, i) => i / 20);
-const path = stops.map(flightPoint);
-const checkpoints = [0.25, 0.5, 0.75];
-
-// Keep the moving layers independent of the tower's session and usage feeds.
-const Flight = memo(function Flight({
-  metric,
-  progress,
-}: {
-  metric: Metric;
-  progress: number;
-}) {
-  const [width, resize] = useState(0);
-  const { dark } = useColors();
-  const motion = useMotion();
-  const [travel] = useState(() => new Animated.Value(0));
-  const [phase] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!motion) return;
-    const drift = Animated.loop(
-      Animated.timing(phase, {
-        toValue: 1,
-        duration: 6400,
-        easing: Easing.linear,
-        useNativeDriver: native,
-        isInteraction: false,
-      }),
-    );
-    drift.start();
-    return () => drift.stop();
-  }, [motion, phase]);
-  useEffect(() => {
-    if (!motion) return;
-    travel.setValue(0);
-    const launch = Animated.timing(travel, {
-      toValue: progress,
-      duration: 950 + progress * 950,
-      easing: Easing.inOut(Easing.cubic),
-      useNativeDriver: native,
-      isInteraction: false,
-    });
-    launch.start();
-    return () => launch.stop();
-  }, [metric, progress, motion, travel]);
-  const unit = width / sceneWidth;
-  const size = Math.max(45, unit * 74);
-  const point = flightPoint(progress);
-  const destination = routes[metric].planet;
-  const x = motion
-    ? travel.interpolate({
-        inputRange: stops,
-        outputRange: path.map((p) => p.x * unit),
-      })
-    : point.x * unit;
-  const y = motion
-    ? travel.interpolate({
-        inputRange: stops,
-        outputRange: path.map((p) => p.y * unit),
-      })
-    : point.y * unit;
-  const angle = motion
-    ? travel.interpolate({
-        inputRange: stops,
-        outputRange: path.map((p) => p.angle + "deg"),
-      })
-    : point.angle + "deg";
-  return (
-    <View
-      role="img"
-      aria-label={destination + "航线"}
-      testID="flight"
-      onLayout={(event) => resize(event.nativeEvent.layout.width)}
-      style={{
-        width: "100%",
-        aspectRatio: sceneWidth / sceneHeight,
-        overflow: "hidden",
-        borderRadius: 12,
-        backgroundColor: dark ? "#122443" : "#93BBEB",
-      }}
-    >
-      {!!width && (
-        <>
-          <View
-            style={{
-              position: "absolute",
-              top: -(width - sceneHeight * unit) / 2,
-              left: 0,
-            }}
-          >
-            <Graphic icon={sceneArt(dark, metric)} size={width} color="#fff" />
-          </View>
-          {motion && (
-            <>
-              <Animated.View
-                style={{
-                  position: "absolute",
-                  left: width * 0.63,
-                  top: 0,
-                  width: width * 0.12,
-                  height: 1.6,
-                  borderRadius: 2,
-                  backgroundColor: "#ffefd9",
-                  opacity: phase.interpolate({
-                    inputRange: [0, 0.11, 0.17, 0.29, 1],
-                    outputRange: [0, 0, 1, 0, 0],
-                  }),
-                  transform: [
-                    {
-                      translateX: phase.interpolate({
-                        inputRange: [0, 0.11, 0.29, 1],
-                        outputRange: [0, 0, -width * 0.31, -width * 0.31],
-                      }),
-                    },
-                    {
-                      translateY: phase.interpolate({
-                        inputRange: [0, 0.11, 0.29, 1],
-                        outputRange: [0, 0, unit * 88, unit * 88],
-                      }),
-                    },
-                    { rotate: "-25deg" },
-                  ],
-                }}
-              />
-              {[0.17, 0.32, 0.57, 0.73].map((left, index) => (
-                <Animated.View
-                  key={left}
-                  style={{
-                    position: "absolute",
-                    left: width * left,
-                    top: unit * [78, 22, 112, 39][index],
-                    width: 4,
-                    height: 4,
-                    borderRadius: 2,
-                    backgroundColor: "#fff9dd",
-                    opacity: phase.interpolate({
-                      inputRange: [0, 0.17, 0.39, 0.61, 0.85, 1],
-                      outputRange: Array.from({ length: 6 }, (_, i) =>
-                        (i + index) % 5 === 2 ? 1 : 0.08,
-                      ),
-                    }),
-                  }}
-                />
-              ))}
-            </>
-          )}
-          {checkpoints.map((waypoint) => {
-            if (progress < waypoint) return null;
-            const spot = flightPoint(waypoint);
-            const badge = Math.max(12, unit * 22);
-            return (
-              <Animated.View
-                key={waypoint}
-                testID="waypoint"
-                style={{
-                  position: "absolute",
-                  left: spot.x * unit - badge / 2,
-                  top: spot.y * unit - badge / 2,
-                  opacity: motion
-                    ? travel.interpolate({
-                        inputRange: [waypoint - 0.02, waypoint],
-                        outputRange: [0, 1],
-                        extrapolate: "clamp",
-                      })
-                    : 1,
-                  transform: motion
-                    ? [
-                        {
-                          scale: travel.interpolate({
-                            inputRange: [
-                              waypoint - 0.02,
-                              waypoint,
-                              waypoint + 0.07,
-                            ],
-                            outputRange: [0.2, 1.25, 1],
-                            extrapolate: "clamp",
-                          }),
-                        },
-                      ]
-                    : [],
-                }}
-              >
-                <Graphic icon={beacon} size={badge} color="#fff" />
-              </Animated.View>
-            );
-          })}
-          <Animated.View
-            testID="shuttle"
-            style={{
-              position: "absolute",
-              left: -size / 2,
-              top: -size / 2,
-              width: size,
-              height: size,
-              transform: [
-                { translateX: x },
-                { translateY: y },
-                { rotate: angle },
-              ],
-            }}
-          >
-            <Animated.View
-              style={{
-                transform: motion
-                  ? [
-                      {
-                        translateY: phase.interpolate({
-                          inputRange: [0, 0.25, 0.5, 0.75, 1],
-                          outputRange: [0, -2, 0, 2, 0],
-                        }),
-                      },
-                    ]
-                  : [],
-              }}
-            >
-              <Graphic icon={shuttle} size={size} color="#fff" />
-            </Animated.View>
-          </Animated.View>
-        </>
-      )}
-    </View>
-  );
-});
+import { keyboardFocus, row, T, useInk, useSizes, wrap } from "./ui";
+import { metrics, routes, type Metric } from "./voyage-art";
+import { VoyageChart } from "./voyage-chart";
+import { GitHubLink } from "./voyage-link";
+import { amount, periodLink } from "./voyage-model";
+import { TimingCard, WaitingCard } from "./voyage-stats";
 
 function Counter({
   metric,
@@ -291,9 +43,7 @@ function Counter({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={
-        route.name + " " + (count ?? "—") + " · " + route.planet
-      }
+      accessibilityLabel={route.name + " " + (count ?? "—") + " " + route.short}
       aria-expanded={selected}
       accessibilityState={{ expanded: selected, disabled: count === undefined }}
       onPress={select}
@@ -332,41 +82,40 @@ function Counter({
           <Icon name={selected ? "down" : "right"} color={ink.soft} />
         )}
       </View>
-      <T
-        tabular
-        bold
-        size={count !== undefined && count >= 100000 ? 19 : 24}
-        color={selected ? color : ink.paper}
-      >
-        {count?.toLocaleString("en-US") ?? "—"}
-      </T>
+      <View style={{ ...row, gap: 4, alignItems: "baseline" }}>
+        <T
+          tabular
+          bold
+          size={count !== undefined && count >= 100000 ? 19 : 24}
+          color={selected ? color : ink.paper}
+        >
+          {count?.toLocaleString("en-US") ?? "—"}
+        </T>
+        {count !== undefined && (
+          <T size={sizes.secondary} color={ink.soft}>
+            {route.short}
+          </T>
+        )}
+      </View>
     </Pressable>
   );
 }
 
-function Visibility({
-  activity,
-  metric,
+function Split({
+  parts,
+  unit,
+  label,
 }: {
-  activity: ActivityCount;
-  metric: Metric;
+  parts: { name: string; count: number; color: string }[];
+  unit: string;
+  label: string;
 }) {
-  const ink = useInk();
-  const sizes = useSizes();
-  const { breakdown, total } = activity;
-  if (!breakdown)
-    return (
-      <T lines={2} size={sizes.control} color={ink.soft}>
-        仓库分布暂不可用，请刷新重试
-      </T>
-    );
-  const parts = [
-    { name: "公开仓库", count: breakdown.public, color: ink.trace },
-    { name: "私有仓库", count: breakdown.private, color: ink.tones.本轮结束 },
-  ];
+  const ink = useInk(),
+    sizes = useSizes();
+  const total = parts.reduce((n, p) => n + p.count, 0);
   return (
-    <View role="group" aria-label="仓库分布" style={{ gap: 6 }}>
-      <View style={{ ...wrap, columnGap: 18, rowGap: 4 }}>
+    <View role="group" aria-label={label} style={{ gap: 6 }}>
+      <View style={{ ...wrap, columnGap: 16, rowGap: 4 }}>
         {parts.map(({ name, count, color }) => (
           <View key={name} style={{ ...row, gap: 5 }}>
             <View
@@ -378,7 +127,7 @@ function Visibility({
               }}
             />
             <T tabular bold color={ink.paper} size={sizes.control}>
-              {name} {count.toLocaleString("en-US")} {routes[metric].unit}
+              {name} {amount(count)} {unit}
             </T>
           </View>
         ))}
@@ -387,7 +136,7 @@ function Visibility({
         <View
           style={{
             flexDirection: "row",
-            height: 5,
+            height: 6,
             borderRadius: 4,
             overflow: "hidden",
           }}
@@ -411,22 +160,134 @@ function Visibility({
   );
 }
 
+function Detail({
+  report,
+  activity,
+  days,
+  metric,
+  close,
+  wide,
+}: {
+  report: Report;
+  activity: ActivityCount;
+  days: Period;
+  metric: Metric;
+  close: () => void;
+  wide: boolean;
+}) {
+  const ink = useInk(),
+    sizes = useSizes();
+  const { breakdown } = activity;
+  const { cohort } = report.flow;
+  const route = routes[metric];
+  return (
+    <View
+      role="group"
+      aria-label={route.name + "详情"}
+      style={{
+        gap: 8,
+        backgroundColor: ink.panel,
+        padding: 10,
+        borderRadius: 11,
+      }}
+    >
+      <View style={row}>
+        <T flex lines={5} color={ink.soft} size={sizes.control}>
+          {route.detail}
+        </T>
+        <Tool icon="close" label="收起活动详情" on={close} />
+      </View>
+      <View style={{ flexDirection: wide ? "row" : "column", gap: 12 }}>
+        <View
+          style={{
+            minWidth: 0,
+            flex: wide ? 1 : undefined,
+            justifyContent: "center",
+          }}
+        >
+          {breakdown ? (
+            <Split
+              label="仓库分布"
+              unit={route.unit}
+              parts={[
+                { name: "公开仓库", count: breakdown.public, color: ink.trace },
+                {
+                  name: "私有仓库",
+                  count: breakdown.private,
+                  color: ink.tones.本轮结束,
+                },
+              ]}
+            />
+          ) : (
+            <T lines={2} size={sizes.control} color={ink.soft}>
+              仓库分布暂不可用，请刷新重试
+            </T>
+          )}
+        </View>
+        {metric === "opened" && !!activity.total && (
+          <View style={{ gap: 6, minWidth: 0, flex: wide ? 1 : undefined }}>
+            <T size={sizes.control} color={ink.soft}>
+              这 {amount(activity.total)} 项改动现在怎样了？
+            </T>
+            {cohort ? (
+              <Split
+                label="本期提出的改动去向"
+                unit="项"
+                parts={[
+                  {
+                    name: "已采纳",
+                    count: cohort.merged,
+                    color: ink.tones.本轮结束,
+                  },
+                  {
+                    name: "尚未关闭",
+                    count: cohort.open,
+                    color: ink.tones.待回答,
+                  },
+                  {
+                    name: "已关闭未采纳",
+                    count: cohort.closed,
+                    color: ink.tokens.output,
+                  },
+                ]}
+              />
+            ) : (
+              <T size={sizes.control} color={ink.soft}>
+                状态暂未对齐，请刷新重试
+              </T>
+            )}
+          </View>
+        )}
+        <View style={{ alignSelf: wide ? "center" : "flex-start" }}>
+          <GitHubLink
+            label={"在 GitHub 查看" + route.name + "记录"}
+            url={periodLink(report, days, metric)}
+          >
+            <T bold size={sizes.control} color={ink.trace}>
+              在 GitHub 查看
+            </T>
+          </GitHubLink>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 const errors = {
   missing: "GitHub CLI 未安装",
   login: "GitHub 未登录",
   failed: "GitHub 读取失败",
 };
 
-export function Voyage({ reveal }: { reveal: () => void }) {
+export function Voyage({ reveal }: { reveal: (height: number) => void }) {
   const ink = useInk();
   const sizes = useSizes();
-  const { fontScale, height } = useWindowDimensions();
+  const { fontScale, height: viewport } = useWindowDimensions();
   const [width, resize] = useState(0);
   const [days, period] = useState<Period>("7");
   const [metric, select] = useState<Metric>();
-  // Opening a route at the foot of a short screen would leave it below
-  // the fold. Only reveal it on request, never on a background refresh.
-  const revealOnLayout = useRef(false);
+  const height = useRef(0);
+  const countersEnd = useRef(0);
   const [refresh, reload] = useState(0);
   const fetch = useRpc(outcomes);
   const [result, set] = useState<{ days: Period; row: Outcomes }>();
@@ -462,11 +323,8 @@ export function Voyage({ reveal }: { reveal: () => void }) {
   const report = result?.days === days ? result.row : undefined;
   const record = report?.status === "ready" ? report : undefined;
   const activity = metric && record?.[metric];
-  const flight = activity ? milestone(activity.total) : undefined;
-  const wide = !!flight && width >= 1080 * Math.max(1, fontScale);
-  // A full-width scene can push the breakdown above a landscape phone.
-  const landscape =
-    !wide && height < 500 && width >= 450 * Math.max(1, fontScale);
+  const wide = width >= 930 * Math.max(1, fontScale);
+  const medium = width >= 650 * Math.max(1, fontScale);
   const pair = width < (sizes.finger ? 580 : 520) * Math.max(1, fontScale);
   const groups = pair ? [metrics.slice(0, 2), metrics.slice(2)] : [metrics];
   const controls = (
@@ -506,7 +364,13 @@ export function Voyage({ reveal }: { reveal: () => void }) {
     </View>
   );
   const counters = (
-    <View style={{ gap: 7 }}>
+    <View
+      style={{ gap: 7 }}
+      onLayout={(event) => {
+        const box = event.nativeEvent.layout;
+        countersEnd.current = box.y + box.height;
+      }}
+    >
       {groups.map((group, i) => (
         <View key={i} style={{ ...row, alignItems: "stretch", gap: 7 }}>
           {group.map((key) => (
@@ -515,7 +379,10 @@ export function Voyage({ reveal }: { reveal: () => void }) {
               metric={key}
               count={record?.[key]?.total}
               select={() => {
-                revealOnLayout.current = !flight;
+                // In landscape the controls alone can fill the viewport.
+                if (viewport < 500 && key !== metric)
+                  reveal(height.current - countersEnd.current);
+                else if (!activity) reveal(height.current);
                 select(key === metric ? undefined : key);
               }}
               selected={!!record?.[key] && key === metric}
@@ -525,98 +392,109 @@ export function Voyage({ reveal }: { reveal: () => void }) {
       ))}
     </View>
   );
-  const picture = flight && metric && (
-    <View
-      onLayout={() => {
-        if (!revealOnLayout.current) return;
-        revealOnLayout.current = false;
-        reveal();
-      }}
-      style={wide || landscape ? { width: "43%", maxWidth: 600 } : undefined}
-    >
-      <CardBoundary name="星际航线">
-        <Flight metric={metric} progress={flight.progress} />
-      </CardBoundary>
-    </View>
-  );
   return (
     <View
       role="region"
       aria-label="GitHub 成果"
-      onLayout={(event) => resize(event.nativeEvent.layout.width)}
+      onLayout={(event) => {
+        resize(event.nativeEvent.layout.width);
+        height.current = event.nativeEvent.layout.height;
+      }}
       style={{
         padding: sizes.finger ? 12 : 15,
         backgroundColor: ink.background,
         borderRadius: 16,
         borderColor: ink.edge,
         borderWidth: 1,
-        flexDirection: wide ? "row" : "column",
-        gap: wide ? 18 : 10,
-        alignItems: wide ? "center" : "stretch",
+        gap: 12,
       }}
     >
-      <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: 10 }}>
-        {title}
-        {counters}
-        {!record && (
-          <View style={row}>
-            <Icon name={report ? "warn" : "clock"} color={ink.soft} />
-            <T flex lines={2} size={sizes.control} color={ink.soft}>
-              {!report || report.status === "ready"
-                ? "正在读取成果…"
-                : errors[report.status]}
-            </T>
+      {title}
+      {counters}
+      {!record && (
+        <View style={row}>
+          <Icon name={report ? "warn" : "clock"} color={ink.soft} />
+          <T flex lines={2} size={sizes.control} color={ink.soft}>
+            {!report || report.status === "ready"
+              ? "正在读取成果…"
+              : errors[report.status]}
+          </T>
+        </View>
+      )}
+      {record && !record.commits && (
+        <View style={row}>
+          <Icon name="warn" color={ink.fuel.warning} />
+          <T flex lines={2} size={sizes.control} color={ink.soft}>
+            提交统计暂不可用，请刷新重试
+          </T>
+        </View>
+      )}
+      {record && activity && metric && (
+        <Detail
+          wide={wide}
+          report={record}
+          activity={activity}
+          days={days}
+          metric={metric}
+          close={() => {
+            if (viewport < 500) reveal(height.current);
+            select(undefined);
+          }}
+        />
+      )}
+      {record && (
+        <View
+          style={{
+            gap: 14,
+            flexDirection: wide ? "row" : "column",
+            alignItems: "stretch",
+          }}
+        >
+          <View
+            style={{
+              flex: wide ? 1.55 : undefined,
+              minWidth: 0,
+              justifyContent: "center",
+            }}
+          >
+            <CardBoundary name="采纳航线">
+              <VoyageChart
+                key={days + record.login}
+                days={days}
+                report={record}
+                planet={activity && metric ? metric : "commits"}
+              />
+            </CardBoundary>
           </View>
-        )}
-        {record && !record.commits && (
-          <View style={row}>
-            <Icon name="warn" color={ink.fuel.warning} />
-            <T flex lines={2} size={sizes.control} color={ink.soft}>
-              提交统计暂不可用，请刷新重试
-            </T>
-          </View>
-        )}
-        {flight && metric && activity && (
-          <View style={landscape ? { ...row, gap: 14 } : { gap: 10 }}>
+          <View
+            style={{
+              flex: wide ? 1 : undefined,
+              minWidth: 0,
+              gap: 10,
+              flexDirection: !wide && medium ? "row" : "column",
+              justifyContent: "center",
+            }}
+          >
             <View
-              style={{ flex: landscape ? 1 : undefined, gap: 5, minWidth: 0 }}
+              style={{ minWidth: 0, flex: !wide && medium ? 1 : undefined }}
             >
-              <Visibility activity={activity} metric={metric} />
-              <View style={row}>
-                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                  <T lines={3} size={sizes.control} color={ink.soft}>
-                    {routes[metric].detail}
-                  </T>
-                  <View style={{ ...row, gap: 5 }}>
-                    <Icon name="rocket" color={ink.trace} />
-                    <T
-                      flex
-                      lines={2}
-                      tabular
-                      size={sizes.secondary}
-                      color={ink.trace}
-                    >
-                      {routes[metric].planet}航线 · 下一刻度{" "}
-                      {flight.target.toLocaleString("en-US")}
-                    </T>
-                  </View>
-                </View>
-                <Tool
-                  icon="close"
-                  label="收起航线"
-                  on={() => select(undefined)}
-                />
-              </View>
+              <TimingCard
+                key={days + record.login + record.asOf}
+                days={days}
+                report={record}
+              />
             </View>
-            {!wide && picture}
+            <View
+              style={{ minWidth: 0, flex: !wide && medium ? 1 : undefined }}
+            >
+              <WaitingCard report={record} />
+            </View>
           </View>
-        )}
-      </View>
-      {wide && picture}
+        </View>
+      )}
     </View>
   );
 }
-
 function PeriodChoice({
   days,
   selected,

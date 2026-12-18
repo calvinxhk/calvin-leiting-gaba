@@ -129,7 +129,7 @@ for (const [engine, w, h] of [
       assert.equal(await problem.count(), 0);
       await press("收起");
       assert.equal((await kinds()).length, 5);
-      const end = button(main, "创建 Issue 6 · 海王星");
+      const end = main.getByRole("button", { name: /查看提出已满 7 天/ });
       await end.scrollIntoViewIfNeeded();
       await shown(end);
       await verify();

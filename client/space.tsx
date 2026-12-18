@@ -130,6 +130,7 @@ export function Space({
     return () => clearInterval(timer);
   }, []);
   const column = useRef<ScrollView>(null);
+  const contentHeight = useRef(0);
   const [focus, showPlan] = useState<{ key: string }>();
   // On web, moving the deck without resizing it doesn't fire its onLayout.
   // Track the two sections above it instead, including expanded sessions.
@@ -242,6 +243,9 @@ export function Space({
   return (
     <ScrollView
       ref={column}
+      onContentSizeChange={(_, height) => {
+        contentHeight.current = height;
+      }}
       onLayout={(event) => resize(event.nativeEvent.layout.width)}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
       contentContainerStyle={{ padding, gap }}
@@ -306,9 +310,18 @@ export function Space({
               </CardBoundary>
               <CardBoundary name="GitHub 成果">
                 <Voyage
-                  reveal={() =>
-                    column.current?.scrollToEnd({ animated: false })
-                  }
+                  reveal={(distanceFromEnd) => {
+                    // The final card knows the distance from its anchor
+                    // to the foot of the scroll view, excluding padding.
+                    if (distanceFromEnd > 0 && contentHeight.current)
+                      column.current?.scrollTo({
+                        y: Math.max(
+                          0,
+                          contentHeight.current - distanceFromEnd - padding - 6,
+                        ),
+                        animated: false,
+                      });
+                  }}
                 />
               </CardBoundary>
             </>
