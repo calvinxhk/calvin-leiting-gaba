@@ -19,6 +19,8 @@ const {
   contextLoad,
   promptTokens,
   fleetUsage,
+  selectedReports,
+  accountLabel,
   quotaAccounts: readAccounts,
   headline,
   remaining,
@@ -174,6 +176,65 @@ const claude = (overrides = {}) => ({
   ...overrides,
 });
 const host = (...providers) => ({ providers, failed: false, fetchedAt: now });
+
+test("燃料卡拆开账号，长套餐名只在展示时简化", () => {
+  const name = "Codex (studio.preview@example.org)";
+  const plan = "self_serve_business_preview_lite";
+  assert.deepEqual(accountLabel(name), {
+    provider: "Codex",
+    account: "studio.preview@example.org",
+  });
+  assert.deepEqual(accountLabel("Claude"), { provider: "Claude" });
+  assert.equal(planLabel(plan), "Business");
+  assert.equal(planLabel("self_serve_business"), "Business");
+  assert.equal(planLabel("custom_team_beta"), "custom team beta");
+  assert.equal(planLabel("pro"), "Pro");
+  assert.equal(planLabel("Team 5x"), "Team 5x");
+  const source = { providerId: "codex", displayName: name };
+  const both = quotaAccounts(
+    new Map([
+      ["one", host(claude({ ...source, planLabel: plan }))],
+      ["two", host(claude({ ...source, planLabel: "self_serve_business" }))],
+    ]),
+  );
+  assert.equal(both.length, 2);
+  assert.ok(both.some((a) => a.plan === plan && a.name === name));
+});
+
+test("燃料先按主机与提供方筛选，再合并账号，不借用隐藏主机的新读数", () => {
+  const shared = (usedPct) =>
+    claude({
+      windows: [{ ...claude().windows[0], usedPct }],
+    });
+  const all = new Map([
+    [
+      "home",
+      host(shared(74), claude({ providerId: "Codex", displayName: "Codex" })),
+    ],
+    ["remote", { ...host(shared(3)), fetchedAt: now + 1000 }],
+    ["offline", { ...host(claude()), failed: true }],
+  ]);
+  const visible = (hosts, providers) =>
+    quotaAccounts(selectedReports(all, { hosts, providers }));
+  assert.equal(selectedReports(all, { hosts: null, providers: null }), all);
+  const first = headline(visible(null, null));
+  assert.equal(first.window.used, 3);
+  assert.deepEqual(first.account.hosts, ["home", "remote"]);
+  const [own] = visible(["home"], ["claude"]);
+  assert.equal(own.windows[0].used, 74);
+  assert.deepEqual(own.hosts, ["home"]);
+  assert.deepEqual(
+    visible(null, ["codex"]).map((a) => a.name),
+    ["Codex"],
+  );
+  assert.equal(visible(["home", "remote"], null).length, 2);
+  assert.deepEqual(visible(["removed"], null), []);
+  assert.deepEqual(visible([], null), []);
+  assert.deepEqual(visible(null, []), []);
+  assert.deepEqual(visible(["remote"], ["codex"]), []);
+  assert.equal(visible(null, null).length, 3);
+  assert.equal(all.get("home").providers.length, 2);
+});
 
 test("额度窗口按时长命名，同一账号在多台主机只出现一次", () => {
   const accounts = quotaAccounts(

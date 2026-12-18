@@ -757,6 +757,40 @@ const credit = {
   ],
 };
 function samplePlans(id) {
+  if (quotaCase === "hosts") {
+    if (id === "mini")
+      return [
+        {
+          ...plans.codex,
+          displayName: "Codex (pilot@example.org)",
+          planLabel: "pro",
+        },
+        plans.team,
+      ];
+    if (id === "linux")
+      return [
+        {
+          ...plans.codex,
+          displayName: "Codex (preview.studio@example.org)",
+          planLabel: "self_serve_business_preview_lite",
+          balances: [],
+          windows: [quotaWindow("weekly", "Weekly", 6, 165 * hour, 604800)],
+        },
+        {
+          ...plans.max,
+          windows: [quotaWindow("five_hour", "Session", 3, 25 * 60000, 18000)],
+        },
+      ];
+    if (id === "studio")
+      return [
+        {
+          ...plans.team,
+          displayName: "Claude (product.design.review@example.org)",
+          planLabel: "custom_team_subscription_for_preview",
+        },
+      ];
+    return id === "srv_office" ? [plans.expired] : [];
+  }
   if (quotaCase === "mixed")
     return id === "mini"
       ? [plans.expired, stale, empty, mix, credit, plans.team, plans.codex]

@@ -504,9 +504,260 @@ for (const [engine, width, height] of [
       assert.equal(await pop.getByText(/^0 点$/).count(), 0);
       await hit(button(pop, "在塔台查看燃料舱"));
       await main.getByRole("progressbar", { name: "每周剩余燃料" }).waitFor();
-      assert.equal(await main.getByText("点数余额", { exact: true }).count(), 0);
+      assert.equal(
+        await main.getByText("点数余额", { exact: true }).count(),
+        0,
+      );
       assert.equal(await main.getByText(/0 点/).count(), 0);
       assert.deepEqual(errors, []);
     },
   );
 }
+
+for (const engine of [chromium, webkit]) {
+  const phone = engine === webkit;
+  test(
+    engine.name() + " 燃料显示范围可多选、只看一台和恢复，长标签与余量保持单行",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const { page, errors } = await open(
+        browser,
+        {
+          viewport: phone
+            ? { width: 320, height: 640 }
+            : { width: 1280, height: 900 },
+          hasTouch: phone,
+          isMobile: phone,
+        },
+        "?quota=hosts&fleet=small",
+      );
+      const hit = async (target) => {
+        await target.scrollIntoViewIfNeeded();
+        if (!phone) return target.press("Enter");
+        const box = await target.boundingBox();
+        assert.ok(
+          box.height >= 44 && box.width >= 44,
+          String(target) + JSON.stringify(box),
+        );
+        await target.tap();
+      };
+      const single = async (target) => {
+        await target.waitFor();
+        assert.ok(
+          await target.evaluate((el) => {
+            const line = parseFloat(getComputedStyle(el).lineHeight);
+            return (
+              el.clientHeight <= line + 1 &&
+              el.scrollWidth <= el.clientWidth + 1
+            );
+          }),
+          String(target),
+        );
+      };
+      const side = page.locator("aside");
+      const pop = page.locator("#popover");
+      const deck = page.getByRole("region", { name: "燃料舱" });
+      const footer = side.locator(".native-row").last();
+      const value = (text) => footer.getByText(text, { exact: true });
+      const fullPlan = "self_serve_business_preview_lite";
+      const host = (name) => pop.getByRole("checkbox", { name, exact: true });
+      await hit(button(page, "侧边栏"));
+      await single(value("Claude 5 小时"));
+      await single(value("剩余 97%"));
+      assert.ok(
+        Math.abs(
+          (await value("Claude 5 小时").boundingBox()).y -
+            (await value("剩余 97%").boundingBox()).y,
+        ) < 4,
+      );
+      await hit(button(footer, "燃料"));
+      await single(pop.getByText("Business", { exact: true }));
+      await pop
+        .getByText("preview.studio@example.org", { exact: true })
+        .waitFor();
+      assert.equal(await pop.getByText(fullPlan).count(), 0);
+      await hit(button(pop, "查看完整套餐名 Business"));
+      const full = pop.getByText(fullPlan, { exact: true });
+      await full.waitFor();
+      assert.ok(
+        await full.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      );
+      await hit(button(pop, "收起完整套餐名 Business"));
+      await hit(button(pop, "燃料显示范围"));
+      await hit(button(pop, "只看主机 Mac mini"));
+      assert.equal(await host("Mac mini").getAttribute("aria-checked"), "true");
+      assert.equal(await host("构建机").getAttribute("aria-checked"), "false");
+      await single(value("剩余 42%"));
+      if (phone) await hit(host("构建机"));
+      else await host("构建机").press("Space");
+      await single(value("剩余 97%"));
+      await hit(host("构建机"));
+      if (phone) await page.setViewportSize({ width: 667, height: 375 });
+      await hit(button(pop, "只看提供方 Codex"));
+      await hit(button(pop, "完成"));
+      await pop.getByText("只看 Mac mini · Codex", { exact: true }).waitFor();
+      await single(value("剩余 42%"));
+      assert.equal(await pop.getByText("Business", { exact: true }).count(), 0);
+      assert.equal(await pop.getByText("Team 5x", { exact: true }).count(), 0);
+      assert.ok(
+        await pop
+          .getByTestId("quota-list")
+          .evaluate(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollTop < 2,
+          ),
+      );
+      await hit(button(pop, "在塔台查看燃料舱"));
+      await deck.getByText("pilot@example.org").waitFor();
+      assert.equal(await deck.getByText("Business").count(), 0);
+      const hero = button(page.locator("main"), "查看燃料");
+      await hero.getByText("剩余 42%", { exact: true }).waitFor();
+      await page.reload();
+      await deck.getByText("只看 Mac mini · Codex", { exact: true }).waitFor();
+      await hit(button(deck, "燃料显示范围"));
+      await hit(button(deck, "恢复全部"));
+      await hit(button(deck, "完成"));
+      await hero.getByText("剩余 97%", { exact: true }).waitFor();
+      await single(deck.getByText("Business", { exact: true }));
+      await hit(button(page, "侧边栏"));
+      await single(value("剩余 97%"));
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+
+test("仅选的燃料主机离线或没有勾选任何主机时仍能重新选择，不显示其他主机", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const { page, errors } = await open(browser, {}, "?quota=hosts");
+  const side = page.locator("aside");
+  const pop = page.locator("#popover");
+  await button(page, "侧边栏").click();
+  await button(side, "燃料").click();
+  await button(pop, "燃料显示范围").click();
+  await button(pop, "只看主机 构建机").click();
+  await button(pop, "完成").click();
+  await button(page, "构建机离线").click();
+  await button(side, "暂无读数").waitFor();
+  await pop.getByText(/所选范围暂无读数/).waitFor();
+  assert.equal(await pop.getByText("pilot@example.org").count(), 0);
+  await button(page, "构建机上线").click();
+  await button(side, "Claude 5 小时 剩余 97%").waitFor();
+  await button(pop, "燃料显示范围").click();
+  await pop.getByRole("checkbox", { name: "构建机" }).click();
+  await button(pop, "完成").click();
+  await pop.getByText("未选择主机").waitFor();
+  await page.reload();
+  await button(page, "侧边栏").click();
+  await button(side, "暂无读数").click();
+  await button(pop, "燃料显示范围").click();
+  await button(pop, "全部主机").click();
+  await button(pop, "完成").click();
+  await pop.getByText("pilot@example.org").waitFor();
+  await button(pop, /^查看完整套餐名 custom team/).click();
+  await pop
+    .getByText("custom_team_subscription_for_preview", { exact: true })
+    .waitFor();
+  await button(side, "Claude 5 小时 剩余 97%").waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("塔台筛选燃料后同步隐藏额度和登录提醒，当前会话仍看自己主机的上下文和套餐", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const { page, errors } = await open(browser);
+  const main = page.locator("main");
+  const deck = main.getByRole("region", { name: "燃料舱" });
+  const leads = main.getByRole("region", { name: "先机" });
+  await button(leads, /^看燃料舱 · Claude Max 20x/).waitFor();
+  await button(leads, /^再看 /).click();
+  await button(leads, /^看燃料舱 · Codex · Mac mini · office/).waitFor();
+  await button(deck, "燃料显示范围").click();
+  await button(deck, "只看主机 构建机").click();
+  await button(deck, "只看提供方 Codex").click();
+  await button(deck, "完成").click();
+  await deck.getByText("只看 构建机 · Codex", { exact: true }).waitFor();
+  assert.equal(await button(leads, /^看燃料舱/).count(), 0);
+  assert.equal(await deck.getByText(/Mac mini|Max 20x|Team 5x/).count(), 0);
+  await main.getByText("4/6 台在线", { exact: true }).waitFor();
+  await button(page, "侧边栏").click();
+  const side = page.locator("aside");
+  await side.getByRole("tab", { name: "全舰队 49" }).waitFor();
+  const pill = button(page.locator(".composer"), /Claude 5 小时 剩余 21%/);
+  await pill.click();
+  const pop = page.locator("#popover");
+  await pop.getByText("本会话上下文剩余").waitFor();
+  await pop.getByText("Team 5x").waitFor();
+  assert.equal(await button(pop, "燃料显示范围").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("侧栏收窄到 210 像素仍保留完整余量，保存失败不会换掉原先的选择", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const { page, errors } = await open(browser, {}, "?quota=hosts");
+  await button(page, "侧边栏").click();
+  const side = page.locator("aside");
+  const footer = side.locator(".native-row").last();
+  const row = button(footer, "Claude 5 小时 剩余 97%");
+  await row.waitFor();
+  await side.evaluate((node) => {
+    node.style.width = "210px";
+  });
+  await row.getByText("Claude 5h", { exact: true }).waitFor();
+  assert.ok(
+    await row.evaluate((el) =>
+      [...el.querySelectorAll('[dir="auto"]')].every(
+        (item) =>
+          item.scrollWidth <= item.clientWidth + 1 &&
+          item.clientHeight <=
+            parseFloat(getComputedStyle(item).lineHeight) + 1,
+      ),
+    ),
+  );
+  await row.press("Enter");
+  const pop = page.locator("#popover");
+  await button(pop, "燃料显示范围").click();
+  for (const name of [
+    "剩余最多",
+    "最早重置",
+    "Mac mini · mini",
+    "星港主机",
+    "在塔台查看燃料舱",
+    "Business",
+  ]) {
+    const label = pop.getByText(name, { exact: true }).first();
+    assert.ok(
+      await label.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth + 1 &&
+          el.scrollHeight <= el.clientHeight + 1,
+      ),
+      name,
+    );
+  }
+  // Block exactly one write in the offline device settings adapter.
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "calvin-demo-fuel-display") {
+        Storage.prototype.setItem = write;
+        throw new Error("模拟保存失败");
+      }
+      return write.call(this, key, value);
+    };
+  });
+  await button(pop, "只看主机 Mac mini · mini").click();
+  await page.getByText("燃料显示范围保存失败").waitFor();
+  await row.waitFor();
+  assert.equal(
+    await pop
+      .getByRole("checkbox", { name: "构建机" })
+      .getAttribute("aria-checked"),
+    "true",
+  );
+  await button(pop, "只看主机 Mac mini · mini").click();
+  await button(pop, "完成").click();
+  await button(side, "Codex 每周 剩余 42% · 38,640 点").waitFor();
+  assert.deepEqual(errors, []);
+});

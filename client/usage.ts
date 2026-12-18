@@ -315,6 +315,40 @@ export type HostQuota = {
   failed: boolean;
 };
 
+// null follows all sources, including new ones. An explicit list keeps its
+// IDs while a host is disconnected or a provider temporarily has no report.
+export type FuelSelection = {
+  hosts: string[] | null;
+  providers: string[] | null;
+};
+
+// Filter the original reports, before a newer reading from a second machine
+// can replace the selected machine's figures for a shared account.
+export function selectedReports(
+  reports: ReadonlyMap<string, HostQuota>,
+  selection: FuelSelection,
+) {
+  if (!selection.hosts && !selection.providers) return reports;
+  const hosts = selection.hosts && new Set(selection.hosts);
+  const providers = selection.providers && new Set(selection.providers);
+  const visible = new Map<string, HostQuota>();
+  for (const [id, report] of reports) {
+    if (hosts && !hosts.has(id)) continue;
+    visible.set(
+      id,
+      providers
+        ? {
+            ...report,
+            providers: report.providers.filter((p) =>
+              providers.has(p.providerId.toLowerCase()),
+            ),
+          }
+        : report,
+    );
+  }
+  return visible;
+}
+
 // Hosts ask the provider on their own clocks, so one account can read a point
 // apart between two of them. A window resets at the same moment wherever it
 // is read, which makes the reset times the account's fingerprint.
@@ -424,7 +458,18 @@ export function shortProvider(account: QuotaAccount) {
 }
 
 export function planLabel(plan: string) {
-  return /^\d+$/.test(plan) ? "套餐 " + plan : plan;
+  if (/^\d+$/.test(plan)) return "套餐 " + plan;
+  // Keep the original identifier for grouping and the expandable details.
+  if (/^self_serve_business(?:_|$)/i.test(plan)) return "Business";
+  if (/^(pro|plus|team|business|enterprise|free)$/i.test(plan))
+    return plan[0].toUpperCase() + plan.slice(1).toLowerCase();
+  return plan.replace(/_+/g, " ");
+}
+
+// Paseo appends the account label after the provider in usage reports.
+export function accountLabel(name: string) {
+  const match = /^(.+?) \((.+)\)$/.exec(name);
+  return match ? { provider: match[1], account: match[2] } : { provider: name };
 }
 
 export function nextAccountReset(account: QuotaAccount) {
