@@ -70,17 +70,29 @@ export function hostDirectory(
 }
 
 // A host already owns its folders and sessions in the full tree. Only the
-// project totals and their order depend on which host is in scope.
-export function hostRoot(all: NodeRow, hostId: string, config: Config) {
+// project totals and their order depend on which hosts are in scope.
+export function hostRoot(
+  all: NodeRow,
+  hostIds: readonly string[],
+  config: Config,
+) {
+  const ids = new Set(hostIds);
   const projects: NodeRow[] = [];
   for (const project of all.children) {
-    const host = project.children.find((node) => node.h?.serverId === hostId);
-    if (host)
-      projects.push(branchRow(project.key, project.name, "product", [host]));
+    const machines = project.children.filter(
+      (node) => !!node.h && ids.has(node.h.serverId),
+    );
+    if (machines.length)
+      projects.push(branchRow(project.key, project.name, "product", machines));
   }
   const root = branchRow(all.key, all.name, all.level, projects);
   sortChildren(root, config);
   return root;
+}
+
+// Whether a host is in the saved scope. An empty scope holds every host.
+export function inScope(config: Pick<Config, "hostScopes">, hostId: string) {
+  return !config.hostScopes.length || config.hostScopes.includes(hostId);
 }
 
 export function fleetView(
@@ -90,17 +102,22 @@ export function fleetView(
   config: Config,
 ) {
   const all = build(hosts, ws, agents, config);
-  const selected = hosts.find((host) => host.serverId === config.hostScope);
-  const scoped = config.hostScope
-    ? hostRoot(all, config.hostScope, config)
-    : all;
+  const scopes = config.hostScopes;
+  // In directory order, so the header leads with the same host as the picker.
+  const selection = hosts.filter((host) => scopes.includes(host.serverId));
+  const scoped = scopes.length ? hostRoot(all, scopes, config) : all;
   const root = visibleRoot(scoped, config);
   return {
     all,
     scoped,
     root,
-    selected,
-    scopeName: config.hostScope ? selected?.label || "主机已移除" : "全部主机",
+    selection,
+    scopeName: !scopes.length
+      ? "全部主机"
+      : !selection.length
+        ? "主机已移除"
+        : selection[0].label +
+          (selection.length > 1 ? " +" + (selection.length - 1) : ""),
     online: hosts.filter((host) => host.status === "online").length,
   };
 }

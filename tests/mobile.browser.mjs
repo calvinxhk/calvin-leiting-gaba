@@ -145,7 +145,11 @@ async function checkSettings(page, sidebar, dialog) {
   assert.equal(await list.evaluate((element) => element.scrollTop), offset);
   await list.dispose();
   await tap(sidebar, /^切换和管理主机/);
-  await tap(dialog, /^只看 构建机/);
+  const lab = dialog.getByRole("checkbox", { name: /^构建机 · / });
+  await checkTarget(lab);
+  await lab.tap();
+  assert.equal(await lab.getAttribute("aria-checked"), "true");
+  await tap(dialog, "关闭切换主机");
   await tap(sidebar, /^切换和管理主机 · 构建机/);
   await tap(dialog, "查看全部主机");
   await sidebar.getByRole("tab", { name: "全舰队 49" }).waitFor();
@@ -1042,7 +1046,11 @@ for (const engine of [chromium, webkit]) {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await waitForMotion(true);
       await tap(sidebar, /^切换和管理主机/);
-      await tap(page.getByRole("dialog"), /^只看 Mac mini · office/);
+      await page
+        .getByRole("dialog")
+        .getByRole("checkbox", { name: /^Mac mini · office/ })
+        .tap();
+      await tap(page.getByRole("dialog"), "关闭切换主机");
       await strip.getByRole("tab", { name: "全舰队 0" }).waitFor();
       await waitForMotion(false);
       for (const index of [0, 1]) {
@@ -1207,7 +1215,8 @@ test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表�
   await target.click();
   // With one host in view the button opens the page at once.
   await button(aside, /^切换和管理主机/).click();
-  await button(page, /^只看 Mac mini/).click();
+  await page.getByRole("checkbox", { name: /^Mac mini · mini/ }).click();
+  await button(aside, "关闭主机管理").click();
   await project.hover();
   await button(aside, "项目设置 · Aurora").click();
   await target.getByText("模拟跳转 paseo://settings/hosts").waitFor();

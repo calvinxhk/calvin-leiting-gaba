@@ -29,7 +29,7 @@ export function CreatePanel({
   intent,
   hosts,
   ws,
-  scope,
+  scopes,
   agents,
   nav,
   close,
@@ -37,7 +37,7 @@ export function CreatePanel({
   intent: CreationTarget;
   hosts: readonly Host[];
   ws: W[];
-  scope: string;
+  scopes: readonly string[];
   agents: A[];
   nav: Nav;
   close: () => void;
@@ -49,7 +49,7 @@ export function CreatePanel({
   const [place, choosePlace] = useState<ProjectLocation>();
   const [made, setMade] = useState<{ id: string; title: string }>();
   const available = (workspace: W) =>
-    resolveWorkspace(workspace, hosts, ws, scope);
+    resolveWorkspace(workspace, hosts, ws, scopes);
   // Once the new workspace reaches the list, go straight on to its first
   // session, which the user may name after the task at hand.
   useEffect(() => {

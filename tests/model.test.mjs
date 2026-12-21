@@ -258,8 +258,20 @@ test("本机只保留当前视图配置，旧版预设在读取时丢弃且不�
   const saved = schema.parse({ presets, hostScope: "a", 旧字段: true });
   assert.equal("presets" in saved, false);
   assert.equal("旧字段" in saved, false);
+  // The single host of earlier versions becomes a one-host list.
+  assert.equal("hostScope" in saved, false);
   assert.deepEqual(Object.keys(saved).sort(), Object.keys(defaults).sort());
-  assert.equal(saved.hostScope, "a");
+  assert.deepEqual(saved.hostScopes, ["a"]);
+  assert.deepEqual(schema.parse({ hostScope: "" }).hostScopes, []);
+  assert.deepEqual(defaults.hostScopes, []);
+  // A saved list wins over a leftover single host, without repeats or blanks.
+  assert.deepEqual(
+    schema.parse({ hostScope: "a", hostScopes: ["b", "", "b", 3, "c"] })
+      .hostScopes,
+    ["b", "c"],
+  );
+  assert.deepEqual(schema.parse({ hostScopes: "b" }).hostScopes, []);
+  assert.deepEqual(schema.parse(saved), saved);
   assert.equal(run(schema.parse({ presets })).total, 3);
   assert.equal(run(schema.parse({ presets })).children[0].children.length, 2);
 });

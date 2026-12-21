@@ -384,7 +384,8 @@ test("侧栏只看一台主机时，塔台的读数和星图仍汇总全部主�
   const sky = main.getByRole("group", { name: "舰队星图画面" });
   await sky.waitFor();
   await button(sidebar, /^切换和管理主机/).click();
-  await button(page, /^只看 构建机/).click();
+  await page.getByRole("checkbox", { name: /^构建机 · / }).click();
+  await button(sidebar, "关闭主机管理").click();
   await sidebar.getByRole("tab", { name: "全舰队 18" }).waitFor();
   await band.getByLabel(/^全舰队 49 · /).waitFor();
   await band.getByLabel(/^待应答 9 · /).waitFor();

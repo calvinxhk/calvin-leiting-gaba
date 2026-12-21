@@ -123,9 +123,23 @@ export function HostPicker({
   const counts = hostCounts(all, config);
   const visible = visibleRoot(all, config);
   const online = hosts.filter((host) => host.status === "online").length;
-  async function choose(id: string) {
-    if (id === config.hostScope || (await save({ ...config, hostScope: id })))
-      close();
+  const scopes = config.hostScopes;
+  const everything = !scopes.length;
+  // Every host again is a final choice, like before, and ends the picker.
+  async function showAll() {
+    if (everything || (await save({ ...config, hostScopes: [] }))) close();
+  }
+  // Hosts add up while the picker stays open. A host that is no longer in
+  // the directory cannot be unticked here, so it leaves with the next change.
+  function toggle(id: string) {
+    const known = new Set(hosts.map((host) => host.serverId));
+    const next = scopes.includes(id)
+      ? scopes.filter((item) => item !== id)
+      : [...scopes, id];
+    void save({
+      ...config,
+      hostScopes: next.filter((item) => known.has(item)),
+    });
   }
   return (
     <View style={{ flex: sizes.finger ? undefined : 1, gap: 6 }}>
@@ -150,9 +164,9 @@ export function HostPicker({
       >
         <ActionRow
           label="查看全部主机"
-          selected={!config.hostScope}
+          selected={everything}
           disabled={saving}
-          on={() => void choose("")}
+          on={() => void showAll()}
         >
           <Icon name="host" role="symbol" color={colors.accentText} />
           <T flex bold>
@@ -161,12 +175,12 @@ export function HostPicker({
           <T size={sizes.secondary} muted>
             {visible.children.length} 项目 · {visible.total} 会话
           </T>
-          {!config.hostScope && <Icon name="check" color={colors.accentText} />}
+          {everything && <Icon name="check" color={colors.accentText} />}
         </ActionRow>
         {hosts.map((machine) => {
           const { serverId, status, label, original, alias, pinned, note } =
             machine;
-          const selected = serverId === config.hostScope;
+          const selected = scopes.includes(serverId);
           const live = status === "online";
           const count = counts.get(serverId);
           const extra = [note, alias && alias !== original && original]
@@ -184,18 +198,31 @@ export function HostPicker({
               <View style={{ ...row, gap: 2 }}>
                 <ActionRow
                   fill
+                  checked={selected}
+                  checkRole="checkbox"
                   selected={selected}
-                  disabled={saving || !live}
+                  // A ticked host that went offline can still be unticked.
+                  disabled={saving || (!live && !selected)}
                   label={
-                    (live ? "只看 " : connectionNames[status] + " ") +
+                    (live ? "" : connectionNames[status] + " ") +
                     [label, original !== label && original, serverId]
                       .filter(Boolean)
                       .join(" · ")
                   }
-                  on={() => void choose(serverId)}
+                  on={() => toggle(serverId)}
                 >
                   <View style={{ flex: 1, gap: 2 }}>
                     <View style={{ ...row, gap: 4 }}>
+                      <Icon
+                        name={selected ? "checked" : "unchecked"}
+                        color={
+                          selected
+                            ? colors.accentText
+                            : live
+                              ? colors.foregroundMuted
+                              : colors.border
+                        }
+                      />
                       <View
                         style={{
                           width: 8,
@@ -222,9 +249,6 @@ export function HostPicker({
                         {label}
                       </T>
                       {pinned && <Icon name="pin" color={colors.accentText} />}
-                      {selected && (
-                        <Icon name="check" color={colors.accentText} />
-                      )}
                       <T
                         size={sizes.secondary}
                         color={
@@ -239,11 +263,15 @@ export function HostPicker({
                       </T>
                     </View>
                     {!!extra && (
-                      <T size={sizes.secondary} muted lines={2}>
-                        {extra}
-                      </T>
+                      <View style={{ paddingLeft: sizes.action + 4 }}>
+                        <T size={sizes.secondary} muted lines={2}>
+                          {extra}
+                        </T>
+                      </View>
                     )}
-                    <View style={{ ...wrap, gap: 4 }}>
+                    <View
+                      style={{ ...wrap, gap: 4, paddingLeft: sizes.action + 4 }}
+                    >
                       {currentHostId === serverId && (
                         <T
                           bold

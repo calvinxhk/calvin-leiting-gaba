@@ -20,12 +20,13 @@ export function resolveWorkspace(
   target: W,
   hosts: readonly Host[],
   workspaces: W[],
-  scope: string,
+  // The hosts in view. None chosen means every host.
+  scopes: readonly string[],
 ) {
   if (
     target.pending ||
     !target.directory ||
-    (scope && target.ref.hostId !== scope)
+    (scopes.length && !scopes.includes(target.ref.hostId))
   )
     return;
   if (
