@@ -140,7 +140,7 @@ function Body({
                   label={name}
                   machine={hostLabel(hosts, host.id)}
                   available={
-                    !!resolveWorkspace(line.workspace, hosts, ws, host.id)
+                    !!resolveWorkspace(line.workspace, hosts, ws, [host.id])
                   }
                   agents={agents}
                   open={(agent) => {

@@ -83,7 +83,7 @@ const keys = (node) => node.children.map((project) => project.key);
 
 test("旧偏好默认显示全部主机，名称与后六位相同仍能区分，重复快照不重复计数", () => {
   const old = schema.parse({ projectCreators: { demo: "Ada" } });
-  assert.equal(old.hostScope, "");
+  assert.deepEqual(old.hostScopes, []);
   assert.equal(old.workspaceView, "auto");
   const directory = hostDirectory([...machines, machines[0]], old.hostProfiles);
   assert.equal(directory.length, 3);
@@ -124,15 +124,19 @@ test("主机切换同步收窄项目、会话与工作区，离线或被移除�
     hostCounts(fleetView(hosts, ws, busy, config).all, config).get(dev).running,
     2,
   );
-  const chosen = { ...config, hostScope: lab };
+  const chosen = { ...config, hostScopes: [lab] };
   const single = fleetView(hosts, ws, agents, chosen);
   assert.deepEqual(
     tasks(single.root).map((item) => item.a.ref.hostId),
     [lab, lab],
   );
   assert.equal(single.all.total, 4);
+  assert.equal(single.scopeName, hosts.find((h) => h.serverId === lab).label);
   for (const hostScope of [offline, "not-configured"]) {
-    const data = fleetView(hosts, ws, agents, { ...chosen, hostScope });
+    const data = fleetView(hosts, ws, agents, {
+      ...chosen,
+      hostScopes: [hostScope],
+    });
     assert.equal(data.root.total, 0);
     assert.equal(data.scoped.children.length, 0);
     assert.notEqual(data.scopeName, "全部主机");
@@ -146,6 +150,49 @@ test("主机切换同步收窄项目、会话与工作区，离线或被移除�
   const empty = { ...config, hideEmptyProjects: true };
   const onlyLab = fleetView(hosts, ws, [agents[1]], empty);
   assert.equal(hostCounts(onlyLab.all, empty).get(dev), undefined);
+});
+
+test("多选主机合并所选主机的项目与会话，计数与名称随选择变化", () => {
+  const view = fleetView(hosts, ws, agents, config);
+  const both = fleetView(hosts, ws, agents, {
+    ...config,
+    hostScopes: [lab, dev],
+  });
+  // Both hosts in view hold every live session, split per project by host.
+  assert.equal(both.root.total, view.root.total);
+  assert.deepEqual(
+    both.root.children.map((project) => [
+      project.name,
+      project.children.map((machine) => machine.h.serverId),
+    ]),
+    view.root.children.map((project) => [
+      project.name,
+      project.children.map((machine) => machine.h.serverId),
+    ]),
+  );
+  // The header leads with the first host in the picker's order.
+  assert.deepEqual(
+    both.selection.map((host) => host.serverId),
+    hosts
+      .filter((host) => host.serverId !== offline)
+      .map((host) => host.serverId),
+  );
+  assert.equal(both.scopeName, both.selection[0].label + " +1");
+  // An offline or removed host adds nothing, and is counted only if known.
+  const withOffline = fleetView(hosts, ws, agents, {
+    ...config,
+    hostScopes: [lab, offline, "gone"],
+  });
+  assert.equal(
+    withOffline.root.total,
+    fleetView(hosts, ws, agents, { ...config, hostScopes: [lab] }).root.total,
+  );
+  assert.equal(withOffline.selection.length, 2);
+  assert.match(withOffline.scopeName, / \+1$/);
+  assert.equal(
+    fleetView(hosts, ws, agents, { ...config, hostScopes: ["gone"] }).scopeName,
+    "主机已移除",
+  );
 });
 
 test("同目录和同名集合保留独立工作区，每个会话只出现一次，折叠后当前标记逐级上移", () => {
@@ -183,7 +230,10 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
     ).n.key,
     project.key,
   );
-  const single = fleetView(hosts, ws, agents, { ...grouped, hostScope: lab });
+  const single = fleetView(hosts, ws, agents, {
+    ...grouped,
+    hostScopes: [lab],
+  });
   assert.equal(
     sidebarRows(single.root, grouped, { agentKey: agents[1].ref.key }).some(
       (line) => line.n.level === "folder",
@@ -281,12 +331,14 @@ test("工作区、主机和项目 ID 联合定位，阻止同名目标、目录�
     projectLocations([{ ...ws[0], project: ws[1].project }]).length,
     0,
   );
-  assert.equal(resolveWorkspace(ws[0], hosts, ws, dev), ws[0]);
-  assert.equal(resolveWorkspace(ws[0], hosts, ws, lab), undefined);
-  assert.equal(resolveWorkspace(ws[3], hosts, ws, ""), undefined);
-  assert.equal(resolveWorkspace(ws[0], hosts, ws.slice(1), ""), undefined);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws, [dev]), ws[0]);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws, [lab]), undefined);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws, [lab, dev]), ws[0]);
+  assert.equal(resolveWorkspace(ws[1], hosts, ws, [dev, offline]), undefined);
+  assert.equal(resolveWorkspace(ws[3], hosts, ws, []), undefined);
+  assert.equal(resolveWorkspace(ws[0], hosts, ws.slice(1), []), undefined);
   assert.equal(
-    resolveWorkspace({ ...ws[0], directory: "/old" }, hosts, ws, ""),
+    resolveWorkspace({ ...ws[0], directory: "/old" }, hosts, ws, []),
     undefined,
   );
   assert.equal(createdAgent(agents, ws[1], agents[0].ref.id), agents[1]);
@@ -474,7 +526,7 @@ test("单机范围复用主机分支，各种排序的项目顺序和计数与�
   ]) {
     const options = {
       ...config,
-      hostScope: lab,
+      hostScopes: [lab],
       sort: { ...config.sort, product },
       manual: { root: [JSON.stringify(["Beta"]), JSON.stringify(["Alpha"])] },
       hideEmptyProjects: true,

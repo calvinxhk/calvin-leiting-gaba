@@ -142,7 +142,43 @@ for (const [engine, width, height] of targets) {
       await press("保存");
       await button(panel, "编辑主机 构建机").waitFor();
       await fits();
+      // Hosts add up while the picker stays open. Every host clears them.
+      const host = (name) => panel.getByRole("checkbox", { name });
+      const lab = host(/^构建机 · /);
+      const mini = host(/^Mac mini · mini · /);
+      await hit(lab);
+      assert.equal(await lab.getAttribute("aria-checked"), "true");
+      assert.equal(await mini.getAttribute("aria-checked"), "false");
+      await hit(mini);
+      assert.equal(await mini.getAttribute("aria-checked"), "true");
+      assert.deepEqual((await config()).hostScopes.sort(), ["linux", "mini"]);
+      // An offline host can't be added, the edit pencil still opens.
+      assert.equal(
+        await host(/^离线 归档机 · /).getAttribute("aria-disabled"),
+        "true",
+      );
+      if (!touch) {
+        // Space toggles without moving focus away from the row.
+        await mini.press(" ");
+        assert.equal(await mini.getAttribute("aria-checked"), "false");
+        await mini.press(" ");
+        assert.equal(await mini.getAttribute("aria-checked"), "true");
+        assert.ok(await mini.evaluate((el) => el === document.activeElement));
+      }
+      await fits();
       await press(touch ? "关闭切换主机" : "关闭主机管理");
+      const scope = button(sidebar, "切换和管理主机 · 构建机、Mac mini · mini");
+      await scope.getByText("+1", { exact: true }).waitFor();
+      await sidebar.getByRole("tab", { name: /^全舰队 39$/ }).waitFor();
+      await hit(scope);
+      await hit(lab);
+      assert.deepEqual((await config()).hostScopes, ["mini"]);
+      await press(touch ? "关闭切换主机" : "关闭主机管理");
+      await button(sidebar, "切换和管理主机 · Mac mini · mini").waitFor();
+      await hit(button(sidebar, /^切换和管理主机/));
+      await press("查看全部主机");
+      assert.deepEqual((await config()).hostScopes, []);
+      await button(sidebar, "切换和管理主机 · 全部主机").waitFor();
       await button(sidebar, "视图设置").waitFor();
       assert.deepEqual(errors, []);
     },

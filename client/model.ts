@@ -72,12 +72,13 @@ export const appearances = {
 export type Appearance = keyof typeof appearances;
 const names = z.array(z.string());
 const order = z.enum(sorts);
-export const schema = z.object({
+const layout = z.object({
   appearance: z
     .enum(Object.keys(appearances) as [Appearance, ...Appearance[]])
     .catch("auto"),
   // Paseo identities are stable across connection and label changes.
-  hostScope: z.string().default(""),
+  // No host chosen means every host is in view.
+  hostScopes: z.array(z.string()).catch([]),
   hostProfiles: z
     .record(
       z.string(),
@@ -121,7 +122,31 @@ export const schema = z.object({
     }),
   fold: z.record(z.string(), z.boolean()).default({}),
 });
-export type Config = z.infer<typeof schema>;
+// Earlier versions kept a single host, or none for all of them. Read it as a
+// one-host list and drop it, so every saved scope has the same shape.
+function savedScopes(values: Record<string, unknown>) {
+  const list = Array.isArray(values.hostScopes)
+    ? values.hostScopes
+    : typeof values.hostScope === "string"
+      ? [values.hostScope]
+      : [];
+  return [
+    ...new Set(
+      list.filter((id): id is string => typeof id === "string" && !!id),
+    ),
+  ];
+}
+export const schema = z.preprocess(
+  (values) =>
+    values && typeof values === "object" && !Array.isArray(values)
+      ? {
+          ...(values as Record<string, unknown>),
+          hostScopes: savedScopes(values as Record<string, unknown>),
+        }
+      : values,
+  layout,
+);
+export type Config = z.infer<typeof layout>;
 export type W = Pick<
   PluginWorkspaceSnapshot,
   | "ref"

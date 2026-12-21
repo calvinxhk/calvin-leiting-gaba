@@ -37,7 +37,7 @@ import { ActionRow } from "./action-row";
 import { RadarButton } from "./brand";
 import { useBrandRow } from "./bridge";
 import { HostPicker } from "./host-picker";
-import { connectionNames } from "./hosts";
+import { connectionNames, inScope } from "./hosts";
 import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
 import { StationBackdrop, Wordmark } from "./orbit";
@@ -152,8 +152,10 @@ export function Directory({
     [root],
   );
   const filtering = focus === "finished" && unreadOnly && !!unread.count;
+  // Effects below restart when the set of hosts in view changes.
+  const scopeKey = c?.hostScopes.join("\n");
   useEffect(() => setClosed(new Set()), [focus, filtering]);
-  useEffect(() => setUnreadOnly(false), [c?.hostScope]);
+  useEffect(() => setUnreadOnly(false), [scopeKey]);
   useEffect(() => {
     if (!unread.count) setUnreadOnly(false);
   }, [unread.count]);
@@ -161,11 +163,7 @@ export function Directory({
     () => (view ? monograms(view.all.children.map(({ name }) => name)) : null),
     [view?.all],
   );
-  const outside = !!(
-    c?.hostScope &&
-    nav.currentHostId &&
-    c.hostScope !== nav.currentHostId
-  );
+  const outside = !!(c && nav.currentHostId && !inScope(c, nav.currentHostId));
   const current = useMemo(
     () =>
       !outside && view
@@ -188,7 +186,7 @@ export function Directory({
     setOpened((previous) =>
       expandProject(expandProject(previous, currentKey), currentWorkspace),
     );
-  }, [agentKey, workspaceKey, currentKey, currentWorkspace, c?.hostScope]);
+  }, [agentKey, workspaceKey, currentKey, currentWorkspace, scopeKey]);
   const listed = useMemo(
     () =>
       root && focus !== "all"
@@ -262,7 +260,7 @@ export function Directory({
   useLayoutEffect(() => {
     if (touch)
       drag.list.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [touch, drag.list, c?.hostScope]);
+  }, [touch, drag.list, scopeKey]);
   if (!c || !root || !view || !listed)
     return (
       <Panel>
@@ -278,14 +276,18 @@ export function Directory({
     if (prefs.status !== "ready" || prefs.saving) return false;
     return prefs.save(next, prefs.revision);
   }
-  const { all, scoped, online, scopeName, selected } = view;
+  const { all, scoped, online, scopeName, selection } = view;
+  const scoped_ = c.hostScopes.length > 0;
+  const selectedOnline = selection.filter(
+    (host) => host.status === "online",
+  ).length;
   function changeFocus(next: Focus, onlyUnread = false) {
     drag.list.current?.scrollToOffset({ offset: 0, animated: false });
     setFocus(next);
     setUnreadOnly(onlyUnread);
   }
   const hiddenCount = scoped.children.length - root.children.length;
-  const unavailable = c.hostScope && selected?.status !== "online";
+  const unavailable = scoped_ && !selectedOnline;
   function manageProjects() {
     setOptions(true);
     setTab("项目");
@@ -304,10 +306,12 @@ export function Directory({
       <Button label="重读设置" on={() => void prefs.reload()} />
     </Panel>
   );
-  const scoped_ = !!c.hostScope;
   const healthy = scoped_
-    ? selected?.status === "online"
+    ? selectedOnline > 0 && selectedOnline === selection.length
     : online === hosts.length && online > 0;
+  // One host keeps its name. Several lead with the first and count the rest.
+  const [lead] = selection;
+  const more = selection.length - 1;
   const overviewMenu = (
     <View pointerEvents={prefs.saving ? "none" : "auto"}>
       <ViewMenu
@@ -335,7 +339,12 @@ export function Directory({
         {!brandRow && <RadarButton on={overview} />}
         {wordmark && <Wordmark small abbreviated={abbreviated} />}
         <ActionRow
-          label={"切换和管理主机 · " + scopeName}
+          label={
+            "切换和管理主机 · " +
+            (more > 0
+              ? selection.map((host) => host.label).join("、")
+              : scopeName)
+          }
           fill
           on={() => manageHosts(true)}
         >
@@ -352,8 +361,24 @@ export function Directory({
             }}
           />
           <T bold size={sizes.project} lines={touch ? 2 : 1}>
-            {scopeName}
+            {more > 0 ? lead.label : scopeName}
           </T>
+          {more > 0 && (
+            <View
+              style={{
+                flexShrink: 0,
+                minWidth: 20,
+                paddingHorizontal: 5,
+                borderRadius: 9,
+                alignItems: "center",
+                backgroundColor: colors.selection,
+              }}
+            >
+              <T bold tabular size={sizes.secondary} color={colors.accentText}>
+                {"+" + more}
+              </T>
+            </View>
+          )}
           {showOnline &&
             (!healthy || (touch && !scoped_ && hosts.length > 1)) && (
               <View style={{ flexShrink: 0 }}>
@@ -363,9 +388,11 @@ export function Directory({
                   size={sizes.secondary}
                 >
                   {scoped_
-                    ? selected
-                      ? connectionNames[selected.status]
-                      : "未连接"
+                    ? more > 0
+                      ? selectedOnline + "/" + selection.length
+                      : lead
+                        ? connectionNames[lead.status]
+                        : "未连接"
                     : healthy
                       ? online + " 台在线"
                       : online +
@@ -421,7 +448,7 @@ export function Directory({
         <CreatePanel
           intent={creating}
           hosts={hosts}
-          scope={c.hostScope}
+          scopes={c.hostScopes}
           ws={ws}
           agents={agents}
           nav={nav}
@@ -458,7 +485,7 @@ export function Directory({
               (w) =>
                 !w.background &&
                 onlineHosts.has(w.ref.hostId) &&
-                (!c.hostScope || c.hostScope === w.ref.hostId),
+                inScope(c, w.ref.hostId),
             )}
             close={() => setTab(undefined)}
           />
@@ -646,10 +673,11 @@ export function Directory({
               label="定位当前"
               disabled={prefs.saving}
               on={() => {
-                const hostScope = nav.currentHostId!;
+                // Bring the current host into view beside the chosen ones.
+                const hostScopes = [...c.hostScopes, nav.currentHostId!];
                 const project = selectedProject(all.children, nav);
                 const next = project ? setProjectVisible(c, project, true) : c;
-                void save({ ...next, hostScope });
+                void save({ ...next, hostScopes });
               }}
             />
           </View>
@@ -735,12 +763,12 @@ export function Directory({
                           : "当前没有可见工作区"
                   }
                 >
-                  {c.hostScope && (
+                  {scoped_ && (
                     <Button
                       small
                       label="查看全部主机"
                       disabled={prefs.saving}
-                      on={() => void save({ ...c, hostScope: "" })}
+                      on={() => void save({ ...c, hostScopes: [] })}
                     />
                   )}
                   {!!hiddenCount && (
