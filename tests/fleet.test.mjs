@@ -22,6 +22,8 @@ const {
   fleetView,
   setHostProfile,
   sidebarRows,
+  hostSidebarRows,
+  dragGroups,
   selectedWorkspaceKey,
   tasks,
   resolveWorkspace,
@@ -239,6 +241,60 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
       (line) => line.n.level === "folder",
     ),
     false,
+  );
+});
+
+test("按主机分组：主机领头，同名项目在各主机下只含本机会话，折叠和拖放互不串门", () => {
+  const root = tree(hosts, ws, agents, config);
+  const order = hosts.map((host) => host.serverId);
+  const opened = new Set(root.children.map((project) => project.key));
+  const lines = hostSidebarRows(root, config, {}, order, opened);
+  const heads = lines.filter((line) => line.n.level === "host");
+  // Offline hosts carry nothing in the tree, so they get no section.
+  assert.deepEqual(
+    heads.map((line) => line.section),
+    order.filter((id) => id !== offline),
+  );
+  for (const line of lines)
+    if (line.n.a) assert.equal(line.n.a.ref.hostId, line.section);
+  assert.equal(lines.filter((line) => line.n.a).length, 4);
+  const ids = lines.map((line) => line.section + "|" + line.n.key);
+  assert.equal(new Set(ids).size, ids.length);
+  // The same project key appears under both hosts, so folds and creators
+  // still follow the project.
+  const alpha = root.children.find((project) => project.name === "Alpha");
+  assert.deepEqual(
+    lines
+      .filter((line) => line.n.key === alpha.key)
+      .map((line) => [line.section, line.n.total]),
+    [
+      [dev, 2],
+      [lab, 1],
+    ].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])),
+  );
+  const groups = dragGroups(undefined, lines);
+  assert.equal(groups.has(alpha.key), false);
+  for (const line of lines.filter((line) => line.n.a))
+    assert.ok(
+      groups
+        .get(line.n.key)
+        ?.keys.every((key) => JSON.parse(key.slice(2))[0] === line.section) ??
+        true,
+    );
+  const folded = hostSidebarRows(
+    root,
+    { ...config, fold: { ["host:" + dev]: true } },
+    {},
+    order,
+    opened,
+  );
+  assert.deepEqual(
+    folded.filter((line) => line.section === dev).map((line) => line.n.level),
+    ["host"],
+  );
+  assert.equal(
+    folded.filter((line) => line.section === lab).length,
+    lines.filter((line) => line.section === lab).length,
   );
 });
 
