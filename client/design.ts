@@ -119,6 +119,8 @@ export const icons = {
   lower: "ArrowDown",
   checked: "SquareCheck",
   unchecked: "Square",
+  partial: "SquareMinus",
+  undo: "Undo2",
   rotateRight: "RotateCw",
   close: "X",
   done: "CheckCheck",

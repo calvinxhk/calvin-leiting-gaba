@@ -82,18 +82,25 @@ for (const [engine, width, height] of targets) {
       await fits();
       await press("返回");
       await press(/^归组 · /);
-      const first = panel.getByRole("checkbox").first();
-      await hit(first);
-      assert.equal(await first.getAttribute("aria-checked"), "true");
-      const name = panel.getByPlaceholder("输入项目名");
+      // Rows sit under their current project; the first checkbox is a header.
+      const rows = () => panel.getByRole("checkbox");
+      await hit(rows().nth(1));
+      assert.equal(await rows().nth(1).getAttribute("aria-checked"), "true");
+      assert.equal(await rows().first().getAttribute("aria-checked"), "mixed");
+      const name = panel.getByPlaceholder("新项目名");
       await name.fill("星际漫游");
       await name.press("Enter");
       await panel.getByText("已选 0 / 15", { exact: true }).waitFor();
       assert.deepEqual(Object.values((await config()).mapping), ["星际漫游"]);
-      await press("工作区集合");
-      await hit(panel.getByRole("checkbox").last());
-      await panel.getByPlaceholder("输入工作区集合名").fill("模拟轨道");
-      await press("归入集合 · 1");
+      await press(/^恢复到 /);
+      assert.deepEqual((await config()).mapping, {});
+      await hit(rows().nth(1));
+      await press(/^移入 /);
+      assert.equal(Object.keys((await config()).mapping).length, 1);
+      await hit(panel.getByRole("tab", { name: "合并工作区" }));
+      await hit(rows().last());
+      await panel.getByPlaceholder("新文件夹名").fill("模拟轨道");
+      await press("移入 模拟轨道");
       assert.deepEqual(Object.values((await config()).collections), [
         "模拟轨道",
       ]);
