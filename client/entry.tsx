@@ -294,11 +294,14 @@ export function Totals({
   node,
   shown,
   plain = false,
+  inline = false,
 }: {
   node: NodeRow;
   shown: string[];
   // A narrowed list already counts only what the tab asked for.
   plain?: boolean;
+  // Keep both counts on one line, even under a finger.
+  inline?: boolean;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -310,8 +313,8 @@ export function Totals({
     <View
       style={{
         ...row,
-        flexDirection: sizes.finger && waiting ? "column" : "row",
-        gap: sizes.finger ? 1 : 6,
+        flexDirection: sizes.finger && waiting && !inline ? "column" : "row",
+        gap: sizes.finger && !inline ? 1 : 6,
         paddingRight: sizes.finger ? 0 : 6,
         paddingLeft: 2,
       }}

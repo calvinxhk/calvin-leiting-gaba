@@ -29,6 +29,8 @@ export type SidebarLine = {
   // The workspace row a nested session sits under. Its siblings in `parent`
   // are the sessions of that workspace only.
   group?: string;
+  // The host section a row sits in when the sidebar leads with hosts.
+  section?: string;
 };
 
 export function selectedProject(projects: NodeRow[], selection: Selection) {
@@ -247,6 +249,68 @@ export function sidebarRows(
       });
       if (!collapsed) appendSessions(workspace.children, true, workspace.key);
     });
+  });
+  return output;
+}
+
+// Hosts lead and each carries the projects it holds. A project on two hosts
+// appears under both, holding only that host's workspaces. Project keys stay
+// the same, so folds, creators and visibility follow the project as before.
+export function hostSidebarRows(
+  root: NodeRow,
+  config: Config,
+  selection: Selection,
+  hostOrder: readonly string[],
+  opened?: ReadonlySet<string>,
+  narrowed?: ReadonlySet<string>,
+): SidebarLine[] {
+  const sections = new Map<string, NodeRow[]>();
+  const machines = new Map<string, NodeRow>();
+  for (const project of root.children)
+    for (const machine of project.children) {
+      if (!machine.h) continue;
+      const id = machine.h.serverId;
+      machines.set(id, machine);
+      const projects = sections.get(id) ?? [];
+      projects.push(branchRow(project.key, project.name, "product", [machine]));
+      sections.set(id, projects);
+    }
+  const rank = (id: string) => {
+    const index = hostOrder.indexOf(id);
+    return index < 0 ? hostOrder.length : index;
+  };
+  const ids = [...sections.keys()].sort((a, b) => rank(a) - rank(b));
+  const output: SidebarLine[] = [];
+  ids.forEach((id, index) => {
+    const projects = sections.get(id)!;
+    const head = branchRow(
+      "host:" + id,
+      machines.get(id)!.name,
+      "host",
+      projects,
+    );
+    head.h = machines.get(id)!.h;
+    const folded = narrowed
+      ? narrowed.has(head.key)
+      : (config.fold[head.key] ?? false);
+    output.push({
+      n: head,
+      parent: root,
+      index,
+      folded,
+      current: false,
+      showHost: false,
+      section: id,
+    });
+    if (folded) return;
+    const sub = branchRow(root.key, root.name, root.level, projects);
+    for (const line of sidebarRows(sub, config, selection, opened, narrowed))
+      output.push({
+        ...line,
+        section: id,
+        // Drag groups are per host, though the order is saved per project.
+        group: id + "|" + (line.group ?? line.parent.key),
+      });
   });
   return output;
 }

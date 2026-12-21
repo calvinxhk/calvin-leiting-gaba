@@ -89,7 +89,9 @@ export function SidebarItem({
   const agent = n.a;
   const project = n.level === "product";
   const plain = !manual && !edit;
-  const grip = (project || !!agent) && siblings > 1 && plain && !toggle;
+  // Under host sections a project repeats per host, so it keeps its place.
+  const grip =
+    (project ? !line.section : !!agent) && siblings > 1 && plain && !toggle;
   const workspace = n.level === "folder" ? n.w : undefined;
   const expandable =
     !agent &&
@@ -131,7 +133,14 @@ export function SidebarItem({
     if (agent && (showHost || shown.includes("始终显示主机")))
       return hostLabel(hosts, agent.ref.hostId);
     if (workspace && showHost) return hostLabel(hosts, workspace.ref.hostId);
-    if (!project || c.hostScopes.length === 1 || hosts.length < 2) return;
+    // A host section already names the machine above its projects.
+    if (
+      !project ||
+      line.section ||
+      c.hostScopes.length === 1 ||
+      hosts.length < 2
+    )
+      return;
     if (n.children.length === 1) return n.children[0].h?.label;
     if (toggle) return;
     if (touch && folded && !shown.includes("主机数"))

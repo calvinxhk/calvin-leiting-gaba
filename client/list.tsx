@@ -28,6 +28,7 @@ import {
   selectedWorkspaceKey,
   sessionMatcher,
   sidebarRows,
+  hostSidebarRows,
   type Selection,
 } from "./sidebar";
 import type { Focus } from "./stages";
@@ -45,6 +46,7 @@ import { StatusTabs } from "./status-tabs";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
+import { HostSection } from "./host-section";
 import { ViewMenu } from "./view-menu";
 export type Nav = Selection & {
   newWorkspace?: (project: NonNullable<W["project"]>) => void;
@@ -214,13 +216,22 @@ export function Directory({
   const lines = useMemo(
     () =>
       c && listed
-        ? sidebarRows(
-            listed,
-            c,
-            outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
-            opened,
-            narrowed ? closed : undefined,
-          )
+        ? c.groupBy === "host"
+          ? hostSidebarRows(
+              listed,
+              c,
+              outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
+              hosts.map((host) => host.serverId),
+              opened,
+              narrowed ? closed : undefined,
+            )
+          : sidebarRows(
+              listed,
+              c,
+              outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
+              opened,
+              narrowed ? closed : undefined,
+            )
         : [],
     [
       listed,
@@ -232,9 +243,15 @@ export function Directory({
       opened,
       narrowed,
       closed,
+      hosts,
     ],
   );
-  const groups = useMemo(() => dragGroups(root, lines), [root, lines]);
+  // Projects repeat under each host, so only sessions move by hand there.
+  const hostFirst = c?.groupBy === "host";
+  const groups = useMemo(
+    () => dragGroups(hostFirst ? undefined : root, lines),
+    [root, lines, hostFirst],
+  );
   function drop(group: DragGroup, source: string, slot: number) {
     if (!view || !c) return;
     const next =
@@ -736,7 +753,7 @@ export function Directory({
             style={{ flex: 1 }}
             keyboardShouldPersistTaps="handled"
             data={lines}
-            keyExtractor={(l) => l.n.key}
+            keyExtractor={(l) => (l.section ? l.section + "|" : "") + l.n.key}
             ListHeaderComponent={header}
             ListEmptyComponent={
               focus !== "all" ? (
@@ -782,46 +799,66 @@ export function Directory({
                 </Empty>
               )
             }
-            renderItem={({ item }) => (
-              <SidebarItem
-                moveRow={(key, slot) => {
-                  const group = groups.get(key);
-                  if (group) drop(group, key, slot);
-                }}
-                line={item}
-                config={c}
-                nav={nav}
-                hosts={hosts}
-                saving={prefs.saving}
-                save={save}
-                edit={edit}
-                manual={manual}
-                picker={picker}
-                pick={pick}
-                target={target}
-                choose={choose}
-                create={begin}
-                drag={drag}
-                toggle={
-                  narrowed
-                    ? (key) =>
-                        setClosed((previous) => {
-                          const next = new Set(previous);
-                          if (!next.delete(key)) next.add(key);
-                          return next;
-                        })
-                    : undefined
-                }
-                collapse={(key) =>
-                  setOpened((previous) => {
-                    if (!previous.has(key)) return previous;
-                    const next = new Set(previous);
-                    next.delete(key);
-                    return next;
-                  })
-                }
-              />
-            )}
+            renderItem={({ item }) =>
+              item.n.level === "host" ? (
+                <HostSection
+                  line={item}
+                  config={c}
+                  current={item.section === nav.currentHostId}
+                  saving={prefs.saving}
+                  save={save}
+                  toggle={
+                    narrowed
+                      ? (key) =>
+                          setClosed((previous) => {
+                            const next = new Set(previous);
+                            if (!next.delete(key)) next.add(key);
+                            return next;
+                          })
+                      : undefined
+                  }
+                />
+              ) : (
+                <SidebarItem
+                  moveRow={(key, slot) => {
+                    const group = groups.get(key);
+                    if (group) drop(group, key, slot);
+                  }}
+                  line={item}
+                  config={c}
+                  nav={nav}
+                  hosts={hosts}
+                  saving={prefs.saving}
+                  save={save}
+                  edit={edit}
+                  manual={manual}
+                  picker={picker}
+                  pick={pick}
+                  target={target}
+                  choose={choose}
+                  create={begin}
+                  drag={drag}
+                  toggle={
+                    narrowed
+                      ? (key) =>
+                          setClosed((previous) => {
+                            const next = new Set(previous);
+                            if (!next.delete(key)) next.add(key);
+                            return next;
+                          })
+                      : undefined
+                  }
+                  collapse={(key) =>
+                    setOpened((previous) => {
+                      if (!previous.has(key)) return previous;
+                      const next = new Set(previous);
+                      next.delete(key);
+                      return next;
+                    })
+                  }
+                />
+              )
+            }
           />
         </View>
       </View>

@@ -54,6 +54,7 @@ export function ActionRow({
       accessibilityLabel={label}
       accessibilityState={{ selected, disabled, expanded, checked }}
       aria-checked={checked}
+      aria-expanded={expanded}
       disabled={disabled}
       onHoverIn={() => setHover(true)}
       onHoverOut={() => setHover(false)}

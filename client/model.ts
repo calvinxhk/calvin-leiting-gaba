@@ -90,6 +90,9 @@ const layout = z.object({
     )
     .default({}),
   workspaceView: z.enum(["auto", "flat"]).default("auto"),
+  // The sidebar's outer level: projects with their hosts inside, or hosts
+  // with the projects they carry.
+  groupBy: z.enum(["project", "host"]).catch("project"),
   // These preferences follow the visible project group, across hosts.
   projectVisibility: z.record(z.string(), z.boolean()).default({}),
   hideEmptyProjects: z.boolean().default(false),
