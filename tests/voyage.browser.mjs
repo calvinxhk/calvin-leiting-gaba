@@ -481,6 +481,10 @@ for (const [engine, w, h] of [
       await button(sidebar, /^会话 侧栏视觉优化/).waitFor();
       if (touch) await dock.tap();
       else await dock.press("Space");
+      assert.equal(await dock.getAttribute("aria-selected"), "true");
+      const fleet = sidebar.getByRole("tab", { name: "全舰队 6" });
+      if (touch) await fleet.tap();
+      else await fleet.press("Enter");
       assert.equal(
         await sidebar
           .getByRole("tab", { name: "全舰队 6" })

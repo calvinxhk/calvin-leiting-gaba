@@ -6,7 +6,6 @@ import { mountBrandRow } from "./bridge";
 import { panelPalette } from "./contrast";
 import { useData } from "./data";
 import { sizesFor, towerName } from "./design";
-import { visibleRoot } from "./model";
 import { OrbitMark } from "./orbit";
 import { Colors, Metrics, T, useColors, useSizes } from "./ui";
 
@@ -47,10 +46,9 @@ export function BrandRow(props: PluginSidebarItemProps) {
   const { view, prefs } = useData();
   const sizes = sizesFor(props.layout);
   useEffect(mountBrandRow, []);
-  const count =
-    view && prefs.status === "ready"
-      ? visibleRoot(view.all, prefs.values).need
-      : 0;
+  // The badge sits above the sidebar's own counts, so it covers the same
+  // hosts and projects. The tower itself still totals every host.
+  const count = view && prefs.status === "ready" ? view.root.need : 0;
   return (
     <Colors.Provider value={panelPalette(props.theme.colors)}>
       <Metrics.Provider value={sizes}>

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import { View } from "react-native";
 import { TouchSheet } from "./touch-sheet";
 import { ActionRow } from "./action-row";
-import { ArchiveWorkspace } from "./archive-workspace";
 import type { CreationTarget } from "./create-panel";
 import { projectless, projectLocations } from "./creation";
 import { Entry, ProjectMark, Totals } from "./entry";
@@ -17,7 +16,6 @@ import {
   type Host,
 } from "./model";
 import { ProjectGrip, SessionGrip, type RowDrag } from "./row-drag";
-import { RenameWorkspace } from "./rename-workspace";
 import { SessionActions, actionSlot } from "./session";
 import { projectWorkspaces, type SidebarLine } from "./sidebar";
 import {
@@ -31,7 +29,8 @@ import {
   keyboardFocus,
 } from "./ui";
 import { workspaceCount } from "./workspace-info";
-import { Workspaces } from "./workspaces";
+import { WorkspaceMenu } from "./workspace-menu";
+import { ProjectMenu } from "./workspaces";
 
 export function SidebarItem({
   line,
@@ -81,10 +80,6 @@ export function SidebarItem({
   const sizes = useSizes();
   const [hover, over] = useState(false);
   const [inside, enter] = useState(false);
-  // The form open under a workspace row: its new name, or the archive check.
-  const [panel, setPanel] = useState<"" | "actions" | "rename" | "archive">("");
-  // Open while the user picks which host's project to edit in Paseo.
-  const [choosing, setChoosing] = useState(false);
   const shown = c.rowFields[n.key] ?? c.fields[n.level];
   const agent = n.a;
   const project = n.level === "product";
@@ -97,7 +92,11 @@ export function SidebarItem({
     !agent &&
     (n.total > 0 ||
       (project && c.workspaceView === "auto" && workspaceCount(n) > 1));
-  const showFolders = () => pick(picker === n.key ? "" : n.key);
+  // One menu is open at a time. A project repeats under each host section.
+  const menuKey = (line.section ? line.section + "|" : "") + n.key;
+  const menuOpen = picker === menuKey;
+  const closeMenu = () => pick("");
+  const toggleMenu = () => pick(menuOpen ? "" : menuKey);
   // A project row can merge same-named projects from several hosts. Paseo
   // edits each one separately, on the host that owns it.
   const openSettings = nav.projectSettings;
@@ -105,30 +104,29 @@ export function SidebarItem({
   const scratch = project && projectless(projectWorkspaces(n));
   const locations = useMemo(
     () =>
-      project && openSettings ? projectLocations(projectWorkspaces(n)) : [],
-    [project, !!openSettings, n],
+      project && openSettings && !scratch
+        ? projectLocations(projectWorkspaces(n))
+        : [],
+    [project, !!openSettings, scratch, n],
   );
-  // The chooser closes by itself when a host leaves or the list is edited.
-  const picking = choosing && plain && locations.length > 1;
-  const editProject = () => {
-    const single = locations.length === 1;
-    setChoosing(!single && !picking);
-    if (single) openSettings?.(locations[0].ref);
-  };
+  const places = project ? workspaceCount(n) : 0;
+  // Several workspaces get rows of their own unless the list is kept flat.
+  const listed = c.workspaceView === "auto" && places > 1;
+  const hasMenu = project
+    ? locations.length > 0 || (places > 0 && !listed)
+    : !!workspace && !workspace.pending;
   const action = () => {
     if (agent) return nav.agent(agent);
-    if (!expandable) return workspace ? nav.folder(workspace) : showFolders();
+    if (!expandable) return workspace ? nav.folder(workspace) : toggleMenu();
     if (toggle) return toggle(n.key);
     if (saving) return;
-    if (!folded && picker === n.key) pick("");
+    if (!folded && menuOpen) closeMenu();
     void save({ ...c, fold: { ...c.fold, [n.key]: !folded } }).then((saved) => {
       if (!saved || folded) return;
       collapse(n.key);
     });
   };
   const touch = sizes.finger;
-  const closePanel = () => setPanel("");
-  const openActions = () => setPanel("actions");
   const createHere = () =>
     create(workspace ? { workspace, name: n.name } : { project: n });
   function hostCaption() {
@@ -152,8 +150,7 @@ export function SidebarItem({
     if (!touch || !plain) return;
     if (agent) return details;
     if (toggle) return;
-    if (project) return showFolders;
-    if (workspace && !workspace.pending) return openActions;
+    if (hasMenu) return toggleMenu;
   }
   const entry = (covered = false, details?: () => void) => (
     <Entry
@@ -178,8 +175,7 @@ export function SidebarItem({
   );
   // A mouse reveals the row's buttons on approach. A finger keeps the one it
   // needs most, so nothing depends on hovering.
-  const revealed =
-    sizes.finger || hover || inside || !!panel || picker === n.key || picking;
+  const revealed = sizes.finger || hover || inside || menuOpen;
   const lifted = drag.hint?.source === n.key || drag.lifted === n.key;
   return (
     <View>
@@ -310,68 +306,6 @@ export function SidebarItem({
               <>
                 {revealed && (
                   <View style={{ ...row, gap: 0 }}>
-                    {/* A status tab lists sessions for triage. It keeps the
-                        one button that starts work and leaves out the ones
-                        that rearrange the list. */}
-                    {!toggle && (
-                      <>
-                        {project && (!touch || (expandable && !folded)) && (
-                          <Tool
-                            icon="folder"
-                            label={"查看工作区 " + n.name}
-                            selected={picker === n.key}
-                            on={showFolders}
-                          />
-                        )}
-                        {project && !touch && openSettings && !scratch && (
-                          <Tool
-                            icon="settings"
-                            label={"项目设置 · " + n.name}
-                            selected={picking}
-                            expanded={
-                              locations.length > 1 ? picking : undefined
-                            }
-                            disabled={!locations.length}
-                            on={editProject}
-                          />
-                        )}
-                        {touch && workspace && !workspace.pending && (
-                          <Tool
-                            icon="more"
-                            label={"工作区操作 " + n.name}
-                            selected={!!panel}
-                            on={openActions}
-                          />
-                        )}
-                        {!touch && workspace && !workspace.pending && (
-                          <Tool
-                            icon="edit"
-                            label={"重命名工作区 " + n.name}
-                            selected={panel === "rename"}
-                            on={() =>
-                              setPanel(panel === "rename" ? "" : "rename")
-                            }
-                          />
-                        )}
-                        {!touch && workspace && !workspace.pending && (
-                          <Tool
-                            icon="archive"
-                            label={"归档工作区 " + n.name}
-                            selected={panel === "archive"}
-                            on={() =>
-                              setPanel(panel === "archive" ? "" : "archive")
-                            }
-                          />
-                        )}
-                        {workspace && !!n.total && !sizes.finger && (
-                          <Tool
-                            icon="open"
-                            label={"打开工作区 " + n.name}
-                            on={() => nav.folder(workspace)}
-                          />
-                        )}
-                      </>
-                    )}
                     {(!touch || !workspace) && (
                       <Tool
                         icon="add"
@@ -380,6 +314,21 @@ export function SidebarItem({
                         on={createHere}
                       />
                     )}
+                    {/* A status tab lists sessions for triage, so it keeps
+                        only the button that starts work. */}
+                    {!toggle &&
+                      hasMenu &&
+                      (!touch || !project || (expandable && !folded)) && (
+                        <Tool
+                          icon="more"
+                          label={
+                            (project ? "项目操作 " : "工作区操作 ") + n.name
+                          }
+                          selected={menuOpen}
+                          expanded={menuOpen}
+                          on={toggleMenu}
+                        />
+                      )}
                   </View>
                 )}
                 {!touch && <Totals node={n} shown={shown} plain={!!toggle} />}
@@ -388,67 +337,27 @@ export function SidebarItem({
           </View>
         )}
       </View>
-      {panel && workspace && plain && (
-        <TouchSheet title="工作区" close={closePanel}>
-          {panel === "actions" ? (
-            <View style={{ gap: 4 }}>
-              <T bold lines={3}>
-                {n.name}
-              </T>
-              <T muted size={sizes.secondary} lines={3}>
-                {hostLabel(hosts, workspace.ref.hostId)} · {workspace.directory}
-              </T>
-              <ActionRow
-                label={"新建会话 · " + n.name}
-                on={() => {
-                  closePanel();
-                  createHere();
-                }}
-              >
-                <Icon name="add" color={sheet.accentText} />
-                <T color={sheet.accentText}>新建会话</T>
-              </ActionRow>
-              <ActionRow
-                label={"打开工作区 " + n.name}
-                on={() => {
-                  closePanel();
-                  nav.folder(workspace);
-                }}
-              >
-                <Icon name="open" color={sheet.foreground} />
-                <T>打开工作区</T>
-              </ActionRow>
-              <ActionRow
-                label={"重命名工作区 " + n.name}
-                on={() => setPanel("rename")}
-              >
-                <Icon name="edit" color={sheet.foreground} />
-                <T>重命名</T>
-              </ActionRow>
-              <View style={{ height: 1, backgroundColor: sheet.border }} />
-              <ActionRow
-                label={"归档工作区 " + n.name}
-                on={() => setPanel("archive")}
-              >
-                <Icon name="archive" color={sheet.statusDanger} />
-                <T color={sheet.statusDanger}>归档工作区</T>
-              </ActionRow>
-            </View>
-          ) : panel === "rename" ? (
-            <RenameWorkspace
-              workspace={workspace}
-              shown={n.name}
-              close={closePanel}
-            />
-          ) : (
-            <ArchiveWorkspace
-              machine={hostLabel(hosts, workspace.ref.hostId)}
-              workspace={workspace}
-              shown={n.name}
-              sessions={n.total}
-              close={closePanel}
-            />
-          )}
+      {menuOpen && workspace && hasMenu && plain && !toggle && (
+        <TouchSheet title="工作区" close={closeMenu}>
+          <WorkspaceMenu
+            workspace={workspace}
+            name={n.name}
+            machine={hostLabel(hosts, workspace.ref.hostId)}
+            sessions={n.total}
+            create={
+              touch
+                ? () => {
+                    closeMenu();
+                    createHere();
+                  }
+                : undefined
+            }
+            open={() => {
+              closeMenu();
+              nav.folder(workspace);
+            }}
+            close={closeMenu}
+          />
         </TouchSheet>
       )}
       {edit && target === n.key && (
@@ -478,66 +387,24 @@ export function SidebarItem({
           />
         </Panel>
       )}
-      {picking && (
-        <Panel>
-          <View style={row}>
-            <T flex bold size={sizes.control} lines={2}>
-              项目设置 · {n.name}
-            </T>
-            <Tool
-              icon="close"
-              label="关闭项目设置"
-              on={() => setChoosing(false)}
-            />
-          </View>
-          {locations.map((location) => {
-            const machine = hostLabel(hosts, location.ref.hostId);
-            return (
-              <ActionRow
-                key={location.ref.key}
-                label={"项目设置 " + machine + " · " + location.root}
-                on={() => {
-                  setChoosing(false);
-                  openSettings?.(location.ref);
-                }}
-              >
-                <Icon name="host" role="symbol" color={colors.accentText} />
-                <View style={{ flex: 1 }}>
-                  <T bold lines={2}>
-                    {machine}
-                  </T>
-                  {location.name !== n.name && (
-                    <T size={sizes.control}>{location.name}</T>
-                  )}
-                  <T size={sizes.secondary} muted lines={3}>
-                    {location.root || location.name}
-                  </T>
-                </View>
-                <Icon name="open" color={colors.foregroundMuted} />
-              </ActionRow>
-            );
-          })}
-        </Panel>
-      )}
-      {picker === n.key && project && (
-        <TouchSheet title={"工作区 · " + n.name} close={() => pick("")}>
-          <Workspaces
+      {menuOpen && project && hasMenu && plain && !toggle && (
+        <TouchSheet title={"项目 · " + n.name} close={closeMenu}>
+          <ProjectMenu
             project={n}
+            listed={listed}
             hosts={hosts}
             fields={c.fields.folder}
             currentKey={nav.workspaceKey}
-            close={() => pick("")}
-            settings={
-              openSettings &&
-              ((ref) => {
-                pick("");
-                openSettings(ref);
-              })
-            }
+            locations={locations}
+            settings={(location) => {
+              closeMenu();
+              openSettings?.(location.ref);
+            }}
             open={(workspace) => {
-              pick("");
+              closeMenu();
               nav.folder(workspace);
             }}
+            close={closeMenu}
           />
         </TouchSheet>
       )}

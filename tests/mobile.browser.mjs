@@ -204,7 +204,10 @@ async function checkSidebar(page) {
         0,
       );
   }
+  // A second tap keeps the tab; only the last one shows everything.
   await tabs.nth(2).tap();
+  assert.equal(await tabs.nth(2).getAttribute("aria-selected"), "true");
+  await tabs.last().tap();
   assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
   await checkSettings(page, sidebar, dialog);
   await tap(sidebar, /^工作区操作 服务/);
@@ -324,7 +327,7 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
   await page.goto(preview);
   await tap(page, "侧边栏");
   for (const [label, title] of [
-    [/^项目 设计系统 /, "工作区 · 设计系统"],
+    [/^项目 设计系统 /, "项目 · 设计系统"],
     [/^工作区 服务/, "工作区"],
     [/^会话 导出进度/, "会话详情"],
   ]) {
@@ -433,7 +436,11 @@ for (const engine of [chromium, webkit]) {
       await need.focus();
       await page.keyboard.press("Enter");
       assert.equal(await need.getAttribute("aria-selected"), "true");
+      // Pressing or clicking it again stays put.
       await page.keyboard.press("Space");
+      await need.click();
+      assert.equal(await need.getAttribute("aria-selected"), "true");
+      await page.keyboard.press("End");
       assert.equal(
         await activeTab("全舰队 49").getAttribute("aria-selected"),
         "true",
@@ -1180,7 +1187,7 @@ for (const engine of [chromium, webkit]) {
 
 // Paseo edits a project's name and icon on its own settings page. The demo
 // page loads from a file, so the link falls back to Settings → Hosts.
-test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表中提供同一入口", async (step) => {
+test("项目设置按主机打开 Paseo 的项目页，手机在项目菜单中提供同一入口", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const page = await browser.newPage({
@@ -1193,7 +1200,7 @@ test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表�
   const target = page.locator("#target");
   const project = button(aside, /^项目 Aurora/);
   await project.hover();
-  await button(aside, "项目设置 · Aurora").click();
+  await button(aside, "项目操作 Aurora").click();
   // Same-named projects on several hosts are edited one host at a time.
   const places = aside.getByRole("button", {
     name: /^项目设置 .+ · \/Projects\/Aurora\//,
@@ -1208,16 +1215,24 @@ test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表�
       "项目设置 Mac mini · mini · /Projects/Aurora/0",
     ],
   );
+  // Its workspaces already have rows, so the menu does not repeat them.
+  assert.equal(
+    await aside.getByRole("button", { name: /^打开工作区 / }).count(),
+    0,
+  );
   assert.equal(await target.count(), 0);
   await places.nth(1).click();
   await target.getByText("模拟跳转 paseo://settings/hosts").waitFor();
   assert.equal(await places.count(), 0);
   await target.click();
-  // With one host in view the button opens the page at once.
+  // With one workspace in view its actions join the project's menu.
   await button(aside, /^切换和管理主机/).click();
   await page.getByRole("checkbox", { name: /^Mac mini · mini/ }).click();
   await button(aside, "关闭主机管理").click();
   await project.hover();
+  await button(aside, "项目操作 Aurora").click();
+  for (const name of [/^打开工作区 /, /^重命名工作区 /, /^归档工作区 /])
+    assert.equal(await aside.getByRole("button", { name }).count(), 1);
   await button(aside, "项目设置 · Aurora").click();
   await target.getByText("模拟跳转 paseo://settings/hosts").waitFor();
   assert.equal(await places.count(), 0);
@@ -1251,19 +1266,19 @@ test("项目设置按主机打开 Paseo 的项目页，手机在工作区列表�
     touchPoints: [],
   });
   const dialog = phone.getByRole("dialog", {
-    name: "工作区 · Nebula",
+    name: "项目 · Nebula",
     exact: true,
   });
   await dialog.waitFor();
-  const owners = dialog.getByRole("button", { name: /^项目设置 · / });
+  const owners = dialog.getByRole("button", { name: /^项目设置 / });
   assert.deepEqual(
     await owners.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute("aria-label")),
     ),
     [
-      "项目设置 · 构建机 · Nebula",
-      "项目设置 · 设计工作站 · Nebula",
-      "项目设置 · Mac mini · mini · Nebula",
+      "项目设置 构建机 · /Projects/Nebula/1",
+      "项目设置 设计工作站 · /Projects/Nebula/2",
+      "项目设置 Mac mini · mini · /Projects/Nebula/0",
     ],
   );
   await checkTarget(owners.first());
@@ -1301,8 +1316,7 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
   await add.waitFor();
   // Triage keeps the button that starts work and drops the ones that
   // rearrange the list.
-  for (const name of ["项目设置 · 设计系统", "查看工作区 设计系统"])
-    assert.equal(await button(aside, name).count(), 0);
+  assert.equal(await button(aside, "项目操作 设计系统").count(), 0);
   await add.click();
   await places.first().waitFor();
   assert.equal(await places.count(), all);
@@ -1444,7 +1458,10 @@ test("从头开始：不选项目直接新建会话，可换主机，归在无�
   await aside.getByText("随手查个问题").first().waitFor();
   // Its own + starts another one the same way.
   await group.hover();
+  await button(aside, "项目操作 无项目").click();
+  await button(aside, /^归档工作区 /).waitFor();
   assert.equal(await button(aside, "项目设置 · 无项目").count(), 0);
+  await button(aside, "项目操作 无项目").click();
   await button(aside, "新建 · 无项目").click();
   await button(aside, /^主机 · Mac mini/).waitFor();
   await button(aside, "关闭新建会话").click();
@@ -1650,4 +1667,108 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   await choose("创建并发送");
   await page.locator("#target").getByText(/demo-/).waitFor();
   await button(aside, "关闭新建会话").waitFor({ state: "detached" });
+});
+
+test("桌面项目行和工作区行只有新建与更多，菜单一次只开一个，平铺时才列出工作区", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  const project = button(aside, /^项目 设计系统/);
+  const workspace = button(aside, /^工作区 服务/);
+  const buttons = (row) =>
+    row.evaluate((node) =>
+      [...node.parentElement.querySelectorAll('[role="button"]')]
+        .map((item) => item.getAttribute("aria-label"))
+        .filter((label) =>
+          /^(新建|项目操作|工作区操作|打开|重命名|归档)/.test(label),
+        ),
+    );
+  await project.hover();
+  assert.deepEqual(await buttons(project), [
+    "新建 · 设计系统",
+    "项目操作 设计系统",
+  ]);
+  await workspace.hover();
+  assert.deepEqual(await buttons(workspace), [
+    "新建会话 · 服务 · 设计系统",
+    "工作区操作 服务 · 设计系统",
+  ]);
+
+  // The keyboard reaches the menu and its forms.
+  const more = button(aside, /^工作区操作 服务/);
+  await more.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await aside.getByPlaceholder("工作区名称").press("Escape");
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+
+  await more.click();
+  await button(aside, /^打开工作区 服务/).waitFor();
+  await project.hover();
+  await button(aside, "项目操作 设计系统").click();
+  await aside
+    .getByRole("button", { name: /^项目设置 / })
+    .first()
+    .waitFor();
+  assert.equal(
+    await aside.getByRole("button", { name: /^打开工作区 / }).count(),
+    0,
+  );
+  await button(aside, "项目操作 设计系统").click();
+
+  // A flat list has no workspace rows, so the project's menu lists them.
+  await button(aside, "视图设置").click();
+  await aside.getByRole("tab", { name: "平铺", exact: true }).click();
+  await button(aside, "视图设置").click();
+  await workspace.waitFor({ state: "detached" });
+  await project.hover();
+  await button(aside, "项目操作 设计系统").click();
+  const links = aside.getByRole("button", { name: /^打开工作区 / });
+  assert.equal(await links.count(), 3);
+  await button(aside, /^工作区操作 服务/).click();
+  await button(aside, /^归档工作区 服务/).click();
+  await button(aside, "确认归档").waitFor();
+  await button(aside, "取消").click();
+  await links.first().click();
+  await page.locator("#target").waitFor();
+  assert.equal(await links.count(), 0);
+});
+
+test("塔台入口的待应答数跟随侧栏所选主机，塔台读数仍算全部主机", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1400, height: 900 },
+      isMobile: mobile,
+      hasTouch: mobile,
+    });
+    page.setDefaultTimeout(4000);
+    await page.goto(preview);
+    await button(page, "侧边栏").click();
+    const aside = page.locator("aside");
+    const badge = page.getByLabel(/个会话等你处理$/);
+    assert.equal(await badge.innerText(), "9 待应答");
+    await button(aside, /^切换和管理主机/).click();
+    await page.getByRole("checkbox", { name: /^构建机 · / }).click();
+    await button(page, mobile ? "关闭切换主机" : "关闭主机管理").click();
+    const tab = aside.getByRole("tab", { name: /^待应答 / });
+    const count = Number((await tab.getAttribute("aria-label")).split(" ")[1]);
+    assert.ok(count > 0 && count < 9);
+    assert.equal(await badge.innerText(), count + " 待应答");
+    await button(page, "塔台").click();
+    await towerTotals(page, { running: 22, waiting: 9, total: 49 });
+    await page.close();
+  }
 });

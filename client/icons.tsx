@@ -71,6 +71,7 @@ export function Tool({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected, disabled, expanded }}
+      aria-expanded={expanded}
       disabled={disabled}
       onPress={on}
       onHoverIn={() => setHover(true)}
