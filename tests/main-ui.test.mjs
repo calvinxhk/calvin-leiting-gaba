@@ -52,6 +52,12 @@ test("命名钩子：未填名称时不再用首条消息命名，显式名称�
   assert.equal(namedRequest({ ...prompted, title: "2.0" }, "own"), undefined);
   assert.equal(namedRequest({ source }, "own"), undefined);
   assert.equal(namedRequest(prompted, "paseo"), undefined);
+  // With no project there is no branch or folder name to fall back on.
+  const managed = { ...prompted, source: { kind: "managed_directory" } };
+  const named = namedRequest(managed, "own");
+  assert.match(named.title, /^从头开始 /);
+  assert.equal(named.firstAgentContext, undefined);
+  assert.equal(namedRequest(managed, "paseo"), undefined);
   // The setting defaults to the user naming workspaces.
   assert.deepEqual(namingSettings.schema.parse({}), { workspace: "own" });
   assert.equal(namingSettings.scope, "host");

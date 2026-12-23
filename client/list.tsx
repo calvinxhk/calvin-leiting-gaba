@@ -46,7 +46,7 @@ import { useData } from "./data";
 import { StationBackdrop, Wordmark } from "./orbit";
 import { StatusTabs } from "./status-tabs";
 import { QuickCreate } from "./quick-create";
-import { resolveWorkspace } from "./creation";
+import { resolveWorkspace, scratchHosts } from "./creation";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
@@ -549,7 +549,9 @@ export function Directory({
   // A phone on its side has room for little more than the list, so there the
   // button scrolls away with it.
   const shallow = windowHeight < 480;
-  const quickCreate = root.children.length > 0 && !manual && !edit && (
+  const startable =
+    root.children.length > 0 || scratchHosts(hosts, c.hostScopes).length > 0;
+  const quickCreate = startable && !manual && !edit && (
     <QuickCreate
       workspace={startHere}
       start={(workspace) => begin({ workspace, name: folderTitle(workspace) })}

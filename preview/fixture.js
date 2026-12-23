@@ -945,6 +945,31 @@ export function getPaseoClient(hostId) {
         const id = "made-" + idempotencyKey;
         if (ws.some((item) => item.ref.hostId === hostId && item.ref.id === id))
           return { id };
+        if (source.kind === "managed_directory") {
+          // One host in the fixture still runs an older Paseo.
+          if (hostId === "linux")
+            throw Error("Update the host to use projectless workspaces.");
+          ws = [
+            ...ws,
+            {
+              ...ws[0],
+              ref: ref("workspace", hostId, id),
+              project: null,
+              projectDisplayName: null,
+              projectRootPath: null,
+              projectKind: null,
+              title,
+              name: title,
+              labels: [],
+              directory: "/Users/demo/.paseo/workspaces/" + id,
+              branch: null,
+              pinnedAt: null,
+              kind: "directory",
+            },
+          ];
+          emit();
+          return { id };
+        }
         const sibling = ws.find(
           (item) =>
             item.project?.hostId === hostId &&

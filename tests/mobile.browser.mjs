@@ -1410,6 +1410,74 @@ test("手机竖屏和横屏可以快速新建会话，项目列表能滚到底�
   }
 });
 
+test("从头开始：不选项目直接新建会话，可换主机，归在无项目下", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  await button(aside, /^选择(其他)?位置新建会话/).click();
+  await button(aside, "从头开始 · 不选项目").focus();
+  await page.keyboard.press("Enter");
+  await aside.getByText("从头开始", { exact: true }).waitFor();
+  // An older host says what it needs, and the draft survives the move.
+  await button(aside, /^主机 · /).click();
+  await button(aside, "选择 构建机").click();
+  await button(aside, "主机 · 构建机").waitFor();
+  await aside.getByPlaceholder("首条消息（选填）").fill("随手查个问题");
+  await button(aside, "创建并发送").click();
+  await aside.getByText(/需要 Paseo 0\.22/).waitFor();
+  await button(aside, "主机 · 构建机").click();
+  await button(aside, /^选择 Mac mini/).click();
+  assert.equal(
+    await aside.getByPlaceholder("首条消息（选填）").inputValue(),
+    "随手查个问题",
+  );
+  await button(aside, "创建并发送").click();
+  await page.locator("#target").getByText(/demo-/).waitFor();
+  const group = button(aside, /^项目 无项目/);
+  await group.waitFor();
+  await aside.getByText("随手查个问题").first().waitFor();
+  // Its own + starts another one the same way.
+  await group.hover();
+  assert.equal(await button(aside, "项目设置 · 无项目").count(), 0);
+  await button(aside, "新建 · 无项目").click();
+  await button(aside, /^主机 · Mac mini/).waitFor();
+  await button(aside, "关闭新建会话").click();
+});
+
+test("手机竖屏和横屏可以从头开始会话", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(4000);
+  const aside = page.locator("aside");
+  await page.goto(preview);
+  await tap(page, "侧边栏");
+  await tap(aside, /^选择(其他)?位置新建会话/);
+  const scratch = button(aside, "从头开始 · 不选项目");
+  await checkTarget(scratch);
+  await scratch.tap();
+  await checkTarget(button(aside, /^主机 · /));
+  await page.setViewportSize({ width: 667, height: 375 });
+  await inView(page, button(aside, "创建会话"));
+  const prompt = aside.getByPlaceholder("首条消息（选填）");
+  await prompt.scrollIntoViewIfNeeded();
+  await inView(page, prompt);
+  await tap(aside, /^主机 · /);
+  await tap(aside, /^选择 Mac mini/);
+  await tap(aside, "创建会话");
+  await page.locator("#target").getByText(/demo-/).waitFor();
+});
+
 test("在面板内新建工作区：自己命名、选分支，建好后接着新建会话", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());

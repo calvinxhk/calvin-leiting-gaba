@@ -153,8 +153,6 @@ export type Config = z.infer<typeof layout>;
 export type W = Pick<
   PluginWorkspaceSnapshot,
   | "ref"
-  | "projectDisplayName"
-  | "projectRootPath"
   | "directory"
   | "title"
   | "name"
@@ -165,7 +163,11 @@ export type W = Pick<
   | "indicatorLabel"
   | "background"
 > & {
-  project?: PluginWorkspaceSnapshot["project"];
+  // Null, with its name and path, for a workspace that has no project.
+  // Undefined while the host has yet to report the workspace.
+  project?: PluginWorkspaceSnapshot["project"] | null;
+  projectDisplayName: string | null;
+  projectRootPath: string | null;
   kind?: PluginWorkspaceSnapshot["kind"];
   projectKind?: PluginWorkspaceSnapshot["projectKind"];
   status?: PluginWorkspaceSnapshot["status"];
@@ -389,11 +391,14 @@ export function loneIdleParents(ws: W[], agents: A[]) {
   return parents;
 }
 
-export function product(w: W, c: Config) {
-  // A workspace name can be a prompt. Never promote it to a project name.
+// A workspace name can be a prompt. Never promote it to a project name.
+export function projectName(w: W) {
   return (
-    c.mapping[w.ref.key]?.trim() || w.projectDisplayName?.trim() || "未分组"
+    w.projectDisplayName?.trim() || (w.project === null ? "无项目" : "未分组")
   );
+}
+export function product(w: W, c: Config) {
+  return c.mapping[w.ref.key]?.trim() || projectName(w);
 }
 export const title = (a: A) => a.title?.trim() || a.ref.id;
 // A workspace title can legitimately equal a session, project or branch.

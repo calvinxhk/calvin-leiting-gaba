@@ -38,6 +38,10 @@ const {
   branchProblem,
   workspaceProblem,
   loadModels,
+  createScratchSession,
+  createScratchWorkspace,
+  projectless,
+  scratchHosts,
   insertionSlot,
   reorderProject,
 } = await import(
@@ -423,25 +427,29 @@ const draft = {
 };
 
 test("模型来自所选主机，跳过禁用、不可选择或未就绪的条目", async () => {
-  const catalog = await loadModels(ws[1], (hostId) => {
-    assert.equal(hostId, lab);
-    return {
-      providers: {
-        snapshot: async ({ cwd }) => {
-          assert.equal(cwd, "/same");
-          return { entries: [{ status: "loading" }] };
+  const catalog = await loadModels(
+    ws[1].ref.hostId,
+    ws[1].directory,
+    (hostId) => {
+      assert.equal(hostId, lab);
+      return {
+        providers: {
+          snapshot: async ({ cwd }) => {
+            assert.equal(cwd, "/same");
+            return { entries: [{ status: "loading" }] };
+          },
+          waitForReady: async () => ({
+            entries: [
+              { ...provider, enabled: false },
+              provider,
+              { ...provider, status: "error" },
+              { ...provider, status: "unavailable" },
+            ],
+          }),
         },
-        waitForReady: async () => ({
-          entries: [
-            { ...provider, enabled: false },
-            provider,
-            { ...provider, status: "error" },
-            { ...provider, status: "unavailable" },
-          ],
-        }),
-      },
-    };
-  });
+      };
+    },
+  );
   assert.equal(catalog.length, 1);
   assert.deepEqual(
     catalog[0].models.map((model) => model.id),
@@ -608,6 +616,85 @@ test("单机范围复用主机分支，各种排序的项目顺序和计数与�
       );
     }
   }
+});
+
+test("从头开始：主机划出独立目录，不带项目，旧主机给出版本要求", async () => {
+  const calls = [];
+  const client = (hostId) => ({
+    workspaces: {
+      async create(request) {
+        calls.push([hostId, request]);
+        return { id: "wks-1" };
+      },
+      ref: (id) => ({
+        refresh: async () => ({ workspaceDirectory: "/managed/" + id }),
+        agents: {
+          async create(request) {
+            calls.push([id, request]);
+            return { id: "agent-1" };
+          },
+        },
+      }),
+    },
+  });
+  const make = (title) => createScratchWorkspace(dev, title, "k", client);
+  assert.equal(await make(" 随手查 "), "wks-1");
+  assert.deepEqual(calls[0], [
+    dev,
+    {
+      idempotencyKey: "k",
+      title: "随手查",
+      source: { kind: "managed_directory" },
+    },
+  ]);
+  // The first message never names the workspace, and nor does a folder ID.
+  await make("");
+  assert.match(calls[1][1].title, /^从头开始 \d\d-\d\d \d\d:\d\d$/);
+  const catalog = [
+    { id: "claude", label: "Claude", models: [{ id: "opus" }], modes: [] },
+  ];
+  const draft = {
+    provider: "claude",
+    model: "opus",
+    thinking: "",
+    title: "",
+    prompt: "你好",
+  };
+  assert.equal(
+    await createScratchSession(dev, "wks-1", catalog, draft, "s", client),
+    "agent-1",
+  );
+  assert.deepEqual(calls[2], [
+    "wks-1",
+    {
+      idempotencyKey: "s",
+      config: { provider: "claude/opus" },
+      prompt: "你好",
+    },
+  ]);
+  for (const message of [
+    "Update the host to use projectless workspaces.",
+    "Invalid discriminator value",
+  ])
+    await assert.rejects(
+      createScratchWorkspace(dev, "", "k", () => ({
+        workspaces: {
+          create: async () => {
+            throw Error(message);
+          },
+        },
+      })),
+      /Paseo 0\.22/,
+    );
+  assert.equal(projectless([{ ...ws[0], project: null }]), true);
+  assert.equal(projectless([{ ...ws[0], project: null }, ws[1]]), false);
+  assert.equal(projectless([]), false);
+  const online = hosts.filter((host) => host.status === "online");
+  assert.deepEqual(scratchHosts(hosts, []), online);
+  assert.deepEqual(
+    scratchHosts(hosts, [dev]).map((host) => host.serverId),
+    [dev],
+  );
 });
 
 test("面板内新建工作区：名称由人填写，分支名合规，首条消息不参与命名", async () => {

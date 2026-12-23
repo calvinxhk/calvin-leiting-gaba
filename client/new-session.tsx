@@ -5,6 +5,8 @@ import { defineSettings } from "@getpaseo/plugin";
 import { getPaseoClient, useSettings } from "@getpaseo/plugin/client";
 import { ActionRow } from "./action-row";
 import {
+  createScratchSession,
+  createScratchWorkspace,
   createSession,
   createdAgent,
   loadModels,
@@ -276,6 +278,9 @@ const templates = [
 
 export function NewSession({
   target,
+  hostId,
+  places,
+  move,
   label,
   machine,
   available,
@@ -284,13 +289,19 @@ export function NewSession({
   openWorkspace,
   close,
 }: {
-  target: W;
+  // Absent when the session starts from scratch, in a folder the host sets
+  // aside once the draft is submitted.
+  target?: W;
+  hostId: string;
+  // The hosts a session from scratch may run on.
+  places?: { id: string; label: string }[];
+  move?: (hostId: string) => void;
   label: string;
   machine: string;
   available: boolean;
   agents: A[];
   open: (agent: A) => void;
-  openWorkspace: () => void;
+  openWorkspace: (workspaceId: string) => void;
   close: () => void;
 }) {
   const colors = useColors();
@@ -305,6 +316,10 @@ export function NewSession({
   const [prompt, typePrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState("");
+  // The folder made for this draft. A retry reuses it.
+  const [scratch, setScratch] = useState<{ hostId: string; id: string }>();
+  const place = target?.ref.id ?? scratch?.id;
+  const folderKey = useRef<{ hostId: string; key: string } | null>(null);
   const sending = useRef(false);
   const previous = useRef<{ fingerprint: string; key: string } | null>(null);
   const routed = useRef(false);
@@ -315,15 +330,15 @@ export function NewSession({
     provider?.models.find((item) => item.isDefault) ??
     provider?.models[0];
   const options = model?.thinkingOptions;
-  const permission = usePermission(target.ref.hostId, provider);
+  const permission = usePermission(hostId, provider);
   const { modeId, waiting, warning } = permission;
-  const suffix = " · #" + shortWorkspaceId(target.ref.id);
+  const suffix = target ? " · #" + shortWorkspaceId(target.ref.id) : "";
   useEffect(() => {
     if (!available || created) return;
     let disposed = false;
     setCatalog(undefined);
     fail("");
-    void loadModels(target, getPaseoClient)
+    void loadModels(hostId, target?.directory, getPaseoClient)
       .then((result) => {
         if (disposed) return;
         setCatalog(result);
@@ -335,16 +350,16 @@ export function NewSession({
     return () => {
       disposed = true;
     };
-  }, [target, available, reload, created]);
+  }, [target, hostId, available, reload, created]);
   useEffect(() => {
-    if (!created || routed.current) return;
+    if (!created || !place || routed.current) return;
     // Use the app's real ref when replication catches up, including on another host.
-    const agent = createdAgent(agents, target, created);
+    const agent = createdAgent(agents, { ref: { hostId, id: place } }, created);
     if (agent) {
       routed.current = true;
       open(agent);
     }
-  }, [agents, created, target, open]);
+  }, [agents, created, hostId, place, open]);
 
   async function submit() {
     if (
@@ -368,7 +383,7 @@ export function NewSession({
       title,
       prompt,
     };
-    const fingerprint = JSON.stringify(draft);
+    const fingerprint = JSON.stringify([hostId, draft]);
     // A retry after a connection loss should not launch the same work twice.
     if (previous.current?.fingerprint !== fingerprint)
       previous.current = {
@@ -377,17 +392,38 @@ export function NewSession({
           "sidebar-" + Date.now() + "-" + Math.random().toString(36).slice(2),
       };
     try {
-      const id = await createSession(
-        target,
-        catalog,
-        draft,
-        previous.current.key,
-        getPaseoClient,
-      );
-      setCreated(id);
+      const { key } = previous.current;
+      if (target)
+        setCreated(
+          await createSession(target, catalog, draft, key, getPaseoClient),
+        );
+      else {
+        let folder = scratch?.hostId === hostId ? scratch.id : undefined;
+        if (!folder) {
+          if (folderKey.current?.hostId !== hostId)
+            folderKey.current = { hostId, key: "scratch-" + key };
+          folder = await createScratchWorkspace(
+            hostId,
+            title,
+            folderKey.current.key,
+            getPaseoClient,
+          );
+          setScratch({ hostId, id: folder });
+        }
+        setCreated(
+          await createScratchSession(
+            hostId,
+            folder,
+            catalog,
+            draft,
+            key,
+            getPaseoClient,
+          ),
+        );
+      }
     } catch (reason) {
       sending.current = false;
-      fail("创建失败" + (reason instanceof Error ? reason.message : ""));
+      fail("创建失败" + (reason instanceof Error ? "：" + reason.message : ""));
     } finally {
       setBusy(false);
     }
@@ -412,17 +448,39 @@ export function NewSession({
       >
         <Panel>
           <View style={row}>
-            <Icon name="host" role="symbol" color={colors.accentText} />
+            <Icon
+              name={target ? "host" : "edit"}
+              role="symbol"
+              color={colors.accentText}
+            />
             <T bold flex color={colors.accentText} lines={2}>
-              {machine}
+              {target ? machine : label}
             </T>
           </View>
-          <T bold lines={2} size={sizes.control}>
-            {label.endsWith(suffix) ? label : label + suffix}
-          </T>
-          <T muted selectable lines={5} size={sizes.secondary}>
-            {[target.branch, target.directory].filter(Boolean).join(" · ")}
-          </T>
+          {target && (
+            <>
+              <T bold lines={2} size={sizes.control}>
+                {label.endsWith(suffix) ? label : label + suffix}
+              </T>
+              <T muted selectable lines={5} size={sizes.secondary}>
+                {[target.branch, target.directory].filter(Boolean).join(" · ")}
+              </T>
+            </>
+          )}
+          {!target && places && (
+            <Choice
+              label="主机"
+              options={places}
+              value={hostId}
+              disabled={busy || !!created}
+              onSelect={(id) => {
+                move?.(id);
+                permission.selectMode();
+                chooseModel("");
+                setThinking("");
+              }}
+            />
+          )}
         </Panel>
         {created ? (
           <Panel>
@@ -431,13 +489,13 @@ export function NewSession({
               small
               disabled={!available}
               label="打开所在工作区"
-              on={openWorkspace}
+              on={() => place && openWorkspace(place)}
             />
           </Panel>
         ) : !available ? (
           <Panel>
             <T lines={4} color={colors.statusWarning}>
-              工作区不可用 · 已保留草稿
+              {target ? "工作区" : "主机"}不可用 · 已保留草稿
             </T>
           </Panel>
         ) : (
