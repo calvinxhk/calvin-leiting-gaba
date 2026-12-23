@@ -56,6 +56,8 @@ import {
   Trash2,
   TriangleAlert,
   CheckCheck,
+  Film,
+  Music,
   Bot,
   Sparkles,
 } from "lucide-react";
@@ -116,6 +118,8 @@ const glyphs = {
   Trash2,
   TriangleAlert,
   CheckCheck,
+  Film,
+  Music,
 };
 export function Icon({ name, icon, size, color }) {
   // Fail dashboard charts only, leaving small sidebar gauges intact. Clear
@@ -326,3 +330,8 @@ export { FlatList, ScrollView, TextInput } from "react-native";
 export const Markdown = ({ children }) => (
   <div style={{ whiteSpace: "pre-wrap" }}>{children}</div>
 );
+
+// The phone app plays media in this frame. The web sample never mounts it.
+export function HtmlFrame() {
+  return null;
+}

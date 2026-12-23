@@ -7,13 +7,17 @@ import type {
 } from "@getpaseo/plugin/client";
 import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { codexMessage } from "./codex-message";
+import { mediaLinks } from "./media-links";
+import { mediaCard } from "./media-player";
 import { sizesFor } from "./design";
 
 const citationKind = "codex-file-citation";
 const browserKind = "browser-complete";
+const mediaKindName = "local-media";
 const version = 1;
 const markdownSchema = z.object({ markdown: z.string() });
 const browserSchema = z.object({ title: z.string() });
+const mediaSchema = z.object({ source: z.string() });
 
 function MessageBody({
   item,
@@ -89,24 +93,51 @@ export function installCodexMessages(client: PluginClientContext) {
     schema: browserSchema,
     Component: BrowserComplete,
   });
+  const removeMedia = client.addTimelineRenderer({
+    kind: mediaKindName,
+    version,
+    schema: mediaSchema,
+    Component: mediaCard(client),
+  });
   const removeTransformer = client.addTimelineTransformer({
     id: citationKind,
     query: { itemType: "assistant_message" },
     transform: ({ item, phase }) => {
       const parts = codexMessage(item.text, phase);
-      if (!parts) return undefined;
+      // An address may still be arriving while the reply streams.
+      const media =
+        phase === "complete"
+          ? mediaLinks(
+              parts
+                ? parts
+                    .map((part) => ("markdown" in part ? part.markdown : ""))
+                    .join("\n\n")
+                : item.text,
+            )
+          : [];
+      if (!parts && !media.length) return undefined;
       return {
-        items: parts.map((data) => ({
-          type: "plugin",
-          kind: "title" in data ? browserKind : citationKind,
-          version,
-          data,
-        })),
+        items: [
+          ...(parts ?? [{ markdown: item.text }]).map((data) => ({
+            type: "plugin" as const,
+            kind: "title" in data ? browserKind : citationKind,
+            version,
+            data,
+          })),
+          ...media.map((source) => ({
+            type: "plugin" as const,
+            id: "media-" + source,
+            kind: mediaKindName,
+            version,
+            data: { source },
+          })),
+        ],
       };
     },
   });
   return () => {
     removeTransformer();
+    removeMedia();
     removeBrowser();
     removeMarkdown();
   };
