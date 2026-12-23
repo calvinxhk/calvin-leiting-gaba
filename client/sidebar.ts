@@ -164,15 +164,14 @@ export function narrowRoot(
   );
 }
 
-// `narrowed` is passed while a status tab is active. Results start
-// fully open, whatever the saved folds say, and the set lists what the user
-// has closed since.
+// `narrowed` is set while a status tab is active. Projects keep the folds
+// they have in the full list, so changing tabs never reopens them.
 export function sidebarRows(
   root: NodeRow,
   config: Config,
   selection: Selection,
   opened?: ReadonlySet<string>,
-  narrowed?: ReadonlySet<string>,
+  narrowed = false,
 ): SidebarLine[] {
   const currentProject = selectedProject(root.children, selection);
   const activeWorkspace = selectedWorkspaceKey(currentProject, selection);
@@ -186,10 +185,9 @@ export function sidebarRows(
       !narrowed &&
       config.workspaceView === "auto" &&
       workspaceCount(project) > 1;
-    const folded = narrowed
-      ? narrowed.has(project.key)
-      : (!project.total && !grouped) ||
-        (!expanded && (config.fold[project.key] ?? true));
+    const folded =
+      (!project.total && !grouped) ||
+      (!expanded && (config.fold[project.key] ?? true));
     const sessions = folded ? [] : tasks(project);
     const currentSession =
       selected && selection.agentKey
@@ -262,7 +260,7 @@ export function hostSidebarRows(
   selection: Selection,
   hostOrder: readonly string[],
   opened?: ReadonlySet<string>,
-  narrowed?: ReadonlySet<string>,
+  narrowed = false,
 ): SidebarLine[] {
   const sections = new Map<string, NodeRow[]>();
   const machines = new Map<string, NodeRow>();
@@ -290,9 +288,7 @@ export function hostSidebarRows(
       projects,
     );
     head.h = machines.get(id)!.h;
-    const folded = narrowed
-      ? narrowed.has(head.key)
-      : (config.fold[head.key] ?? false);
+    const folded = config.fold[head.key] ?? false;
     output.push({
       n: head,
       parent: root,

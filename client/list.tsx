@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useLayoutEffect, useEffect } from "react";
+import React, {
+  useState,
+  useMemo,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+} from "react";
 import { View, FlatList, useWindowDimensions } from "react-native";
 import {
   projectVisible,
@@ -134,9 +140,6 @@ export function Directory({
   const [focus, setFocus] = useState<Focus>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const brandRow = useBrandRow();
-  // Folds made while a status tab narrows the list. They last until the tab
-  // changes and never reach the saved layout.
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [width, measure] = useState(0);
   const [viewportHeight, measureViewport] = useState(0);
   const [contentHeight, measureContent] = useState(0);
@@ -160,7 +163,6 @@ export function Directory({
   const filtering = focus === "finished" && unreadOnly && !!unread.count;
   // Effects below restart when the set of hosts in view changes.
   const scopeKey = c?.hostScopes.join("\n");
-  useEffect(() => setClosed(new Set()), [focus, filtering]);
   useEffect(() => setUnreadOnly(false), [scopeKey]);
   useEffect(() => {
     if (!unread.count) setUnreadOnly(false);
@@ -187,11 +189,21 @@ export function Directory({
         : undefined,
     [currentKey, current, agentKey, workspaceKey],
   );
+  // Going to a session reveals it once. Changing the host scope or coming
+  // back to the sidebar must not reopen what the user has folded.
+  const revealed = useRef("");
   useLayoutEffect(() => {
     pick("");
-    setOpened((previous) =>
-      expandProject(expandProject(previous, currentKey), currentWorkspace),
+    if (!currentKey) return;
+    const place = [agentKey, workspaceKey, currentKey, currentWorkspace].join(
+      "\n",
     );
+    if (revealed.current === place) return;
+    const entering = !revealed.current;
+    revealed.current = place;
+    const open = (previous: ReadonlySet<string>, key?: string) =>
+      entering && key && c?.fold[key] ? previous : expandProject(previous, key);
+    setOpened((previous) => open(open(previous, currentKey), currentWorkspace));
   }, [agentKey, workspaceKey, currentKey, currentWorkspace, scopeKey]);
   const listed = useMemo(
     () =>
@@ -227,14 +239,14 @@ export function Directory({
               outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
               hosts.map((host) => host.serverId),
               opened,
-              narrowed ? closed : undefined,
+              narrowed,
             )
           : sidebarRows(
               listed,
               c,
               outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
               opened,
-              narrowed ? closed : undefined,
+              narrowed,
             )
         : [],
     [
@@ -246,7 +258,6 @@ export function Directory({
       hiddenCurrent,
       opened,
       narrowed,
-      closed,
       hosts,
     ],
   );
@@ -389,7 +400,7 @@ export function Directory({
                 : colors.lampWarning,
             }}
           />
-          <T bold size={sizes.project} lines={touch ? 2 : 1}>
+          <T bold size={sizes.title} lines={touch ? 2 : 1}>
             {more > 0 ? lead.label : scopeName}
           </T>
           {more > 0 && (
@@ -828,7 +839,7 @@ export function Directory({
                 </Empty>
               )
             }
-            renderItem={({ item }) =>
+            renderItem={({ item, index }) =>
               item.n.level === "host" ? (
                 <HostSection
                   line={item}
@@ -836,16 +847,7 @@ export function Directory({
                   current={item.section === nav.currentHostId}
                   saving={prefs.saving}
                   save={save}
-                  toggle={
-                    narrowed
-                      ? (key) =>
-                          setClosed((previous) => {
-                            const next = new Set(previous);
-                            if (!next.delete(key)) next.add(key);
-                            return next;
-                          })
-                      : undefined
-                  }
+                  triage={narrowed}
                 />
               ) : (
                 <SidebarItem
@@ -854,6 +856,7 @@ export function Directory({
                     if (group) drop(group, key, slot);
                   }}
                   line={item}
+                  afterGroup={!!lines[index - 1]?.n.a}
                   config={c}
                   nav={nav}
                   hosts={hosts}
@@ -867,16 +870,7 @@ export function Directory({
                   choose={choose}
                   create={begin}
                   drag={drag}
-                  toggle={
-                    narrowed
-                      ? (key) =>
-                          setClosed((previous) => {
-                            const next = new Set(previous);
-                            if (!next.delete(key)) next.add(key);
-                            return next;
-                          })
-                      : undefined
-                  }
+                  triage={narrowed}
                   collapse={(key) =>
                     setOpened((previous) => {
                       if (!previous.has(key)) return previous;

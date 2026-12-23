@@ -16,28 +16,27 @@ export function HostSection({
   current,
   saving,
   save,
-  toggle,
+  triage,
 }: {
   line: SidebarLine;
   config: Config;
   current: boolean;
   saving: boolean;
   save: (config: Config) => Promise<boolean>;
-  toggle?: (key: string) => void;
+  triage: boolean;
 }) {
   const colors = useColors();
   const sizes = useSizes();
   const { n, folded, index } = line;
   const fold = () => {
-    if (toggle) return toggle(n.key);
     if (!saving)
       void save({ ...config, fold: { ...config.fold, [n.key]: !folded } });
   };
   return (
     <View
       style={{
-        marginTop: index ? sizes.gap + 4 : 0,
-        paddingTop: index ? 4 : 0,
+        marginTop: index ? 12 : 0,
+        paddingTop: index ? 6 : 0,
         borderTopWidth: index ? 1 : 0,
         borderColor: colors.border,
       }}
@@ -61,7 +60,7 @@ export function HostSection({
         >
           {n.name}
         </T>
-        <Totals inline node={n} shown={["待处理", "会话数"]} plain={!!toggle} />
+        <Totals inline node={n} shown={["待处理", "会话数"]} plain={triage} />
       </ActionRow>
     </View>
   );

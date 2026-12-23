@@ -57,6 +57,7 @@ export function T({
   muted = false,
   size,
   bold = false,
+  medium = false,
   color,
   flex = false,
   lines = 1,
@@ -67,6 +68,7 @@ export function T({
   muted?: boolean;
   size?: number;
   bold?: boolean;
+  medium?: boolean;
   color?: string;
   flex?: boolean;
   lines?: number;
@@ -84,7 +86,7 @@ export function T({
         color: color || (muted ? c.foregroundMuted : c.foreground),
         fontSize,
         lineHeight: Math.ceil(fontSize * 1.45),
-        fontWeight: bold ? "600" : "400",
+        fontWeight: bold ? "600" : medium ? "500" : "400",
         // On count → status changes, RN turns an explicit undefined into
         // null and processFontVariant calls null.split(). Reset with [].
         fontVariant: tabular ? ["tabular-nums"] : [],

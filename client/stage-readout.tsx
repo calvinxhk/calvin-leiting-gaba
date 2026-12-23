@@ -166,11 +166,10 @@ export function StageReadout({
           />
         )}
         <T
-          bold={selected || live || unread}
+          bold={selected || live}
           size={tight ? sizes.secondary : sizes.control}
           color={
-            tint ||
-            (selected || unread ? colors.accentText : colors.foregroundMuted)
+            tint || (selected ? colors.accentText : colors.foregroundMuted)
           }
         >
           {stageLabels[stage]}

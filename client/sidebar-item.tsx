@@ -34,6 +34,7 @@ import { ProjectMenu } from "./workspaces";
 
 export function SidebarItem({
   line,
+  afterGroup,
   config: c,
   nav,
   hosts,
@@ -48,10 +49,12 @@ export function SidebarItem({
   create,
   drag,
   collapse,
-  toggle,
+  triage,
   moveRow,
 }: {
   line: SidebarLine;
+  // The row above is a session, so this one starts a new group.
+  afterGroup: boolean;
   config: Config;
   nav: Nav;
   hosts: readonly Host[];
@@ -66,9 +69,8 @@ export function SidebarItem({
   create: (intent: CreationTarget) => void;
   drag: RowDrag;
   collapse: (key: string) => void;
-  // Set while a status tab narrows the list. Folding is then kept
-  // for the moment only and never written to the saved layout.
-  toggle?: (key: string) => void;
+  // A status tab narrows the list to sessions of one kind.
+  triage: boolean;
   // Moves a project or session to before the sibling at `slot`.
   moveRow: (key: string, slot: number) => void;
 }) {
@@ -86,7 +88,7 @@ export function SidebarItem({
   const plain = !manual && !edit;
   // Under host sections a project repeats per host, so it keeps its place.
   const grip =
-    (project ? !line.section : !!agent) && siblings > 1 && plain && !toggle;
+    (project ? !line.section : !!agent) && siblings > 1 && plain && !triage;
   const workspace = n.level === "folder" ? n.w : undefined;
   const expandable =
     !agent &&
@@ -118,7 +120,6 @@ export function SidebarItem({
   const action = () => {
     if (agent) return nav.agent(agent);
     if (!expandable) return workspace ? nav.folder(workspace) : toggleMenu();
-    if (toggle) return toggle(n.key);
     if (saving) return;
     if (!folded && menuOpen) closeMenu();
     void save({ ...c, fold: { ...c.fold, [n.key]: !folded } }).then((saved) => {
@@ -142,14 +143,14 @@ export function SidebarItem({
     )
       return;
     if (n.children.length === 1) return n.children[0].h?.label;
-    if (toggle) return;
+    if (triage) return;
     if (touch && folded && !shown.includes("主机数"))
       return n.children.length + " 台主机";
   }
   function holdAction(details?: () => void) {
     if (!touch || !plain) return;
     if (agent) return details;
-    if (toggle) return;
+    if (triage) return;
     if (hasMenu) return toggleMenu;
   }
   const entry = (covered = false, details?: () => void) => (
@@ -165,7 +166,7 @@ export function SidebarItem({
       action={action}
       trailing={
         touch && !agent && plain ? (
-          <Totals node={n} shown={shown} plain={!!toggle} />
+          <Totals node={n} shown={shown} plain={triage} />
         ) : undefined
       }
       onLongPress={holdAction(details)}
@@ -233,7 +234,8 @@ export function SidebarItem({
                 ? 4 + sizes.indent
                 : 4,
           borderRadius: sizes.radius,
-          marginTop: project && index ? (touch ? 2 : 6) : 0,
+          // More room after an open group than between the rows inside one.
+          marginTop: agent || !index ? 0 : afterGroup ? 10 : project ? 4 : 2,
           borderLeftWidth: touch ? 0 : 3,
           borderLeftColor: current ? colors.accent : "transparent",
           backgroundColor: current
@@ -316,7 +318,7 @@ export function SidebarItem({
                     )}
                     {/* A status tab lists sessions for triage, so it keeps
                         only the button that starts work. */}
-                    {!toggle &&
+                    {!triage &&
                       hasMenu &&
                       (!touch || !project || (expandable && !folded)) && (
                         <Tool
@@ -331,13 +333,13 @@ export function SidebarItem({
                       )}
                   </View>
                 )}
-                {!touch && <Totals node={n} shown={shown} plain={!!toggle} />}
+                {!touch && <Totals node={n} shown={shown} plain={triage} />}
               </>
             )}
           </View>
         )}
       </View>
-      {menuOpen && workspace && hasMenu && plain && !toggle && (
+      {menuOpen && workspace && hasMenu && plain && !triage && (
         <TouchSheet title="工作区" close={closeMenu}>
           <WorkspaceMenu
             workspace={workspace}
@@ -387,7 +389,7 @@ export function SidebarItem({
           />
         </Panel>
       )}
-      {menuOpen && project && hasMenu && plain && !toggle && (
+      {menuOpen && project && hasMenu && plain && !triage && (
         <TouchSheet title={"项目 · " + n.name} close={closeMenu}>
           <ProjectMenu
             project={n}

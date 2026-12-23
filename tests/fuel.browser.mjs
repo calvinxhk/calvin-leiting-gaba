@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
+import { openProjects } from "./open-projects.mjs";
 
 // Only the bundled offline fixture is used: its hosts report sample quotas
 // and every sample session carries a sample reading.
@@ -18,6 +19,7 @@ async function open(browser, options = {}, query = "") {
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(5000);
   await page.context().setOffline(true);
+  if (query.includes("fleet=small")) await openProjects(page);
   await page.goto(preview + query);
   return { page, errors };
 }

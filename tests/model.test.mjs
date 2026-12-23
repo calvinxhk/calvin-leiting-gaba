@@ -1058,7 +1058,7 @@ test("同主机重名工作区仅在侧栏附短 ID，跨主机同名保留原�
   );
 });
 
-test("状态分页只留下对应会话并重算数量，结果直接列在项目下且默认展开", () => {
+test("状态分页只留下对应会话并重算数量，结果直接列在项目下并沿用已保存的折叠", () => {
   const root = run();
   const keep = (focus) => narrowRoot(root, sessionMatcher(focus));
   const titles = (tree) => tasks(tree).map((node) => node.name);
@@ -1078,27 +1078,17 @@ test("状态分页只留下对应会话并重算数量，结果直接列在项�
   assert.equal(root.total, 3);
   assert.equal(root.children.length, 2);
 
-  // Saved folds do not hide results, and nothing is written back.
-  const folded = { ...defaults, fold: { [waiting.children[0].key]: true } };
-  const lines = sidebarRows(waiting, folded, {}, new Set(), new Set());
-  assert.deepEqual(
-    lines.map((line) => [line.n.level, line.n.name, line.folded]),
-    [
-      ["product", "alpha", false],
-      ["agent", "task1", false],
-    ],
-  );
-  const closed = sidebarRows(
-    waiting,
-    folded,
-    {},
-    new Set(),
-    new Set([waiting.children[0].key]),
-  );
-  assert.deepEqual(
-    closed.map((line) => [line.n.name, line.folded]),
-    [["alpha", true]],
-  );
+  // Every tab reads the folds saved for the full list.
+  const { key } = waiting.children[0];
+  const names = (fold) =>
+    sidebarRows(waiting, { ...defaults, fold }, {}, new Set(), true).map(
+      (line) => [line.n.level, line.n.name, line.folded],
+    );
+  assert.deepEqual(names({ [key]: false }), [
+    ["product", "alpha", false],
+    ["agent", "task1", false],
+  ]);
+  assert.deepEqual(names({ [key]: true }), [["product", "alpha", true]]);
 });
 
 test("创建时间相同、无效或缺失时按中文数字名称和稳定键排序", () => {

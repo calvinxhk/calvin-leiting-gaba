@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
+import { openProjects } from "./open-projects.mjs";
 
 // Only the bundled offline fixture is used. Changes to workspaces and
 // sessions are scoped to a fresh browser context, never to a paired host.
@@ -513,6 +514,7 @@ for (const engine of [chromium, webkit]) {
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const parent = button(aside, /^会话 侧栏视觉优化/);
       const tower = (count) => towerTotals(page, { running: count });
+      await openProjects(page);
       await page.goto(preview + "?fleet=small&children=1");
       // One child predates the subscription. A running sibling in another
       // workspace must not pull that workspace's idle parent into the filter.
@@ -605,6 +607,7 @@ for (const engine of [chromium, webkit]) {
       const advance = () =>
         phone ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
+      await openProjects(page);
       await page.goto(preview + "?fleet=small&questions=events");
       await towerTotals(page, { waiting: 1 });
       if (phone) {
@@ -689,6 +692,7 @@ for (const engine of [chromium, webkit]) {
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
       const tower = (running) => towerTotals(page, { running, total: 6 });
+      await openProjects(page);
       await page.goto(preview + "?fleet=small&turns=lag");
       await tower(2);
       if (mobile) {
@@ -893,6 +897,7 @@ test("漏收提问事件时按工作区提示补查，只将实际有问题的�
   const page = await browser.newPage();
   await page.context().setOffline(true);
   page.setDefaultTimeout(4000);
+  await openProjects(page);
   await page.goto(preview + "?fleet=small&questions=gap");
   const aside = page.locator("aside");
   await towerTotals(page, { running: 3 });
@@ -913,6 +918,7 @@ test("工作区可能有终端在忙，或无法排除终端时，不把已结�
   const page = await browser.newPage();
   await page.context().setOffline(true);
   page.setDefaultTimeout(4000);
+  await openProjects(page);
   for (const mode of ["terminal", "unknown"]) {
     await page.goto(preview + "?fleet=small&children=" + mode);
     const aside = page.locator("aside");
@@ -1769,6 +1775,64 @@ test("塔台入口的待应答数跟随侧栏所选主机，塔台读数仍算�
     assert.equal(await badge.innerText(), count + " 待应答");
     await button(page, "塔台").click();
     await towerTotals(page, { running: 22, waiting: 9, total: 49 });
+    await page.close();
+  }
+});
+
+test("项目的展开与收起在状态标签、分组、主机范围和重新进入之间保持一致", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  for (const mobile of [false, true]) {
+    const page = await browser.newPage({
+      viewport: mobile
+        ? { width: 390, height: 844 }
+        : { width: 1400, height: 900 },
+      isMobile: mobile,
+      hasTouch: mobile,
+    });
+    page.setDefaultTimeout(4000);
+    await page.goto(preview);
+    await button(page, "侧边栏").click();
+    const aside = page.locator("aside");
+    const row = (name) => button(aside, new RegExp("^(当前)?项目 " + name));
+    const check = async (where) => {
+      for (const [name, open] of [
+        ["设计系统", "false"],
+        ["数据平台", "true"],
+        ["星桥", "false"],
+      ])
+        assert.equal(
+          await row(name).getAttribute("aria-expanded"),
+          open,
+          where + " " + name,
+        );
+    };
+    // The project on screen opens by itself. Close it and open another.
+    assert.equal(await row("设计系统").getAttribute("aria-expanded"), "true");
+    await row("设计系统").click();
+    await row("数据平台").click();
+    await check("全舰队");
+    const tab = (name) =>
+      aside.getByRole("tab", { name: new RegExp("^" + name) });
+    for (const name of ["航行中", "已靠港", "全舰队"]) {
+      await tab(name).click();
+      await check(name);
+    }
+    // A fold made inside a tab is the same fold everywhere.
+    await tab("已靠港").click();
+    await row("数据平台").click();
+    await tab("全舰队").click();
+    assert.equal(await row("数据平台").getAttribute("aria-expanded"), "false");
+    await row("数据平台").click();
+    await check("改回");
+
+    await button(aside, /^切换和管理主机/).click();
+    await page.getByRole("checkbox", { name: /^Mac mini · mini/ }).click();
+    await button(page, mobile ? "关闭切换主机" : "关闭主机管理").click();
+    await check("单台主机");
+    await page.reload();
+    await button(page, "侧边栏").click();
+    await check("重新进入");
     await page.close();
   }
 });

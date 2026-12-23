@@ -43,11 +43,10 @@ function ExtraFields({
     分支: ["branch", w?.branch],
     目录: ["folder", a.cwd],
     "会话 ID": ["id", a.ref.id],
-    创建时间: ["clock", a.createdAt && activity(a.createdAt)],
   };
   const items = shown.filter((field) => info[field]?.[1]);
   if (!items.length) return null;
-  const rowField = (field: string, compact = false) => {
+  const rowField = (field: string) => {
     const [icon, original] = info[field];
     if (!original) return null;
     return (
@@ -56,31 +55,14 @@ function ExtraFields({
         style={{ ...row, gap: 4, flexShrink: 1, minWidth: 0 }}
         ref={tooltip(field + " · " + original)}
       >
-        <Icon name={icon} color={colors.foregroundMuted} />
+        <Icon name={icon} role="secondary" color={colors.foregroundMuted} />
         <T size={sizes.secondary} muted>
-          {field === "创建时间"
-            ? "创建于 " + original
-            : compact && field === "会话 ID" && original.length > 12
-              ? original.slice(0, 6) + "…" + original.slice(-4)
-              : compactField(field, original)}
+          {compactField(field, original)}
         </T>
       </View>
     );
   };
-  const meta: string[] = items.filter(
-    (field) => field === "创建时间" || field === "会话 ID",
-  );
-  const context = items.filter((field) => !meta.includes(field));
-  return (
-    <View style={{ gap: 2, paddingTop: 2 }}>
-      {context.map((field) => rowField(field))}
-      {!!meta.length && (
-        <View style={{ ...wrap, gap: 8 }}>
-          {meta.map((field) => rowField(field, meta.length > 1))}
-        </View>
-      )}
-    </View>
-  );
+  return <View style={{ gap: 2, paddingTop: 2 }}>{items.map(rowField)}</View>;
 }
 
 export function compactField(field: string, value: string) {
@@ -300,7 +282,7 @@ export function Totals({
   shown: string[];
   // A narrowed list already counts only what the tab asked for.
   plain?: boolean;
-  // Keep both counts on one line, even under a finger.
+  // Sits inside a row that already has its own side padding.
   inline?: boolean;
 }) {
   const colors = useColors();
@@ -313,9 +295,9 @@ export function Totals({
     <View
       style={{
         ...row,
-        flexDirection: sizes.finger && waiting && !inline ? "column" : "row",
-        gap: sizes.finger && !inline ? 1 : 6,
-        paddingRight: sizes.finger ? 0 : 6,
+        gap: 6,
+        // Counts end on the same line as the sessions' times.
+        paddingRight: sizes.finger || inline ? 0 : 5,
         paddingLeft: 2,
       }}
     >
@@ -351,9 +333,8 @@ export function Totals({
         <View
           ref={tooltip(node.total + " 会话")}
           accessibilityLabel={node.total + " 会话"}
-          style={{ ...row, gap: 3, minWidth: sizes.secondary + 5 }}
+          style={{ minWidth: sizes.secondary + 5, alignItems: "flex-end" }}
         >
-          <Icon name="agent" color={colors.foregroundMuted} />
           <T tabular muted size={sizes.secondary}>
             {node.total}
           </T>
@@ -422,6 +403,10 @@ export function Entry({
         : "";
   const status = shown.includes("状态") ? state : undefined;
   const service = agent && status && serviceStatus(agent);
+  const created =
+    agent?.createdAt &&
+    shown.includes("创建时间") &&
+    "创建于 " + activity(agent.createdAt);
   const provider = agent && shown.includes("提供方") && agent.provider;
   const time =
     agent && shown.includes("活动时间") && elapsed(agent.lastActivityAt);
@@ -459,7 +444,9 @@ export function Entry({
         minWidth: 0,
       }}
     >
-      {icon && <Icon name={icon} color={colors.foregroundMuted} />}
+      {icon && (
+        <Icon name={icon} role="secondary" color={colors.foregroundMuted} />
+      )}
       <T size={sizes.secondary} muted>
         {text}
       </T>
@@ -476,6 +463,7 @@ export function Entry({
     unread ||
     !!status ||
     !!provider ||
+    !!created ||
     (!!time && !timeBeside) ||
     captions.length > 0 ||
     extraBeside;
@@ -542,7 +530,9 @@ export function Entry({
         opacity: pressed && sizes.finger ? 0.58 : 1,
         paddingVertical: sizes.finger
           ? 5
-          : Math.max(3, (sizes.row - 2 - lineHeight) / 2),
+          : agent
+            ? 4
+            : Math.max(3, (sizes.row - 2 - lineHeight) / 2),
         paddingLeft: project ? (sizes.finger ? 1 : 4) : 6,
         paddingRight: 4,
       })}
@@ -556,14 +546,7 @@ export function Entry({
             justifyContent: "center",
           }}
         >
-          {state ? (
-            <Lamp state={state} />
-          ) : (
-            <Icon
-              name="workspace"
-              color={isActive ? colors.accentText : colors.foregroundMuted}
-            />
-          )}
+          {state && <Lamp state={state} />}
         </View>
       )}
       <View
@@ -576,12 +559,12 @@ export function Entry({
       >
         <View style={{ ...row, gap: 4, paddingRight: sizes.finger ? 0 : slot }}>
           <T
-            bold={
-              project ||
+            bold={project}
+            medium={
+              workspace ||
               isActive ||
               !!agent?.requiresAttention ||
-              (!!agent && !!n.need) ||
-              (sizes.finger && workspace)
+              (!!agent && !!n.need)
             }
             size={titleSize}
             lines={agent || sizes.finger ? 2 : 1}
@@ -626,12 +609,17 @@ export function Entry({
             }}
           >
             {unread && (
-              <T bold size={sizes.secondary} color={colors.accentText}>
+              <T medium size={sizes.secondary} color={colors.accentText}>
                 未读
               </T>
             )}
             {status && (
-              <T size={sizes.secondary} color={tone(colors, status)}>
+              // The lamp already carries the state's colour. Words take it
+              // only when the session is waiting for the user.
+              <T
+                size={sizes.secondary}
+                color={n.need ? tone(colors, status) : colors.foregroundMuted}
+              >
                 {stateLabel}
               </T>
             )}
@@ -656,6 +644,11 @@ export function Entry({
             {!!time && !timeBeside && (
               <T tabular size={sizes.secondary} muted>
                 {time}
+              </T>
+            )}
+            {!!created && (
+              <T tabular size={sizes.secondary} muted>
+                {created}
               </T>
             )}
             {captions}
