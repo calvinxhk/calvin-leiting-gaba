@@ -108,6 +108,43 @@ export function Panorama() {
   );
 }
 
+// The night station seen from the launch button. The veil sits above it and
+// keeps the label's side solid.
+export function LaunchSky({ veil }: { veil: ViewStyle }) {
+  const cover = {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+  } as const;
+  return (
+    <View
+      {...decorative}
+      style={{
+        ...cover,
+        overflow: "hidden",
+        backgroundColor: bannerSky.dark,
+      }}
+    >
+      <Image
+        source={panorama}
+        accessible={false}
+        fadeDuration={0}
+        resizeMode="cover"
+        style={{
+          position: "absolute",
+          right: 0,
+          top: "-45%",
+          height: "190%",
+          aspectRatio: 3,
+        }}
+      />
+      <View style={{ ...cover, ...veil }} />
+    </View>
+  );
+}
+
 function coverFade(paper: string): ViewStyle {
   const gradient =
     "linear-gradient(180deg, rgba(" +

@@ -19,11 +19,14 @@ import {
   type W,
 } from "./model";
 import type { Nav } from "./list";
-import { workspaceGroups } from "./workspace-info";
+import { recentWorkspaces, workspaceGroups } from "./workspace-info";
 import { row, T, useColors, useSizes } from "./ui";
 
 export type CreationTarget =
-  { project: NodeRow } | { workspace: W; name: string };
+  | { project: NodeRow }
+  | { workspace: W; name: string }
+  // No place chosen yet: offer recent workspaces, then every project.
+  | { projects: NodeRow[] };
 
 export function CreatePanel({
   intent,
@@ -46,6 +49,7 @@ export function CreatePanel({
   const sizes = useSizes();
   const [choice, choose] = useState("workspace" in intent ? intent : undefined);
   const [error, fail] = useState("");
+  const [picked, pickProject] = useState<NodeRow>();
   const [place, choosePlace] = useState<ProjectLocation>();
   const [made, setMade] = useState<{ id: string; title: string }>();
   const available = (workspace: W) =>
@@ -100,8 +104,84 @@ export function CreatePanel({
         close={close}
       />
     );
-  if (!("project" in intent)) return null;
-  const items = workspaceGroups(intent.project)
+  if ("projects" in intent && !picked) {
+    const recent = recentWorkspaces(intent.projects)
+      .filter((item) => available(item.workspace))
+      .slice(0, 5);
+    return (
+      <View style={{ flex: 1, gap: 6 }}>
+        <View style={{ ...row, paddingLeft: 6 }}>
+          <T bold flex>
+            选择位置
+          </T>
+          <Tool icon="close" label="关闭新建菜单" on={close} />
+        </View>
+        <ScrollView contentContainerStyle={{ gap: 6, paddingBottom: 10 }}>
+          {recent.length > 0 && (
+            <T size={sizes.control} bold>
+              最近的工作区
+            </T>
+          )}
+          {recent.map(({ workspace, label, project }) => {
+            const machine = hostLabel(hosts, workspace.ref.hostId);
+            return (
+              <ActionRow
+                key={workspace.ref.key}
+                label={
+                  "新建会话 " +
+                  machine +
+                  " · " +
+                  label +
+                  " · " +
+                  workspace.ref.id
+                }
+                on={() => choose({ workspace, name: label })}
+              >
+                <Icon
+                  name="workspace"
+                  role="symbol"
+                  color={colors.accentText}
+                />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T bold size={sizes.control} lines={2}>
+                    {label}
+                  </T>
+                  <T muted size={sizes.secondary} lines={2}>
+                    {project} · {machine}
+                  </T>
+                </View>
+                <Icon name="right" color={colors.foregroundMuted} />
+              </ActionRow>
+            );
+          })}
+          <T size={sizes.control} bold>
+            全部项目
+          </T>
+          {intent.projects.length === 0 && (
+            <T muted size={sizes.control}>
+              暂无可见项目
+            </T>
+          )}
+          {intent.projects.map((project) => (
+            <ActionRow
+              key={project.key}
+              label={"选择项目 " + project.name}
+              on={() => pickProject(project)}
+            >
+              <Icon name="product" role="symbol" color={colors.accentText} />
+              <T flex size={sizes.control} lines={2}>
+                {project.name}
+              </T>
+              <Icon name="right" color={colors.foregroundMuted} />
+            </ActionRow>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  }
+  const project = "project" in intent ? intent.project : picked;
+  if (!project) return null;
+  const items = workspaceGroups(project)
     .flatMap((group) => group.items)
     .filter((item) => available(item.workspace));
   const locations = projectLocations(
@@ -109,9 +189,19 @@ export function CreatePanel({
   );
   return (
     <View style={{ flex: 1, gap: 6 }}>
-      <View style={{ ...row, paddingLeft: 6 }}>
+      <View style={{ ...row, paddingLeft: picked ? 0 : 6 }}>
+        {picked && (
+          <Tool
+            icon="left"
+            label="返回选择位置"
+            on={() => {
+              fail("");
+              pickProject(undefined);
+            }}
+          />
+        )}
         <T bold flex lines={2}>
-          {intent.project.name}
+          {project.name}
         </T>
         <Tool icon="close" label="关闭新建菜单" on={close} />
       </View>
@@ -134,7 +224,7 @@ export function CreatePanel({
                     <T bold lines={2}>
                       {name}
                     </T>
-                    {location.name !== intent.project.name && (
+                    {location.name !== project.name && (
                       <T size={sizes.control}>{location.name}</T>
                     )}
                     <T size={sizes.secondary} muted lines={4}>

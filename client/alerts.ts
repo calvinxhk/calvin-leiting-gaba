@@ -8,10 +8,19 @@ import {
   voiceEvents,
   type Cue,
 } from "../shared/attention";
+import { inScope } from "./hosts";
 import { clips } from "./voice-media";
 
 let installation: Promise<string> | undefined;
 let current: PluginClientContext | undefined;
+
+// The hosts chosen in this device's sidebar. Until that choice has been read,
+// every host is in scope, so an early alert is never lost.
+let scopes: string[] = [];
+export function setAlertScope(hostScopes: string[]) {
+  scopes = hostScopes;
+}
+const audible = (hostId: string) => inScope({ hostScopes: scopes }, hostId);
 
 // The sidebar, tower and composer can all be mounted at once. Any one can
 // show a host toast, but a single event should never create three of them.
@@ -26,21 +35,25 @@ function hint(message: string) {
   displays.values().next().value?.(message);
 }
 
-export async function remoteHost(hostId: string) {
+// Sidebar views have no host prop. Resolve the installation once from the
+// SDK so signals from its own live hooks never also go through the relay.
+async function installationId() {
   const client = current;
-  if (!client) return false;
-  // Sidebar views have no host prop. Resolve the installation once from the
-  // SDK so signals from its own live hooks never also go through the relay.
+  if (!client) return;
   installation ??= Promise.resolve()
     .then(() => client.paseo.hosts.list())
     .then(({ self }) => self.serverId);
   try {
     const id = await installation;
-    return current === client && hostId !== id;
+    if (current === client) return id;
   } catch {
     if (current === client) installation = undefined;
-    return false;
   }
+}
+
+export async function remoteHost(hostId: string) {
+  const id = await installationId();
+  return id !== undefined && hostId !== id;
 }
 
 export function relayAttention(
@@ -50,7 +63,7 @@ export function relayAttention(
   cue: Cue,
 ) {
   const client = current;
-  if (!client) return;
+  if (!client || !audible(hostId)) return;
   void remoteHost(hostId)
     .then((remote) => {
       if (remote && current === client)
@@ -89,8 +102,14 @@ export function installAlerts(client: PluginClientContext) {
       stop = client.subscribe(
         voiceEvents,
         {},
-        ({ cue, speak = true, hint: visible }) => {
+        async ({ cue, hostId, speak = true, hint: visible }) => {
           if (stopped || run !== generation) return;
+          // Another device may have relayed a host that is filtered out here.
+          if (scopes.length) {
+            const source = hostId ?? (await installationId());
+            if (stopped || run !== generation) return;
+            if (source !== undefined && !audible(source)) return;
+          }
           if (visible) hint(phrases[cue]);
           // Playback may be blocked until the first gesture in a browser.
           if (speak)

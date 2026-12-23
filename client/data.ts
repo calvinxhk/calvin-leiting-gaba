@@ -8,7 +8,12 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import { sessionSnapshot, workspaceSnapshot } from "./snapshots";
-import { displayAlerts, relayAttention, remoteHost } from "./alerts";
+import {
+  displayAlerts,
+  relayAttention,
+  remoteHost,
+  setAlertScope,
+} from "./alerts";
 import { createActivityStore } from "./activity";
 import { createQuotaStore } from "./usage";
 import {
@@ -143,6 +148,14 @@ function useOnline() {
 
 function useActivitySubscription(online: string) {
   const toast = useToast();
+  const prefs = useSettings(settings);
+  const hostScopes =
+    prefs.status === "ready" ? prefs.values.hostScopes : undefined;
+  // Alerts follow the same host scope as the sidebar. Every surface that
+  // relays alerts passes through here, whichever sidebar view is showing.
+  useEffect(() => {
+    if (hostScopes) setAlertScope(hostScopes);
+  }, [hostScopes]);
   useEffect(
     () => displayAlerts((message) => toast.show(message, { durationMs: 5000 })),
     [toast],

@@ -18,6 +18,7 @@ const {
   watchAttention,
   installAlerts,
   relayAttention,
+  setAlertScope,
   createActivityStore,
   remoteHost,
   displayAlerts,
@@ -86,6 +87,7 @@ function fixture(step, delay = instant) {
     uninstall();
   };
   step?.after(() => {
+    setAlertScope([]);
     release();
     stop();
   });
@@ -453,6 +455,45 @@ test("沿用旧静音，靠港与待应答的通知和语音可独立关闭，�
   await f.turn("completed", "no-client");
   assert.equal(f.notifications.length, 5);
   assert.deepEqual(other, []);
+});
+
+test("提醒跟随主机范围：范围外的主机不转发、不出声也不提示，恢复全部后照常", async (step) => {
+  const f = fixture(step);
+  f.api.status = "suppressed";
+  const send = async (hostId, eventId) => {
+    relayAttention(hostId, "a", eventId, "docked");
+    await flush();
+  };
+  const counts = () => [f.notifications.length, f.audio.length, f.hints.length];
+
+  setAlertScope(["lab"]);
+  await send("dev", "1");
+  assert.deepEqual(counts(), [0, 0, 0]);
+  await send("lab", "2");
+  assert.deepEqual(counts(), [1, 1, 1]);
+
+  // The installation notifies on its own; this device stays quiet.
+  await f.turn("completed", "own");
+  await flush();
+  assert.deepEqual(counts(), [2, 1, 1]);
+
+  // Another device with a wider scope relays a host hidden on this one.
+  await f.client.rpc(
+    { name: "attention.remote" },
+    { hostId: "dev", agentId: "a", eventId: "3", cue: "docked" },
+  );
+  await flush();
+  assert.deepEqual(counts(), [3, 1, 1]);
+
+  setAlertScope(["home", "dev"]);
+  await f.turn("completed", "own-again");
+  await flush();
+  await send("dev", "4");
+  assert.deepEqual(counts(), [5, 3, 3]);
+
+  setAlertScope([]);
+  await send("gpu", "5");
+  assert.deepEqual(counts(), [6, 4, 4]);
 });
 
 test("不同轮次可连续靠港，缺少轮次 ID 时去重，忽略取消、过期轮次、排队和仍需处理的会话", async (step) => {

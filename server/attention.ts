@@ -80,7 +80,7 @@ export function watchAttention(
       notify && (docked || status === "failed" || status === "suppressed");
     if (speak || hint)
       await Promise.allSettled(
-        [...speakers].map((push) => push({ cue, speak, hint })),
+        [...speakers].map((push) => push({ cue, hostId, speak, hint })),
       );
   }
 

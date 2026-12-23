@@ -1325,6 +1325,91 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
   );
 });
 
+test("状态栏下的新建会话直达当前工作区，也能换到其他工作区或项目", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+  });
+  page.setDefaultTimeout(4000);
+  await page.goto(preview);
+  await button(page, "侧边栏").click();
+  const aside = page.locator("aside");
+  const title = aside.getByText("新建会话", { exact: true });
+  const start = button(aside, /^(在当前工作区|选择位置)新建会话/);
+  // It stays put under every status tab.
+  for (const name of [/^待应答 /, /^已靠港 /, /^航行中 /, /^全舰队 /]) {
+    await aside.getByRole("tab", { name }).click();
+    await start.waitFor();
+  }
+  // Open a session, so the sidebar has a current workspace.
+  await button(aside, /^选择(其他)?位置新建会话/).click();
+  await aside.getByText("选择位置", { exact: true }).waitFor();
+  const recent = aside.getByRole("button", { name: /^新建会话 .+ · / });
+  assert.equal(await recent.count(), 5);
+  await recent.first().click();
+  await title.waitFor();
+  await aside.getByPlaceholder("会话名称（选填）").fill("快速启动");
+  await button(aside, /^创建/).click();
+  await page.locator("#target").waitFor();
+
+  const here = button(aside, /^在当前工作区新建会话 · /);
+  await here.waitFor();
+  const name = (await here.getAttribute("aria-label")).split(" · ")[1];
+  await here.focus();
+  await page.keyboard.press("Enter");
+  await aside.getByPlaceholder("会话名称（选填）").waitFor();
+  await aside.getByText(name, { exact: false }).first().waitFor();
+  await button(aside, "关闭新建会话").click();
+
+  // Another project, and back again.
+  await button(aside, "选择其他位置新建会话").click();
+  await button(aside, "选择项目 设计系统").click();
+  await button(aside, /^新建工作区 设计工作站 · /).waitFor();
+  await button(aside, "返回选择位置").click();
+  await button(aside, "关闭新建菜单").click();
+  await here.waitFor();
+});
+
+test("手机竖屏和横屏可以快速新建会话，项目列表能滚到底并返回", async (step) => {
+  const browser = await chromium.launch();
+  step.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 640 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  page.setDefaultTimeout(4000);
+  const aside = page.locator("aside");
+  await page.goto(preview);
+  await tap(page, "侧边栏");
+  for (const viewport of [
+    { width: 320, height: 640 },
+    { width: 667, height: 375 },
+  ]) {
+    await page.setViewportSize(viewport);
+    // Turning the phone moves the button into or out of the list.
+    await page.waitForTimeout(200);
+    const choose = button(aside, /^选择(其他)?位置新建会话/);
+    await choose.scrollIntoViewIfNeeded();
+    await checkTarget(choose);
+    await inView(page, choose);
+    await choose.tap();
+    await checkTarget(button(aside, "关闭新建菜单"));
+    const last = aside.getByRole("button", { name: /^选择项目 / }).last();
+    await last.scrollIntoViewIfNeeded();
+    await checkTarget(last);
+    await inView(page, last);
+    await last.tap();
+    await checkTarget(button(aside, "返回选择位置"));
+    await tap(aside, "返回选择位置");
+    await tap(aside, /^新建会话 .+ · /);
+    await aside.getByPlaceholder("会话名称（选填）").waitFor();
+    await tap(aside, "关闭新建会话");
+    await choose.waitFor();
+  }
+});
+
 test("在面板内新建工作区：自己命名、选分支，建好后接着新建会话", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
