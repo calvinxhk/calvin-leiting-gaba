@@ -35,7 +35,7 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
           );
           builder.onLoad({ filter: /.*/, namespace: "host-ui" }, () => ({
             contents:
-              "export const Markdown = () => null, Icon = () => null, Text = () => null, View = () => null;",
+              "export const Markdown = () => null, Icon = () => null, Text = () => null, View = () => null, HtmlFrame = () => null, Pressable = () => null, Platform = { OS: 'web' };",
           }));
           builder.onLoad({ filter: /.*/, namespace: "views" }, () => ({
             contents:
@@ -92,6 +92,7 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     addWorkspacePanel: keep("panel"),
     addTimelineRenderer: (item) => keep("renderer")({ ...item, id: item.kind }),
     addTimelineTransformer: keep("transformer"),
+    addFilePanel: keep("file"),
     addAction: keep("action"),
     addKeybinding: keep("key"),
     addCommandCenterItem: keep("command"),
@@ -215,11 +216,13 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     "command:fuel",
     "command:tower",
     "command:workline",
+    "file:media",
     "key:tower.open",
     "key:workline.open",
     "panel:workline",
     "renderer:browser-complete",
     "renderer:codex-file-citation",
+    "renderer:local-media",
     "theme:deep-space",
     "theme:harbour-dawn",
     "transformer:codex-file-citation",
@@ -262,6 +265,12 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
     assert.equal(renderer.version, item.version);
     assert.deepEqual(renderer.schema.parse(item.data), item.data);
   }
+  // A local file keeps its message and adds a player once the reply is done.
+  assert.equal(transform("成片 /demo/a.mp4", "streaming"), undefined);
+  assert.deepEqual(
+    transform("成片 /demo/a.mp4", "complete").items.map((item) => item.data),
+    [{ markdown: "成片 /demo/a.mp4" }, { source: "/demo/a.mp4" }],
+  );
   assert.deepEqual(transform("::browse", "streaming"), { items: [] });
   assert.equal(registered.get("key:tower.open").combo, "Mod+Shift+O");
   assert.equal(registered.get("key:workline.open").combo, "Mod+Shift+L");

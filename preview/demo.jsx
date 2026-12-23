@@ -4,6 +4,7 @@ import contribute from "../index.client";
 import { alertSettings } from "../shared/attention";
 import { PreviewRoot } from "./icons";
 import { Timeline, timelineHost } from "./timeline";
+import { sampleMedia } from "./media";
 import {
   useHosts,
   flip,
@@ -118,7 +119,10 @@ const cleanup = contribute({
   onNotificationOpen() {
     return () => {};
   },
+  addFilePanel: () => () => {},
   async rpc(contract, input) {
+    if (contract.name.startsWith("media."))
+      return sampleMedia(contract.name, input);
     if (contract.name === "attention.remote") {
       const prefs = alertSettings.schema.parse(
         JSON.parse(localStorage.getItem("calvin-demo-attention") || "{}"),

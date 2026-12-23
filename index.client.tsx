@@ -1,6 +1,7 @@
 import React from "react";
 import { installAlerts } from "./client/alerts";
 import { installCodexMessages } from "./client/codex-timeline";
+import { installMediaPanel } from "./client/media-player";
 import type {
   PluginClientContext,
   PluginSidebarViewProps,
@@ -124,6 +125,7 @@ export default function contribute(client: PluginClientContext) {
   const clean = [
     installAlerts(client),
     installCodexMessages(client),
+    installMediaPanel(client),
     ...orbitThemes.map((theme) => client.addTheme(theme)),
     client.addWorkspacePanel({
       id: "workline",

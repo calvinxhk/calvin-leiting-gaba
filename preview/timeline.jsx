@@ -70,6 +70,12 @@ export function Timeline({ params, ...props }) {
         />
         <Reply
           {...props}
+          text={
+            "片头在 [片头.webm](</demo/成片/片头.webm>)，配乐是 http://127.0.0.1:4173/bgm.wav 。\n旧文件 `/demo/损坏.mp3` 打不开，`/demo/已删除.mp4` 已经删掉。"
+          }
+        />
+        <Reply
+          {...props}
           phase={params.complete ? "complete" : "streaming"}
           text={
             "最后再检查横屏布局。\n" +
