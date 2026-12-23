@@ -190,7 +190,11 @@ export function Input({
   focus: autoFocus = false,
   escape,
   submit,
+  leave,
+  selectAll = false,
   bare = false,
+  size,
+  height,
 }: {
   placeholder: string;
   label?: string;
@@ -202,7 +206,11 @@ export function Input({
   focus?: boolean;
   escape?: () => void;
   submit?: () => void;
+  leave?: () => void;
+  selectAll?: boolean;
   bare?: boolean;
+  size?: number;
+  height?: number;
 }) {
   const c = useColors();
   const sizes = useSizes();
@@ -214,9 +222,18 @@ export function Input({
       multiline={multiline}
       autoFocus={autoFocus}
       onFocus={() => focus(keyboardFocus())}
-      onBlur={() => focus(false)}
+      selectTextOnFocus={selectAll}
+      onBlur={() => {
+        focus(false);
+        leave?.();
+      }}
       onKeyPress={(event) => {
-        if (escape && event.nativeEvent.key === "Escape") {
+        // Escape first belongs to an input method that is still composing.
+        const { key, isComposing } = event.nativeEvent as {
+          key: string;
+          isComposing?: boolean;
+        };
+        if (escape && key === "Escape" && !isComposing) {
           // Cancel the inline editor before Esc can also dismiss the outer sheet.
           event.preventDefault();
           event.stopPropagation();
@@ -238,8 +255,8 @@ export function Input({
         borderWidth: bare ? 0 : 1,
         paddingHorizontal: bare ? 0 : 10,
         borderRadius: sizes.radius,
-        fontSize: sizes.input,
-        height: multiline ? 92 : sizes.hit + 6,
+        fontSize: size ?? sizes.input,
+        height: height ?? (multiline ? 92 : sizes.hit + 6),
         textAlignVertical: multiline ? "top" : "center",
         paddingVertical: multiline ? 8 : 0,
         minWidth: 0,

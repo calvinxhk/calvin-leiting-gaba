@@ -20,7 +20,7 @@ const { outputFiles } = await build({
       export { Modal } from "@getpaseo/plugin/client/ui";
       export { compactField, satellites, shortModel } from "./client/entry";
       export { elapsed } from "./client/time";
-      export { cleanTitle, renameWorkspace, titleLimit } from "./client/rename";
+      export { carryProject, cleanTitle, projectRename, renameProject, renameSession, renameWorkspace, titleLimit } from "./client/rename";
       export { mark, panorama, panoramaDay, station, stationDay } from "./client/orbit-media";
       export { densities, densityOf, setDensity } from "./client/density";
       export { mountBrandRow, brandRowShown } from "./client/bridge";
@@ -79,6 +79,10 @@ const {
   regular,
   touch,
   cleanTitle,
+  carryProject,
+  projectRename,
+  renameProject,
+  renameSession,
   renameWorkspace,
   titleLimit,
   orbitPalette,
@@ -691,4 +695,81 @@ test("提供方已显示时省掉模型名里重复的前缀", () => {
   assert.equal(shortModel("gpt-6.3-astra", "Codex"), "gpt-6.3-astra");
   assert.equal(shortModel("claude-opus-5-5", ""), "claude-opus-5-5");
   assert.equal(shortModel("claude-", "claude"), "claude-");
+});
+
+test("会话和项目由所在主机的 CLI 改名，名称不经过 shell，主机确认后才算成功", async () => {
+  const calls = [];
+  let title = "旧名";
+  let project = "旧项目";
+  const client = (hostId) => ({
+    terminals: {
+      async create({ workspaceId, command, args }) {
+        calls.push([hostId, workspaceId, command, ...args]);
+        if (args[0] === "agent") title = args[3].slice("--name=".length);
+        else project = args[4];
+        return { async kill() {} };
+      },
+    },
+    agents: { ref: () => ({ refresh: async () => ({ agent: { title } }) }) },
+    workspaces: {
+      ref: () => ({ refresh: async () => ({ projectDisplayName: project }) }),
+    },
+  });
+  const ref = { hostId: "mini", id: "a1", key: "mini:a1" };
+  const name = '--reset "x" $HOME; rm';
+  assert.equal(await renameSession(ref, "w1", " " + name + "\n", client), name);
+  await renameProject(
+    { projectId: "p1", ref: { ...ref, id: "w1" } },
+    name,
+    client,
+  );
+  assert.deepEqual(calls, [
+    ["mini", "w1", "paseo", "agent", "update", "a1", "--name=" + name],
+    ["mini", "w1", "paseo", "project", "rename", "p1", "--", name],
+  ]);
+  await assert.rejects(renameSession(ref, "w1", "  ", client), /不能为空/);
+});
+
+test("项目改名每台主机只发一次，手动归组的只改本机设置，排序折叠显隐跟到新名称", () => {
+  const w = (hostId, id, projectId) => ({
+    ref: { hostId, id, key: hostId + ":" + id },
+    project: { hostId, id: projectId, key: hostId + ":" + projectId },
+  });
+  const list = [
+    w("a", "1", "p"),
+    w("a", "2", "p"),
+    w("b", "1", "p"),
+    w("b", "2", "q"),
+  ];
+  const key = (...parts) => JSON.stringify(parts);
+  const config = {
+    mapping: { "b:2": "旧" },
+    manual: {
+      root: [key("旧"), key("旧的另一个")],
+      ["sessions:" + key("旧")]: ["a:x"],
+    },
+    fold: { [key("旧")]: false, [key("旧的另一个")]: true, "w:a:1": true },
+    rowFields: {},
+    projectVisibility: { [key("旧")]: true },
+    projectCreators: { [key("旧")]: "小王", [key("新")]: "原有" },
+  };
+  const { grouped, projects } = projectRename(list, config);
+  assert.deepEqual(
+    grouped.map((item) => item.ref.key),
+    ["b:2"],
+  );
+  assert.deepEqual(
+    projects.map((item) => [item.ref.hostId, item.projectId]),
+    [
+      ["a", "p"],
+      ["b", "p"],
+    ],
+  );
+  const next = carryProject(config, "旧", "新", grouped);
+  assert.equal(next.mapping["b:2"], "新");
+  assert.deepEqual(next.manual.root, [key("新"), key("旧"), key("旧的另一个")]);
+  assert.deepEqual(next.manual["sessions:" + key("新")], ["a:x"]);
+  assert.deepEqual(next.fold, { ...config.fold, [key("新")]: false });
+  assert.equal(next.projectVisibility[key("新")], true);
+  assert.equal(next.projectCreators[key("新")], "原有");
 });

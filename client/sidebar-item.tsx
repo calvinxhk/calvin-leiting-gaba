@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { View } from "react-native";
+import { getPaseoClient } from "@getpaseo/plugin/client";
 import { TouchSheet } from "./touch-sheet";
 import { ActionRow } from "./action-row";
 import type { CreationTarget } from "./create-panel";
@@ -7,14 +8,26 @@ import { projectless, projectLocations } from "./creation";
 import { Entry, ProjectMark, Totals } from "./entry";
 import { FieldOptions } from "./field-options";
 import { Icon, Tool } from "./icons";
+import { InlineTitle, useInlineRename } from "./inline-title";
 import type { Nav } from "./list";
 import {
+  folderTitle,
   hostLabel,
   move,
+  title,
   sessionLocation,
   type Config,
   type Host,
 } from "./model";
+import {
+  carryProject,
+  projectRename,
+  renameProject,
+  renameSession,
+  renameWorkspace,
+  sessionTitleLimit,
+  titleLimit,
+} from "./rename";
 import { ProjectGrip, SessionGrip, type RowDrag } from "./row-drag";
 import { SessionActions, actionSlot } from "./session";
 import { projectWorkspaces, type SidebarLine } from "./sidebar";
@@ -117,9 +130,7 @@ export function SidebarItem({
   const hasMenu = project
     ? locations.length > 0 || (places > 0 && !listed)
     : !!workspace && !workspace.pending;
-  const action = () => {
-    if (agent) return nav.agent(agent);
-    if (!expandable) return workspace ? nav.folder(workspace) : toggleMenu();
+  const toggle = () => {
     if (saving) return;
     if (!folded && menuOpen) closeMenu();
     void save({ ...c, fold: { ...c.fold, [n.key]: !folded } }).then((saved) => {
@@ -127,7 +138,38 @@ export function SidebarItem({
       collapse(n.key);
     });
   };
+  const { editing, remember, start, stop } = useInlineRename(
+    folded,
+    saving,
+    toggle,
+  );
+  const action = () => {
+    if (agent) return nav.agent(agent);
+    if (!expandable) return workspace ? nav.folder(workspace) : toggleMenu();
+    remember();
+    toggle();
+  };
   const touch = sizes.finger;
+  const renamable =
+    !touch && plain && !workspace?.pending && !(project && scratch);
+  const original = agent
+    ? title(agent)
+    : workspace
+      ? folderTitle(workspace)
+      : n.name;
+  async function rename(next: string) {
+    if (agent)
+      return renameSession(agent.ref, agent.workspace.id, next, getPaseoClient);
+    if (workspace) return renameWorkspace(workspace.ref, next, getPaseoClient);
+    const { grouped, projects } = projectRename(projectWorkspaces(n), c);
+    const unfolded = { ...c, fold: { ...c.fold, [n.key]: folded } };
+    // The new name is a new row, so its settings have to be there first.
+    if (!(await save(carryProject(unfolded, n.name, next, grouped))))
+      throw Error("设置没有保存");
+    await Promise.all(
+      projects.map((item) => renameProject(item, next, getPaseoClient)),
+    );
+  }
   const createHere = () =>
     create(workspace ? { workspace, name: n.name } : { project: n });
   function hostCaption() {
@@ -172,6 +214,31 @@ export function SidebarItem({
       onLongPress={holdAction(details)}
       bare={!agent}
       host={hostCaption()}
+      rename={
+        renamable
+          ? () => {
+              closeMenu();
+              start();
+            }
+          : undefined
+      }
+      editor={
+        editing && renamable ? (
+          <InlineTitle
+            label={
+              (agent ? "会话名称 " : workspace ? "工作区名称 " : "项目名称 ") +
+              n.name
+            }
+            value={original}
+            size={
+              project ? sizes.project : workspace ? sizes.control : sizes.title
+            }
+            limit={agent ? sessionTitleLimit : titleLimit}
+            save={rename}
+            close={stop}
+          />
+        ) : undefined
+      }
     />
   );
   // A mouse reveals the row's buttons on approach. A finger keeps the one it

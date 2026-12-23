@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import {
   classify,
@@ -14,6 +14,7 @@ import {
 import { workspaceCount } from "./workspace-info";
 import { activity, elapsed, exactTime } from "./time";
 import { Icon, tooltip } from "./icons";
+import { press } from "./inline-title";
 import {
   Lamp,
   row,
@@ -359,6 +360,8 @@ export function Entry({
   bare = false,
   onLongPress,
   trailing,
+  rename,
+  editor,
 }: {
   n: NodeRow;
   host?: string;
@@ -377,6 +380,10 @@ export function Entry({
   bare?: boolean;
   onLongPress?: () => void;
   trailing?: React.ReactNode;
+  // Double-clicking the row starts renaming it.
+  rename?: () => void;
+  // Takes the title's place while it is being renamed.
+  editor?: React.ReactNode;
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -467,76 +474,32 @@ export function Entry({
     (!!time && !timeBeside) ||
     captions.length > 0 ||
     extraBeside;
-  return (
-    <Pressable
-      ref={tooltip(label)}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={
-        expands
-          ? folded
-            ? "展开"
-            : "折叠"
-          : empty
-            ? "查看工作区"
-            : workspace
-              ? "打开工作区"
-              : undefined
-      }
-      aria-expanded={expands ? !folded : undefined}
-      accessibilityState={{
-        selected: isActive,
-        expanded: expands ? !folded : undefined,
-      }}
-      onHoverIn={() => setHover(true)}
-      onHoverOut={() => setHover(false)}
-      onFocus={() => focus(keyboardFocus())}
-      onBlur={() => focus(false)}
-      onPress={action}
-      onLongPress={
-        deferSheet
-          ? () => {
-              held.current = true;
-            }
-          : onLongPress
-      }
-      onPressOut={
-        deferSheet
-          ? (event) => {
-              if (!held.current) return;
-              held.current = false;
-              const type = (event.nativeEvent as { type?: string }).type;
-              if (type === "touchend" || type === "mouseup")
-                requestAnimationFrame(() => onLongPress?.());
-            }
-          : undefined
-      }
-      delayLongPress={400}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        flex: 1,
-        gap: sizes.gap + 2,
-        minWidth: 0,
-        alignItems: sizes.finger ? "center" : "flex-start",
-        minHeight: sizes.row,
-        cursor: "pointer",
-        borderRadius: sizes.radius,
-        backgroundColor:
-          (hover || focused || pressed) && !isActive && !bare
-            ? colors.surface2
-            : undefined,
-        borderWidth: 1,
-        borderColor: focused ? colors.accentText : "transparent",
-        opacity: pressed && sizes.finger ? 0.58 : 1,
-        paddingVertical: sizes.finger
-          ? 5
-          : agent
-            ? 4
-            : Math.max(3, (sizes.row - 2 - lineHeight) / 2),
-        paddingLeft: project ? (sizes.finger ? 1 : 4) : 6,
-        paddingRight: 4,
-      })}
-    >
+  const frame = (pressed: boolean): ViewStyle => ({
+    flexDirection: "row",
+    flex: 1,
+    gap: sizes.gap + 2,
+    minWidth: 0,
+    alignItems: sizes.finger ? "center" : "flex-start",
+    minHeight: sizes.row,
+    cursor: editor ? "auto" : "pointer",
+    borderRadius: sizes.radius,
+    backgroundColor:
+      (hover || focused || pressed) && !isActive && !bare
+        ? colors.surface2
+        : undefined,
+    borderWidth: 1,
+    borderColor: focused && !editor ? colors.accentText : "transparent",
+    opacity: pressed && sizes.finger ? 0.58 : 1,
+    paddingVertical: sizes.finger
+      ? 5
+      : agent
+        ? 4
+        : Math.max(3, (sizes.row - 2 - lineHeight) / 2),
+    paddingLeft: project ? (sizes.finger ? 1 : 4) : 6,
+    paddingRight: 4,
+  });
+  const content = (
+    <>
       {!project && (
         <View
           style={{
@@ -558,23 +521,25 @@ export function Entry({
         }}
       >
         <View style={{ ...row, gap: 4, paddingRight: sizes.finger ? 0 : slot }}>
-          <T
-            bold={project}
-            medium={
-              workspace ||
-              isActive ||
-              !!agent?.requiresAttention ||
-              (!!agent && !!n.need)
-            }
-            size={titleSize}
-            lines={agent || sizes.finger ? 2 : 1}
-            color={
-              state === "closed" || empty ? colors.foregroundMuted : undefined
-            }
-          >
-            {n.name}
-          </T>
-          {expands && !sizes.finger && (
+          {editor ?? (
+            <T
+              bold={project}
+              medium={
+                workspace ||
+                isActive ||
+                !!agent?.requiresAttention ||
+                (!!agent && !!n.need)
+              }
+              size={titleSize}
+              lines={agent || sizes.finger ? 2 : 1}
+              color={
+                state === "closed" || empty ? colors.foregroundMuted : undefined
+              }
+            >
+              {n.name}
+            </T>
+          )}
+          {expands && !sizes.finger && !editor && (
             <Icon
               name={folded ? "right" : "down"}
               color={colors.foregroundMuted}
@@ -677,6 +642,58 @@ export function Entry({
       {sizes.finger && expands && (
         <Icon name={folded ? "right" : "down"} color={colors.foregroundMuted} />
       )}
+    </>
+  );
+  // A field inside a button would press it with every space and Enter.
+  if (editor) return <View style={frame(false)}>{content}</View>;
+  return (
+    <Pressable
+      ref={tooltip(label)}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={
+        expands
+          ? folded
+            ? "展开"
+            : "折叠"
+          : empty
+            ? "查看工作区"
+            : workspace
+              ? "打开工作区"
+              : undefined
+      }
+      aria-expanded={expands ? !folded : undefined}
+      accessibilityState={{
+        selected: isActive,
+        expanded: expands ? !folded : undefined,
+      }}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      onFocus={() => focus(keyboardFocus())}
+      onBlur={() => focus(false)}
+      onPress={(event) => press(event, action, rename)}
+      onLongPress={
+        deferSheet
+          ? () => {
+              held.current = true;
+            }
+          : onLongPress
+      }
+      onPressOut={
+        deferSheet
+          ? (event) => {
+              if (!held.current) return;
+              held.current = false;
+              const type = (event.nativeEvent as { type?: string }).type;
+              if (type === "touchend" || type === "mouseup")
+                requestAnimationFrame(() => onLongPress?.());
+            }
+          : undefined
+      }
+      delayLongPress={400}
+      style={({ pressed }) => frame(pressed)}
+    >
+      {content}
     </Pressable>
   );
 }
