@@ -11,7 +11,8 @@ export function Icon({
 }: {
   name: IconName;
   color: string;
-  role?: "symbol" | "action";
+  // "secondary" matches caption text, so the glyph never outweighs it.
+  role?: "symbol" | "action" | "secondary";
 }) {
   const size = useSizes()[role];
   return (
