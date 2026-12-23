@@ -2,11 +2,13 @@ import React, { useState, type ReactNode } from "react";
 import { Platform, Pressable } from "react-native";
 import { row, useColors, useSizes, keyboardFocus } from "./ui";
 import { tooltip } from "./icons";
+import { press } from "./inline-title";
 
 // Shared focus, click target and hover behavior for compact sidebar actions.
 export function ActionRow({
   label,
   on,
+  double,
   children,
   selected = false,
   disabled = false,
@@ -17,6 +19,7 @@ export function ActionRow({
 }: {
   label: string;
   on: () => void;
+  double?: () => void;
   children: ReactNode;
   selected?: boolean;
   disabled?: boolean;
@@ -60,7 +63,7 @@ export function ActionRow({
       onHoverOut={() => setHover(false)}
       onFocus={() => setFocus(keyboardFocus())}
       onBlur={() => setFocus(false)}
-      onPress={on}
+      onPress={(event) => press(event, on, double)}
       style={({ pressed }) => ({
         ...row,
         flex: fill ? 1 : undefined,

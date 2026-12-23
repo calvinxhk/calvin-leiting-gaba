@@ -898,6 +898,34 @@ export function getPaseoClient(hostId) {
         if (children === "unknown") throw Error("offline");
         return { entries: children === "terminal" ? [{}] : [] };
       },
+      // Stands in for the host's own CLI, which renames sessions and projects.
+      async create({ command, args }) {
+        if (
+          !hosts.some(
+            (host) => host.serverId === hostId && host.status === "online",
+          )
+        )
+          throw Error("主机已离线");
+        // An older host has no such command.
+        if (command === "paseo" && hostId !== "linux")
+          setTimeout(() => {
+            const [kind, , id] = args;
+            if (kind === "agent")
+              agents = agents.map((item) =>
+                item.ref.hostId === hostId && item.ref.id === id
+                  ? { ...item, title: args[3].slice("--name=".length) }
+                  : item,
+              );
+            else
+              ws = ws.map((item) =>
+                item.project?.hostId === hostId && item.project.id === id
+                  ? { ...item, projectDisplayName: args[4] }
+                  : item,
+              );
+            emit();
+          }, 80);
+        return { async kill() {} };
+      },
     },
     providers: {
       snapshot,
@@ -1007,7 +1035,12 @@ export function getPaseoClient(hostId) {
           (item) => item.ref.hostId === hostId && item.ref.id === id,
         );
         return {
-          refresh: async () => ({ workspaceDirectory: workspace?.directory }),
+          refresh: async () => ({
+            workspaceDirectory: workspace?.directory,
+            projectDisplayName: ws.find(
+              (item) => item.ref.hostId === hostId && item.ref.id === id,
+            )?.projectDisplayName,
+          }),
           async archive() {
             if (
               !workspace ||

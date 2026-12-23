@@ -28,6 +28,7 @@ import { markService } from "./background";
 import { retryBackground } from "./data";
 import { serviceLabel, type Job } from "../shared/services";
 import { workspacePath } from "./creation";
+import { RenameSession } from "./rename-workspace";
 import { TouchSheet } from "./touch-sheet";
 import { exactTime } from "./time";
 
@@ -198,7 +199,7 @@ export function SessionActions({
   const sheet = useSheetColors();
   const sizes = useSizes();
   const toast = useToast();
-  const [panel, show] = useState<"archive" | "more">();
+  const [panel, show] = useState<"archive" | "more" | "rename">();
   const [error, fail] = useState("");
   const [hover, over] = useState(false);
   const [inside, enter] = useState(false);
@@ -273,7 +274,12 @@ export function SessionActions({
           />
         </View>
       </View>
-      {panel && (
+      {panel === "rename" && (
+        <TouchSheet title="重命名会话" close={() => toggle()}>
+          <RenameSession agent={agent} close={() => toggle()} />
+        </TouchSheet>
+      )}
+      {(panel === "archive" || panel === "more") && (
         <TouchSheet
           title={panel === "archive" ? "归档会话" : "会话详情"}
           close={() => toggle()}
@@ -403,6 +409,13 @@ export function SessionActions({
                     help={"归档 " + name}
                     disabled={busy}
                     on={() => toggle("archive")}
+                  />
+                  <Button
+                    small
+                    label="重命名"
+                    help={"重命名会话 " + name}
+                    disabled={busy}
+                    on={() => toggle("rename")}
                   />
                   <Button
                     small

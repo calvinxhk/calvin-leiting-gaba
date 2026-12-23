@@ -2,42 +2,60 @@ import React, { useState } from "react";
 import { View } from "react-native";
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import type { W } from "./model";
-import { cleanTitle, renameWorkspace, titleLimit } from "./rename";
+import type { A, W } from "./model";
+import {
+  cleanTitle,
+  renameSession,
+  renameWorkspace,
+  sessionTitleLimit,
+  titleLimit,
+} from "./rename";
 import { Button, Input, T, row, useColors, useSizes } from "./ui";
 
-// Inline form under the workspace it renames. The new title is saved on the
-// host, so it also shows in Paseo's own lists and on other devices.
-export function RenameWorkspace({
-  workspace,
+// Inline form under the row it renames. The new title is saved on the host,
+// so it also shows in Paseo's own lists and on other devices.
+function RenameForm({
+  heading,
+  placeholder,
+  current,
   shown,
+  limit,
+  reset = false,
+  rename,
   close,
 }: {
-  workspace: W;
+  heading: string;
+  placeholder: string;
+  current: string;
   // The name the row currently shows, used when no title has been set.
   shown: string;
+  limit: number;
+  // The host has a default name to go back to.
+  reset?: boolean;
+  rename: (value: string) => Promise<string | null>;
   close: () => void;
 }) {
   const colors = useColors();
   const sizes = useSizes();
   const toast = useToast();
-  const current = workspace.title?.trim() || "";
   const [title, setTitle] = useState(current || shown);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
-  const next = cleanTitle(title);
+  const next = cleanTitle(title, limit);
   async function save(value: string) {
     if (busy) return;
     setBusy(true);
     fail("");
     try {
-      const saved = await renameWorkspace(workspace.ref, value, getPaseoClient);
+      const saved = await rename(value);
       toast.show(saved ? "已重命名为「" + saved + "」" : "已恢复默认名称", {
         variant: "success",
       });
       close();
     } catch (reason) {
-      fail("重命名失败" + (reason instanceof Error ? reason.message : ""));
+      fail(
+        "重命名失败" + (reason instanceof Error ? " · " + reason.message : ""),
+      );
       setBusy(false);
     }
   }
@@ -55,14 +73,14 @@ export function RenameWorkspace({
       }}
     >
       <T bold size={sizes.control}>
-        重命名工作区
+        {heading}
       </T>
       <Input
         focus
-        placeholder="工作区名称"
+        placeholder={placeholder}
         value={title}
         set={setTitle}
-        maxLength={titleLimit}
+        maxLength={Math.max(limit, current.length)}
         disabled={busy}
         submit={() => next && next !== current && void save(next)}
         escape={close}
@@ -73,7 +91,7 @@ export function RenameWorkspace({
         </T>
       )}
       <View style={{ ...row, flexWrap: "wrap", justifyContent: "flex-end" }}>
-        {!!current && (
+        {reset && !!current && (
           <Button
             small
             quiet
@@ -93,5 +111,51 @@ export function RenameWorkspace({
         />
       </View>
     </View>
+  );
+}
+
+export function RenameWorkspace({
+  workspace,
+  shown,
+  close,
+}: {
+  workspace: W;
+  shown: string;
+  close: () => void;
+}) {
+  return (
+    <RenameForm
+      reset
+      heading="重命名工作区"
+      placeholder="工作区名称"
+      current={workspace.title?.trim() || ""}
+      shown={shown}
+      limit={titleLimit}
+      rename={(value) => renameWorkspace(workspace.ref, value, getPaseoClient)}
+      close={close}
+    />
+  );
+}
+
+export function RenameSession({
+  agent,
+  close,
+}: {
+  agent: A;
+  close: () => void;
+}) {
+  const current = agent.title?.trim() || "";
+  return (
+    <RenameForm
+      heading="重命名会话"
+      placeholder="会话名称"
+      current={current}
+      shown={current}
+      limit={sessionTitleLimit}
+      rename={(value) =>
+        renameSession(agent.ref, agent.workspace.id, value, getPaseoClient)
+      }
+      close={close}
+    />
   );
 }
