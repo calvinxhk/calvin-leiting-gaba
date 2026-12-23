@@ -7,16 +7,16 @@ import {
   type NodeRow,
   type W,
 } from "./model";
-import {
-  workspaceCount,
-  workspaceGroups,
-  type WorkspaceItem,
-} from "./workspace-info";
+import { workspaceGroups, type WorkspaceItem } from "./workspace-info";
 import { Icon, Tool, tooltip } from "./icons";
 import { activity } from "./time";
-import { projectLocations } from "./creation";
-import { ArchiveWorkspace } from "./archive-workspace";
-import { RenameWorkspace } from "./rename-workspace";
+import type { ProjectLocation } from "./creation";
+import {
+  MenuDivider,
+  MenuFrame,
+  WorkspaceMenu,
+  ProjectSettingsItems,
+} from "./workspace-menu";
 import { T, row, useColors, useSizes, keyboardFocus } from "./ui";
 
 function WorkspaceLink({
@@ -57,6 +57,7 @@ function WorkspaceLink({
   };
   const details = [
     current && "当前",
+    machine,
     collection && "集合 " + collection,
     ...fields.map((field) => values[field]),
     duplicate &&
@@ -75,7 +76,7 @@ function WorkspaceLink({
     " · " +
     ref.id;
   const highlighted = hovered || focused;
-  const [panel, setPanel] = useState<"" | "rename" | "archive">("");
+  const [menu, setMenu] = useState(false);
   return (
     <View>
       <View style={{ ...row, gap: 0 }}>
@@ -123,159 +124,95 @@ function WorkspaceLink({
           />
         </Pressable>
         {!workspace.pending && (
-          <>
-            <Tool
-              icon="edit"
-              label={"重命名工作区 " + label}
-              selected={panel === "rename"}
-              on={() => setPanel(panel === "rename" ? "" : "rename")}
-            />
-            <Tool
-              icon="archive"
-              label={"归档工作区 " + label}
-              selected={panel === "archive"}
-              on={() => setPanel(panel === "archive" ? "" : "archive")}
-            />
-          </>
+          <Tool
+            icon="more"
+            label={"工作区操作 " + label}
+            selected={menu}
+            expanded={menu}
+            on={() => setMenu(!menu)}
+          />
         )}
       </View>
-      {panel === "rename" && (
-        <RenameWorkspace
+      {menu && (
+        <WorkspaceMenu
           workspace={workspace}
-          shown={label}
-          close={() => setPanel("")}
-        />
-      )}
-      {panel === "archive" && (
-        <ArchiveWorkspace
+          name={label}
           machine={machine}
-          workspace={workspace}
-          shown={label}
           sessions={sessions}
-          close={() => setPanel("")}
+          close={() => setMenu(false)}
         />
       )}
     </View>
   );
 }
 
-export function Workspaces({
+// What a project's … button opens. Workspaces that have rows of their own in
+// the sidebar are not repeated here: `listed` says whether they do.
+export function ProjectMenu({
   project,
+  listed,
   hosts,
   fields,
   currentKey,
-  close,
-  open,
+  locations,
   settings,
+  open,
+  close,
 }: {
   project: NodeRow;
+  listed: boolean;
   hosts: readonly Host[];
   fields: string[];
   currentKey?: string;
-  close: () => void;
+  locations: ProjectLocation[];
+  settings: (location: ProjectLocation) => void;
   open: (workspace: W) => void;
-  settings?: (project: NonNullable<W["project"]>) => void;
+  close: () => void;
 }) {
-  const colors = useColors();
-  const sizes = useSizes();
-  const groups = workspaceGroups(project);
-  // One settings button per Paseo project, on the first place it appears.
-  const listed = new Set<string>();
-  const owners = groups.map(({ items }) =>
-    projectLocations(items.map((item) => item.workspace)).filter(({ ref }) => {
-      if (listed.has(ref.key)) return false;
-      listed.add(ref.key);
-      return true;
-    }),
+  const machine = (hostId: string) => hostLabel(hosts, hostId);
+  const items = workspaceGroups(project).flatMap((group) => group.items);
+  const projectSettings = (
+    <ProjectSettingsItems
+      name={project.name}
+      locations={locations}
+      machine={machine}
+      open={settings}
+    />
   );
+  if (items.length === 1) {
+    const [{ workspace, label, sessions }] = items;
+    return (
+      <WorkspaceMenu
+        workspace={workspace}
+        name={label}
+        machine={machine(workspace.ref.hostId)}
+        sessions={sessions}
+        open={() => open(workspace)}
+        close={close}
+      >
+        {projectSettings}
+      </WorkspaceMenu>
+    );
+  }
+  const names = new Map<string, number>();
+  for (const { label } of items) names.set(label, (names.get(label) ?? 0) + 1);
   return (
-    <View
-      style={{
-        marginTop: 4,
-        marginBottom: 6,
-        padding: 8,
-        gap: 5,
-        borderRadius: sizes.radius,
-        backgroundColor: colors.surface0,
-        borderWidth: 1,
-        borderColor: colors.border,
-      }}
-    >
-      <View style={{ ...row, paddingLeft: 4 }}>
-        <T bold flex size={sizes.control} lines={2}>
-          {workspaceCount(project)} 个工作区
-          {fields.includes("会话数") ? " · " + project.total + " 个会话" : ""}
-        </T>
-        {!sizes.finger && (
-          <Tool icon="close" label="关闭工作区列表" on={close} />
-        )}
-      </View>
-      {groups.map(({ key, hostId, directory, items }, place) => {
-        const machine = hostLabel(hosts, hostId);
-        const names = new Map<string, number>();
-        for (const item of items)
-          names.set(item.label, (names.get(item.label) ?? 0) + 1);
-        return (
-          <View key={key} style={{ gap: 2 }}>
-            <View
-              style={{
-                padding: 7,
-                borderRadius: 6,
-                gap: 3,
-                backgroundColor: colors.surface2,
-              }}
-            >
-              <View style={row}>
-                <Icon name="host" color={colors.foregroundMuted} />
-                <T flex bold size={sizes.secondary}>
-                  {machine}
-                </T>
-                {settings &&
-                  owners[place].map((owner) => (
-                    <Tool
-                      key={owner.ref.key}
-                      icon="settings"
-                      label={["项目设置", machine, owner.name || owner.root]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      on={() => settings(owner.ref)}
-                    />
-                  ))}
-              </View>
-              <View
-                style={{ ...row, alignItems: "flex-start" }}
-                ref={tooltip(directory)}
-              >
-                <View style={{ paddingTop: 2 }}>
-                  <Icon name="folder" color={colors.foregroundMuted} />
-                </View>
-                <T flex selectable size={sizes.secondary} lines={4}>
-                  {directory || "目录待同步"}
-                </T>
-              </View>
-            </View>
-            {items.map((item, index) => (
-              <View
-                key={item.workspace.ref.key}
-                style={{
-                  borderTopWidth: index ? 1 : 0,
-                  borderTopColor: colors.border,
-                }}
-              >
-                <WorkspaceLink
-                  item={item}
-                  machine={machine}
-                  fields={fields}
-                  duplicate={(names.get(item.label) ?? 0) > 1}
-                  current={item.workspace.ref.key === currentKey}
-                  hasSessions={project.total > 0}
-                  open={open}
-                />
-              </View>
-            ))}
-          </View>
-        );
-      })}
-    </View>
+    <MenuFrame>
+      {!listed &&
+        items.map((item) => (
+          <WorkspaceLink
+            key={item.workspace.ref.key}
+            item={item}
+            machine={machine(item.workspace.ref.hostId)}
+            fields={fields}
+            duplicate={(names.get(item.label) ?? 0) > 1}
+            current={item.workspace.ref.key === currentKey}
+            hasSessions={project.total > 0}
+            open={open}
+          />
+        ))}
+      {!listed && locations.length > 0 && <MenuDivider />}
+      {projectSettings}
+    </MenuFrame>
   );
 }

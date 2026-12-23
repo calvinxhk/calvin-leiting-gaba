@@ -700,7 +700,10 @@ export function Directory({
               width={width}
               value={focus}
               unread={unread.count}
-              change={changeFocus}
+              change={(next) =>
+                // Pressing the tab in use only returns to the top.
+                changeFocus(next, next === focus && unreadOnly)
+              }
             />
           </View>
         </View>

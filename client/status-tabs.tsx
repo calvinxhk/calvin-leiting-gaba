@@ -29,12 +29,6 @@ export function StatusTabs({
   const [hovered, hover] = useState<Focus>();
   const [focused, focus] = useState<Focus>();
   const controls = useRef<Partial<Record<Focus, View | null>>>({});
-  function activate(key: Focus) {
-    const next = key === value ? "all" : key;
-    if (Platform.OS === "web" && keyboardFocus() && key !== next)
-      controls.current[next]?.focus();
-    change(next);
-  }
   // React Native Web handles Enter on tabs, but limits Space to buttons.
   function keyboard(key: Focus) {
     if (Platform.OS !== "web") return {};
@@ -47,7 +41,7 @@ export function StatusTabs({
       }) {
         if (event.key === " " || event.key === "Spacebar") {
           event.preventDefault();
-          if (!event.repeat) activate(key);
+          if (!event.repeat) change(key);
           return;
         }
         const index = focuses.indexOf(key);
@@ -110,7 +104,7 @@ export function StatusTabs({
             onHoverOut={() => hover(undefined)}
             onFocus={() => keyboardFocus() && focus(key)}
             onBlur={() => focus(undefined)}
-            onPress={() => activate(key)}
+            onPress={() => change(key)}
             style={({ pressed }) => ({
               flexBasis: paired ? "50%" : "25%",
               minWidth: 0,
