@@ -2,6 +2,7 @@ import React, { useState, useMemo, useLayoutEffect, useEffect } from "react";
 import { View, FlatList, useWindowDimensions } from "react-native";
 import {
   projectVisible,
+  folderTitle,
   settledDetail,
   unreadDock,
   unreadDocks,
@@ -23,6 +24,7 @@ import {
 import { setProjectVisible, showAllProjects } from "./project-preferences";
 import {
   expandProject,
+  projectWorkspaces,
   narrowRoot,
   selectedProject,
   selectedWorkspaceKey,
@@ -43,6 +45,8 @@ import { CreatePanel, type CreationTarget } from "./create-panel";
 import { useData } from "./data";
 import { StationBackdrop, Wordmark } from "./orbit";
 import { StatusTabs } from "./status-tabs";
+import { QuickCreate } from "./quick-create";
+import { resolveWorkspace } from "./creation";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
@@ -294,6 +298,14 @@ export function Directory({
     return prefs.save(next, prefs.revision);
   }
   const { all, scoped, online, scopeName, selection } = view;
+  // The workspace on screen, if a session can be started in it right now.
+  const here: W | undefined =
+    current && currentWorkspace
+      ? projectWorkspaces(current).find(
+          (workspace) => "w:" + workspace.ref.key === currentWorkspace,
+        )
+      : undefined;
+  const startHere = here && resolveWorkspace(here, hosts, ws, c.hostScopes);
   const scoped_ = c.hostScopes.length > 0;
   const selectedOnline = selection.filter(
     (host) => host.status === "online",
@@ -534,6 +546,16 @@ export function Directory({
       )}
     </>
   );
+  // A phone on its side has room for little more than the list, so there the
+  // button scrolls away with it.
+  const shallow = windowHeight < 480;
+  const quickCreate = root.children.length > 0 && !manual && !edit && (
+    <QuickCreate
+      workspace={startHere}
+      start={(workspace) => begin({ workspace, name: folderTitle(workspace) })}
+      choose={() => begin({ projects: root.children })}
+    />
+  );
   const latest = unread.latest;
   const header = (
     <View
@@ -543,6 +565,7 @@ export function Directory({
           (!touch && tab) || hiddenCurrent || manual || edit ? 8 : 0,
       }}
     >
+      {shallow && quickCreate}
       {!touch && controls}
       {latest?.a &&
         !manual &&
@@ -679,6 +702,7 @@ export function Directory({
             />
           </View>
         </View>
+        {!shallow && quickCreate}
         {outside && nav.currentHostId && (
           <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
             <T flex muted lines={2} size={sizes.secondary}>

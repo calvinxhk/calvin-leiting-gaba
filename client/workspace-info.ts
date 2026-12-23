@@ -21,6 +21,30 @@ export function workspaceCount(project: NodeRow) {
   return count;
 }
 
+// Workspaces across projects, the most recently used first.
+export function recentWorkspaces(projects: readonly NodeRow[]) {
+  return projects
+    .flatMap((project) => {
+      const times = new Map<string, number>();
+      for (const host of project.children)
+        for (const folder of host.children)
+          for (const { w, time } of folder.children)
+            if (w)
+              times.set(w.ref.key, Math.max(times.get(w.ref.key) ?? 0, time));
+      return workspaceGroups(project).flatMap(({ items }) =>
+        items.map((item) => ({
+          ...item,
+          project: project.name,
+          time: Math.max(
+            times.get(item.workspace.ref.key) ?? 0,
+            Date.parse(String(item.workspace.lastPromptAt)) || 0,
+          ),
+        })),
+      );
+    })
+    .sort((left, right) => right.time - left.time);
+}
+
 // Share the location caption, never the navigation target. A collection may
 // contain several workspaces and identical paths on two hosts are unrelated.
 export function workspaceGroups(project: NodeRow) {

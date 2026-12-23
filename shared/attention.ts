@@ -46,6 +46,8 @@ export const alertSettings = defineSettings({
 // Live only. No history, chat text, tool arguments, or audio crosses this channel.
 const liveAlert = z.object({
   cue,
+  // The host the session runs on. Absent for the installation's own sessions.
+  hostId: z.string().optional(),
   speak: z.boolean().default(true),
   hint: z.boolean().default(false),
 });
