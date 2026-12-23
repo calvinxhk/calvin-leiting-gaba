@@ -136,6 +136,7 @@ function Body({
                 }}
               >
                 <NewSession
+                  hostId={line.workspace.ref.hostId}
                   target={line.workspace}
                   label={name}
                   machine={hostLabel(hosts, host.id)}

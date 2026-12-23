@@ -1,6 +1,13 @@
 import React, { useState } from "react";
 import { View, Pressable } from "react-native";
-import { folderTitle, product, type Config, type W, type Host } from "./model";
+import {
+  folderTitle,
+  product,
+  projectName,
+  type Config,
+  type W,
+  type Host,
+} from "./model";
 import { projectTone } from "./design";
 import { Icon } from "./icons";
 import {
@@ -195,9 +202,7 @@ export function Grouping({
                   )
                 }
                 origin={
-                  !merging && c.mapping[w.ref.key]
-                    ? w.projectDisplayName?.trim() || "未分组"
-                    : undefined
+                  !merging && c.mapping[w.ref.key] ? projectName(w) : undefined
                 }
                 restore={() => assign(null, [w.ref.key])}
               />

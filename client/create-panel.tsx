@@ -3,8 +3,10 @@ import { ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
 import {
   createdWorkspace,
+  projectless,
   projectLocations,
   resolveWorkspace,
+  scratchHosts,
   type ProjectLocation,
 } from "./creation";
 import { Icon, Tool } from "./icons";
@@ -19,6 +21,7 @@ import {
   type W,
 } from "./model";
 import type { Nav } from "./list";
+import { projectWorkspaces } from "./sidebar";
 import { recentWorkspaces, workspaceGroups } from "./workspace-info";
 import { row, T, useColors, useSizes } from "./ui";
 
@@ -52,6 +55,20 @@ export function CreatePanel({
   const [picked, pickProject] = useState<NodeRow>();
   const [place, choosePlace] = useState<ProjectLocation>();
   const [made, setMade] = useState<{ id: string; title: string }>();
+  const places = scratchHosts(hosts, scopes);
+  // Prefer the host the user is on, then the one at the top of the list.
+  const nearest = (ids: (string | undefined)[]) =>
+    ids.find((id) => places.some((host) => host.serverId === id)) ??
+    places[0]?.serverId;
+  // The group of sessions with no project has nothing else to offer.
+  const [scratch, startScratch] = useState(() =>
+    "project" in intent && projectless(projectWorkspaces(intent.project))
+      ? nearest([
+          ...(intent.project.children.length > 1 ? [nav.currentHostId] : []),
+          ...intent.project.children.map((node) => node.h?.serverId),
+        ])
+      : undefined,
+  );
   const available = (workspace: W) =>
     resolveWorkspace(workspace, hosts, ws, scopes);
   // Once the new workspace reaches the list, go straight on to its first
@@ -70,10 +87,39 @@ export function CreatePanel({
       fail("新建页面不可用");
     }
   };
+  if (scratch)
+    return (
+      <NewSession
+        hostId={scratch}
+        places={hosts
+          .filter((host) => host.serverId === scratch || places.includes(host))
+          .map((host) => ({
+            id: host.serverId,
+            label: hostLabel(hosts, host.serverId),
+          }))}
+        move={startScratch}
+        label="从头开始"
+        machine={hostLabel(hosts, scratch)}
+        available={places.some((host) => host.serverId === scratch)}
+        agents={agents}
+        open={(agent) => {
+          nav.agent(agent);
+          close();
+        }}
+        openWorkspace={(id) => {
+          const workspace = createdWorkspace(ws, scratch, id);
+          if (!workspace) return;
+          nav.folder(workspace);
+          close();
+        }}
+        close={close}
+      />
+    );
   if (choice)
     return (
       <NewSession
         target={choice.workspace}
+        hostId={choice.workspace.ref.hostId}
         label={choice.name}
         machine={hostLabel(hosts, choice.workspace.ref.hostId)}
         available={!!available(choice.workspace)}
@@ -117,6 +163,23 @@ export function CreatePanel({
           <Tool icon="close" label="关闭新建菜单" on={close} />
         </View>
         <ScrollView contentContainerStyle={{ gap: 6, paddingBottom: 10 }}>
+          {places.length > 0 && (
+            <ActionRow
+              label="从头开始 · 不选项目"
+              on={() => startScratch(nearest([nav.currentHostId]))}
+            >
+              <Icon name="edit" role="symbol" color={colors.accentText} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <T bold size={sizes.control}>
+                  从头开始
+                </T>
+                <T muted size={sizes.secondary}>
+                  不选项目
+                </T>
+              </View>
+              <Icon name="right" color={colors.foregroundMuted} />
+            </ActionRow>
+          )}
           {recent.length > 0 && (
             <T size={sizes.control} bold>
               最近的工作区
@@ -166,7 +229,16 @@ export function CreatePanel({
             <ActionRow
               key={project.key}
               label={"选择项目 " + project.name}
-              on={() => pickProject(project)}
+              on={() =>
+                projectless(projectWorkspaces(project))
+                  ? startScratch(
+                      nearest([
+                        nav.currentHostId,
+                        ...project.children.map((node) => node.h?.serverId),
+                      ]),
+                    )
+                  : pickProject(project)
+              }
             >
               <Icon name="product" role="symbol" color={colors.accentText} />
               <T flex size={sizes.control} lines={2}>

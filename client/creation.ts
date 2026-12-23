@@ -1,6 +1,7 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { A, Host, W } from "./model";
 import { cleanTitle } from "./rename";
+import { scratchSource, scratchTitle } from "../shared/scratch";
 
 type ClientForHost = typeof getPaseoClient;
 type Snapshot = Awaited<
@@ -89,8 +90,8 @@ export function projectLocations(workspaces: W[]) {
     if (!locations.has(key))
       locations.set(key, {
         ref,
-        name: workspace.projectDisplayName,
-        root: workspace.projectRootPath,
+        name: workspace.projectDisplayName ?? "",
+        root: workspace.projectRootPath ?? "",
         worktrees:
           workspace.projectKind !== "non_git" &&
           workspace.projectKind !== "directory",
@@ -122,9 +123,14 @@ export function selectableModels(snapshot: Snapshot) {
 }
 export type Catalog = ReturnType<typeof selectableModels>;
 
-export async function loadModels(workspace: W, clientForHost: ClientForHost) {
-  const providers = clientForHost(workspace.ref.hostId).providers;
-  const options = { cwd: workspace.directory };
+export async function loadModels(
+  hostId: string,
+  // Absent before the session has a folder.
+  directory: string | undefined,
+  clientForHost: ClientForHost,
+) {
+  const providers = clientForHost(hostId).providers;
+  const options = directory ? { cwd: directory } : {};
   let snapshot = await providers.snapshot(options);
   if (
     !snapshot.entries.length ||
@@ -143,13 +149,8 @@ export type Draft = {
   prompt: string;
 };
 
-export async function createSession(
-  target: W,
-  catalog: Catalog,
-  draft: Draft,
-  requestKey: string,
-  clientForHost: ClientForHost,
-) {
+// What the host needs to start the draft, checked against what it offers.
+function sessionRequest(catalog: Catalog, draft: Draft, requestKey: string) {
   const provider = catalog.find((option) => option.id === draft.provider);
   const model = provider?.models.find((option) => option.id === draft.model);
   if (
@@ -161,6 +162,26 @@ export async function createSession(
     throw Error("模型或思考强度已不可用，请重新选择。");
   if (draft.modeId && !provider.modes.some((mode) => mode.id === draft.modeId))
     throw Error("权限模式已不可用，请重新选择。");
+  return {
+    idempotencyKey: requestKey,
+    config: {
+      provider: provider.id + "/" + model.id,
+      ...(draft.modeId ? { modeId: draft.modeId } : {}),
+      ...(draft.thinking ? { thinkingOptionId: draft.thinking } : {}),
+    },
+    ...(draft.title.trim() ? { title: draft.title.trim() } : {}),
+    ...(draft.prompt.trim() ? { prompt: draft.prompt.trim() } : {}),
+  };
+}
+
+export async function createSession(
+  target: W,
+  catalog: Catalog,
+  draft: Draft,
+  requestKey: string,
+  clientForHost: ClientForHost,
+) {
+  const request = sessionRequest(catalog, draft, requestKey);
   const workspace = clientForHost(target.ref.hostId).workspaces.ref(
     target.ref.id,
   );
@@ -172,20 +193,79 @@ export async function createSession(
       workspacePath(target.directory)
   )
     throw Error("工作区目录已变化，请重新打开。");
-  const agent = await workspace.agents.create({
-    idempotencyKey: requestKey,
-    config: {
-      provider: provider.id + "/" + model.id,
-      ...(draft.modeId ? { modeId: draft.modeId } : {}),
-      ...(draft.thinking ? { thinkingOptionId: draft.thinking } : {}),
-    },
-    ...(draft.title.trim() ? { title: draft.title.trim() } : {}),
-    ...(draft.prompt.trim() ? { prompt: draft.prompt.trim() } : {}),
-  });
-  return agent.id;
+  return (await workspace.agents.create(request)).id;
 }
 
-export function createdAgent(agents: A[], target: W, id: string) {
+// The hosts a session can start on with no project chosen.
+export function scratchHosts(
+  hosts: readonly Host[],
+  scopes: readonly string[],
+) {
+  return hosts.filter(
+    (host) =>
+      host.status === "online" &&
+      (!scopes.length || scopes.includes(host.serverId)),
+  );
+}
+
+// Every workspace here was started from scratch, so there is no project to
+// add another workspace to.
+export function projectless(workspaces: readonly W[]) {
+  return (
+    workspaces.length > 0 &&
+    workspaces.every((workspace) => workspace.project === null)
+  );
+}
+
+export async function createScratchWorkspace(
+  hostId: string,
+  title: string,
+  requestKey: string,
+  clientForHost: ClientForHost,
+) {
+  type Source = Parameters<
+    ReturnType<ClientForHost>["workspaces"]["create"]
+  >[0]["source"];
+  try {
+    const workspace = await clientForHost(hostId).workspaces.create({
+      idempotencyKey: requestKey,
+      title: cleanTitle(title) || scratchTitle(),
+      // The bundled SDK types predate Paseo 0.22.
+      source: { kind: scratchSource } as unknown as Source,
+    });
+    return workspace.id;
+  } catch (reason) {
+    // The app refuses for an older host, or that host rejects the request.
+    if (
+      reason instanceof Error &&
+      /projectless|managed_directory|discriminator/i.test(reason.message)
+    )
+      throw Error("这台主机需要 Paseo 0.22 或更高版本");
+    throw reason;
+  }
+}
+
+// The host has only just made the folder, so there is no earlier directory
+// to hold it against.
+export async function createScratchSession(
+  hostId: string,
+  workspaceId: string,
+  catalog: Catalog,
+  draft: Draft,
+  requestKey: string,
+  clientForHost: ClientForHost,
+) {
+  const request = sessionRequest(catalog, draft, requestKey);
+  const workspace = clientForHost(hostId).workspaces.ref(workspaceId);
+  await workspace.refresh();
+  return (await workspace.agents.create(request)).id;
+}
+
+export function createdAgent(
+  agents: A[],
+  target: { ref: Pick<W["ref"], "hostId" | "id"> },
+  id: string,
+) {
   return agents.find(
     (agent) =>
       agent.ref.id === id &&

@@ -827,6 +827,20 @@ test("没有项目名时统一放在未分组，工作区名称和首条提问�
   }
 });
 
+test("没有项目的工作区归在无项目，与尚未同步的工作区分开", () => {
+  const workspace = {
+    ...ws[0],
+    project: null,
+    projectDisplayName: null,
+    projectRootPath: null,
+  };
+  const root = build(hosts, [workspace], [agents[0]], defaults);
+  assert.deepEqual(
+    root.children.map((node) => node.name),
+    ["无项目"],
+  );
+});
+
 test("工作区延迟到达时保留当前会话，恢复后只出现在真实项目中", () => {
   const agent = agents[0];
   const selected = {

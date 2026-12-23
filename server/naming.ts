@@ -1,9 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { scratchSource, scratchTitle } from "../shared/scratch";
 import { namingSettings, type NamingMode } from "../shared/naming";
 
 type CreateRequest = {
   title?: string;
   firstAgentContext?: unknown;
+  source?: unknown;
   [key: string]: unknown;
 };
 
@@ -19,7 +21,11 @@ export function namedRequest<Request extends CreateRequest>(
   if (request.title?.trim()) return;
   if (request.firstAgentContext === undefined) return;
   const { firstAgentContext: _, ...rest } = request;
-  return rest as Request;
+  // There is no branch or folder of the user's own to fall back on.
+  const { kind } = (request.source ?? {}) as { kind?: string };
+  return (
+    kind === scratchSource ? { ...rest, title: scratchTitle() } : rest
+  ) as Request;
 }
 
 export function watchNaming(server: PluginServerContext) {

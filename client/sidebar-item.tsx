@@ -4,7 +4,7 @@ import { TouchSheet } from "./touch-sheet";
 import { ActionRow } from "./action-row";
 import { ArchiveWorkspace } from "./archive-workspace";
 import type { CreationTarget } from "./create-panel";
-import { projectLocations } from "./creation";
+import { projectless, projectLocations } from "./creation";
 import { Entry, ProjectMark, Totals } from "./entry";
 import { FieldOptions } from "./field-options";
 import { Icon, Tool } from "./icons";
@@ -101,6 +101,8 @@ export function SidebarItem({
   // A project row can merge same-named projects from several hosts. Paseo
   // edits each one separately, on the host that owns it.
   const openSettings = nav.projectSettings;
+  // Sessions with no project have no project page either.
+  const scratch = project && projectless(projectWorkspaces(n));
   const locations = useMemo(
     () =>
       project && openSettings ? projectLocations(projectWorkspaces(n)) : [],
@@ -321,7 +323,7 @@ export function SidebarItem({
                             on={showFolders}
                           />
                         )}
-                        {project && !touch && openSettings && (
+                        {project && !touch && openSettings && !scratch && (
                           <Tool
                             icon="settings"
                             label={"项目设置 · " + n.name}
