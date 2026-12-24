@@ -82,18 +82,46 @@ export function MenuDivider() {
   );
 }
 
+type LocationItems = {
+  name: string;
+  locations: ProjectLocation[];
+  machine: (hostId: string) => string;
+  open: (location: ProjectLocation) => void;
+};
+
+// A new workspace belongs to one host, so each host gets its own line.
+export function NewWorkspaceItems({
+  name,
+  locations,
+  machine,
+  open,
+}: LocationItems) {
+  return locations.map((location) => {
+    const host = machine(location.ref.hostId);
+    const several = locations.length > 1;
+    return (
+      <MenuItem
+        key={location.ref.key}
+        icon="workspace"
+        label={
+          several
+            ? "新建工作区 " + host + " · " + location.root
+            : "新建工作区 · " + name
+        }
+        text={several ? "新建工作区 · " + host : "新建工作区"}
+        on={() => open(location)}
+      />
+    );
+  });
+}
+
 // Paseo edits a project once per host, so each host gets its own line.
 export function ProjectSettingsItems({
   name,
   locations,
   machine,
   open,
-}: {
-  name: string;
-  locations: ProjectLocation[];
-  machine: (hostId: string) => string;
-  open: (location: ProjectLocation) => void;
-}) {
+}: LocationItems) {
   return locations.map((location) => {
     const host = machine(location.ref.hostId);
     const several = locations.length > 1;

@@ -1,14 +1,15 @@
 import React, { useState, type ReactNode } from "react";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
-import { Icon, tooltip } from "./icons";
 import type { Machine } from "./hosts";
-import { folderTitle, type W } from "./model";
+import { Icon, tooltip } from "./icons";
 import { LaunchSky } from "./orbit";
+import { placeLabel, type PlaceName } from "./places";
 import { keyboardFocus, row, T, useSizes } from "./ui";
+import { zonePaint } from "./zones";
 
 // The launch deck keeps its own blue in both appearances, so the main action
 // looks the same by night and by day. White reads at 4.9:1 or more on it.
-const deck = { base: "#1F6FD1", ink: "#FFFFFF", soft: "#E3EFFF" };
+const deck = { base: "#1F6FD1", ink: "#FFFFFF", navy: "#123F82" };
 const glow =
   "linear-gradient(100deg, rgba(31,111,209,1) 0%, rgba(26,95,186,0.94) 48%, rgba(14,58,128,0.5) 100%)";
 const fill = (
@@ -20,15 +21,14 @@ const fill = (
 function Key({
   label,
   on,
-  grow = false,
+  style,
   children,
 }: {
   label: string;
   on: () => void;
-  grow?: boolean;
+  style: ViewStyle;
   children: ReactNode;
 }) {
-  const sizes = useSizes();
   const [hover, setHover] = useState(false);
   const [focused, setFocused] = useState(false);
   return (
@@ -41,69 +41,91 @@ function Key({
       onHoverOut={() => setHover(false)}
       onFocus={() => setFocused(keyboardFocus())}
       onBlur={() => setFocused(false)}
-      style={({ pressed }) => ({
+      style={{
         ...row,
-        gap: 8,
-        flex: grow ? 1 : undefined,
-        minWidth: grow ? 0 : sizes.hit + 4,
-        minHeight: sizes.hit + (sizes.finger ? 2 : 8),
-        justifyContent: grow ? "flex-start" : "center",
-        paddingHorizontal: grow ? 9 : 0,
         borderWidth: 2,
-        borderRadius: 10,
         borderColor: focused ? deck.ink : "transparent",
         cursor: "pointer",
-        backgroundColor: pressed
-          ? "rgba(4,20,48,0.28)"
-          : hover
-            ? "rgba(255,255,255,0.13)"
-            : undefined,
-      })}
+        overflow: "hidden",
+        ...style,
+      }}
     >
-      {children}
+      {({ pressed }) => (
+        <>
+          {(hover || pressed) && (
+            <View
+              style={{
+                position: "absolute",
+                top: -2,
+                right: -2,
+                bottom: -2,
+                left: -2,
+                backgroundColor: pressed
+                  ? "rgba(4,20,48,0.28)"
+                  : "rgba(255,255,255,0.13)",
+              }}
+            />
+          )}
+          {children}
+        </>
+      )}
     </Pressable>
   );
 }
 
-// The sidebar's standing way to start a session. It goes straight to the
-// workspace on screen, and the arrow offers every other place.
+// The sidebar's standing way to start a session. The deck launches, and the
+// plate docked on it says where to, in that host's colour. Pressing the plate
+// picks somewhere else.
 export function QuickCreate({
-  workspace,
+  name,
   machine,
+  single,
   start,
   choose,
 }: {
-  workspace?: W;
-  // The host it would start on, when there are several to mix up.
+  name: PlaceName;
   machine?: Machine;
-  start: (workspace: W) => void;
+  // With one host its colour has nothing to tell apart.
+  single: boolean;
+  start: () => void;
   choose: () => void;
 }) {
   const sizes = useSizes();
-  const name = workspace && folderTitle(workspace);
-  const port = sizes.finger ? 26 : 22;
+  const port = sizes.finger ? 28 : 22;
+  const where = [placeLabel(name), !single && machine?.label]
+    .filter(Boolean)
+    .join(" · ");
+  // The plate keeps a full touch target inside the deck's rim.
+  const plate = Math.max(sizes.hit, 38);
   return (
     <View
       style={{
         ...row,
         gap: 0,
         marginBottom: 8,
-        borderRadius: 10,
+        borderRadius: 12,
         overflow: "hidden",
         backgroundColor: deck.base,
       }}
     >
       <LaunchSky veil={fill} />
       <Key
-        grow
-        label={name ? "在当前工作区新建会话 · " + name : "选择位置新建会话"}
-        on={() => (workspace ? start(workspace) : choose())}
+        label={"在 " + where + " 新建会话"}
+        on={start}
+        style={{
+          flexGrow: 0.25,
+          flexShrink: 0,
+          gap: 8,
+          minHeight: plate + 8,
+          paddingLeft: 9,
+          paddingRight: 6,
+          borderRadius: 12,
+        }}
       >
         <View
           style={{
             width: port,
             height: port,
-            flexShrink: 0,
             borderRadius: port / 2,
             borderWidth: 1.5,
             borderColor: "rgba(255,255,255,0.75)",
@@ -114,38 +136,46 @@ export function QuickCreate({
         >
           <Icon name="add" color={deck.ink} />
         </View>
-        <View style={{ flexShrink: 0 }}>
-          <T bold size={sizes.title} color={deck.ink}>
-            新建会话
-          </T>
-        </View>
-        {name && (
-          <View style={{ ...row, flex: 1, minWidth: 0, gap: 5 }}>
-            {machine && (
-              <View ref={tooltip(machine.label)}>
-                <Icon name={machine.icon} color={deck.soft} />
-              </View>
-            )}
-            <T flex size={sizes.secondary} color={deck.soft}>
-              {name}
-            </T>
-          </View>
-        )}
+        <T bold size={sizes.title} color={deck.ink}>
+          新建会话
+        </T>
       </Key>
-      {workspace && (
-        <>
-          <View
-            style={{
-              width: 1,
-              height: "56%",
-              backgroundColor: "rgba(255,255,255,0.35)",
-            }}
-          />
-          <Key label="选择其他位置新建会话" on={choose}>
-            <Icon name="down" color={deck.ink} />
-          </Key>
-        </>
-      )}
+      <Key
+        label={"更换位置 · " + where}
+        on={choose}
+        style={{
+          // A share of the deck rather than the name's own width, so the
+          // button keeps its shape wherever it points.
+          flexGrow: 1,
+          flexBasis: 0,
+          minWidth: 0,
+          gap: 7,
+          minHeight: plate,
+          margin: 4,
+          marginLeft: 0,
+          paddingHorizontal: 7,
+          borderRadius: 9,
+          backgroundColor:
+            single || !machine
+              ? deck.navy
+              : zonePaint(machine.tone, false).solid,
+        }}
+      >
+        {!single && machine && (
+          <Icon name={machine.icon} role="symbol" color={deck.ink} />
+        )}
+        <View style={{ flexGrow: 1, width: 0, minWidth: 0 }}>
+          <T bold size={sizes.control} color={deck.ink}>
+            {name.title}
+          </T>
+          {!!name.detail && (
+            <T size={sizes.secondary} color="rgba(255,255,255,0.88)">
+              {name.detail}
+            </T>
+          )}
+        </View>
+        <Icon name="down" color={deck.ink} />
+      </Key>
     </View>
   );
 }

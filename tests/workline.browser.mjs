@@ -68,7 +68,7 @@ test("工作线标签页：顶栏按钮和快捷键都能打开，读数、航�
   // Start a session from the tab and land in it.
   await button(hero, "新建会话").click();
   await tab.getByText("新建会话", { exact: true }).waitFor();
-  await tab.getByPlaceholder("首条消息（选填）").fill("检查 2.0 发版清单");
+  await tab.getByLabel("首条消息（选填）").fill("检查 2.0 发版清单");
   await button(tab, "创建并发送").click();
   await page.locator("#target").getByText(/demo-/).waitFor();
   await page.keyboard.press("ControlOrMeta+Shift+L");

@@ -186,7 +186,7 @@ export function SidebarItem({
     );
   }
   const createHere = () =>
-    create(workspace ? { workspace, name: n.name } : { project: n });
+    create(workspace ? { place: { workspace } } : { project: n });
   function hostCaption() {
     if (agent && (showHost || shown.includes("始终显示主机")))
       return hostLabel(hosts, agent.ref.hostId);
@@ -538,6 +538,10 @@ export function SidebarItem({
             open={(workspace) => {
               closeMenu();
               nav.folder(workspace);
+            }}
+            create={(location) => {
+              closeMenu();
+              create({ location });
             }}
             close={closeMenu}
           />

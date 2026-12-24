@@ -138,8 +138,15 @@ function Body({
                 <NewSession
                   hostId={line.workspace.ref.hostId}
                   target={line.workspace}
-                  label={name}
-                  machine={hostLabel(hosts, host.id)}
+                  name={{
+                    title: line.workspace.projectDisplayName?.trim() || name,
+                    detail:
+                      line.workspace.projectDisplayName?.trim() &&
+                      line.workspace.projectDisplayName.trim() !== name
+                        ? name
+                        : "",
+                  }}
+                  machine={hosts.find((item) => item.serverId === host.id)}
                   available={
                     !!resolveWorkspace(line.workspace, hosts, ws, [host.id])
                   }

@@ -9,7 +9,9 @@ import {
   type ProjectLocation,
   type WorkspaceDraft,
 } from "./creation";
+import type { Machine } from "./hosts";
 import { Icon, Tool } from "./icons";
+import { PlacePlate } from "./place";
 import { titleLimit } from "./rename";
 import { Button, Input, Panel, row, T, useColors, useSizes } from "./ui";
 
@@ -22,16 +24,21 @@ export function NewWorkspace({
   available,
   created,
   done,
+  error: outside,
   openNative,
+  back,
   close,
 }: {
   location: ProjectLocation;
-  machine: string;
+  machine?: Machine;
   available: boolean;
   // Set once the host has accepted the workspace and the list catches up.
   created: boolean;
-  done: (id: string, title: string) => void;
+  done: (id: string) => void;
+  error?: string;
   openNative?: () => void;
+  // Returns to the place picker it was opened from.
+  back?: () => void;
   close: () => void;
 }) {
   const colors = useColors();
@@ -75,7 +82,7 @@ export function NewWorkspace({
         previous.current.key,
         getPaseoClient,
       );
-      done(id, title);
+      done(id);
     } catch (reason) {
       fail("创建失败" + (reason instanceof Error ? "：" + reason.message : ""));
       setBusy(false);
@@ -111,30 +118,32 @@ export function NewWorkspace({
 
   return (
     <View style={{ flex: 1, gap: 6 }}>
-      <View style={{ ...row, paddingLeft: 6 }}>
+      <View style={{ ...row, paddingLeft: back ? 0 : 6 }}>
+        {back && (
+          <Tool icon="left" disabled={busy} label="返回选择位置" on={back} />
+        )}
         <T flex bold>
           新建工作区
         </T>
-        <Tool icon="close" disabled={busy} label="关闭新建工作区" on={close} />
+        {!back && (
+          <Tool
+            icon="close"
+            disabled={busy}
+            label="关闭新建工作区"
+            on={close}
+          />
+        )}
       </View>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ gap: 9, paddingBottom: 10 }}
       >
-        <Panel>
-          <View style={row}>
-            <Icon name="host" role="symbol" color={colors.accentText} />
-            <T bold flex color={colors.accentText} lines={2}>
-              {machine}
-            </T>
-          </View>
-          <T bold lines={2} size={sizes.control}>
-            {location.name}
-          </T>
-          <T muted selectable lines={5} size={sizes.secondary}>
-            {location.root}
-          </T>
-        </Panel>
+        {machine && (
+          <PlacePlate
+            name={{ title: location.name, detail: "" }}
+            machine={machine}
+          />
+        )}
         {created ? (
           <Panel>
             <T lines={3}>已创建 · 等待主机同步</T>
@@ -159,9 +168,6 @@ export function NewWorkspace({
           disabled={busy || created}
           submit={() => void submit()}
         />
-        <T muted size={sizes.secondary} lines={4}>
-          名称代表一条工作线，之后的会话都放在这里。会话的首条消息只用来给会话起名。
-        </T>
         <T bold size={sizes.control}>
           位置
         </T>
@@ -204,13 +210,15 @@ export function NewWorkspace({
             />
           </>
         )}
-        {!!(shown || error) && (
+        {!!(shown || error || outside) && (
           <T
             lines={5}
             size={sizes.control}
-            color={error ? colors.statusDanger : colors.statusWarning}
+            color={
+              error || outside ? colors.statusDanger : colors.statusWarning
+            }
           >
-            {error || shown}
+            {error || outside || shown}
           </T>
         )}
         {openNative && (
@@ -224,7 +232,6 @@ export function NewWorkspace({
         )}
       </ScrollView>
       <View style={row}>
-        <Button small label="取消" disabled={busy} on={close} />
         <Button
           fill
           selected

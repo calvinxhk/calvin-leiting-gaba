@@ -1325,13 +1325,13 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
   const aside = page.locator("aside");
   const project = button(aside, /^项目 设计系统/);
   const add = button(aside, "新建 · 设计系统");
-  const places = aside.getByRole("button", { name: /^新建会话 .+ · / });
+  const places = aside.getByRole("button", { name: /^放到 .+ · / });
   await project.hover();
   await add.click();
   await places.first().waitFor();
   const all = await places.count();
   assert.ok(all >= 3);
-  await button(aside, "关闭新建菜单").click();
+  await button(aside, "关闭选择位置").click();
 
   // Only one of this project's workspaces has a session at work.
   await aside.getByRole("tab", { name: "航行中 22" }).click();
@@ -1349,7 +1349,7 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
   await button(aside, "选择 完全访问").press("Space");
   await button(aside, "权限 · 完全访问").waitFor();
   await aside.getByPlaceholder("会话名称（选填）").fill("离线测试");
-  await page.keyboard.press("Tab");
+  await aside.getByLabel("首条消息（选填）").focus();
   await page.keyboard.type("offline");
   await button(aside, "创建并发送").waitFor();
   await button(aside, "关闭新建会话").click();
@@ -1360,166 +1360,6 @@ test("状态分页下项目行仍能新建会话，并列出项目的全部工�
       .getAttribute("aria-selected"),
     "true",
   );
-});
-
-test("状态栏下的新建会话直达当前工作区，也能换到其他工作区或项目", async (step) => {
-  const browser = await chromium.launch();
-  step.after(() => browser.close());
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 900 },
-  });
-  page.setDefaultTimeout(4000);
-  await page.goto(preview);
-  await button(page, "侧边栏").click();
-  const aside = page.locator("aside");
-  const title = aside.getByText("新建会话", { exact: true });
-  const start = button(aside, /^(在当前工作区|选择位置)新建会话/);
-  // It stays put under every status tab.
-  for (const name of [/^待应答 /, /^已靠港 /, /^航行中 /, /^全舰队 /]) {
-    await aside.getByRole("tab", { name }).click();
-    await start.waitFor();
-  }
-  // Open a session, so the sidebar has a current workspace.
-  await button(aside, /^选择(其他)?位置新建会话/).click();
-  await aside.getByText("选择位置", { exact: true }).waitFor();
-  const recent = aside.getByRole("button", { name: /^新建会话 .+ · / });
-  assert.equal(await recent.count(), 5);
-  await recent.first().click();
-  await title.waitFor();
-  await aside.getByPlaceholder("会话名称（选填）").fill("快速启动");
-  await button(aside, /^创建/).click();
-  await page.locator("#target").waitFor();
-
-  const here = button(aside, /^在当前工作区新建会话 · /);
-  await here.waitFor();
-  const name = (await here.getAttribute("aria-label")).split(" · ")[1];
-  await here.focus();
-  await page.keyboard.press("Enter");
-  await aside.getByPlaceholder("会话名称（选填）").waitFor();
-  await aside.getByText(name, { exact: false }).first().waitFor();
-  await button(aside, "关闭新建会话").click();
-
-  // Another project, and back again.
-  await button(aside, "选择其他位置新建会话").click();
-  await button(aside, "选择项目 设计系统").click();
-  await button(aside, /^新建工作区 设计工作站 · /).waitFor();
-  await button(aside, "返回选择位置").click();
-  await button(aside, "关闭新建菜单").click();
-  await here.waitFor();
-});
-
-test("手机竖屏和横屏可以快速新建会话，项目列表能滚到底并返回", async (step) => {
-  const browser = await chromium.launch();
-  step.after(() => browser.close());
-  const page = await browser.newPage({
-    viewport: { width: 320, height: 640 },
-    isMobile: true,
-    hasTouch: true,
-  });
-  page.setDefaultTimeout(4000);
-  const aside = page.locator("aside");
-  await page.goto(preview);
-  await tap(page, "侧边栏");
-  for (const viewport of [
-    { width: 320, height: 640 },
-    { width: 667, height: 375 },
-  ]) {
-    await page.setViewportSize(viewport);
-    // Turning the phone moves the button into or out of the list.
-    await page.waitForTimeout(200);
-    const choose = button(aside, /^选择(其他)?位置新建会话/);
-    await choose.scrollIntoViewIfNeeded();
-    await checkTarget(choose);
-    await inView(page, choose);
-    await choose.tap();
-    await checkTarget(button(aside, "关闭新建菜单"));
-    const last = aside.getByRole("button", { name: /^选择项目 / }).last();
-    await last.scrollIntoViewIfNeeded();
-    await checkTarget(last);
-    await inView(page, last);
-    await last.tap();
-    await checkTarget(button(aside, "返回选择位置"));
-    await tap(aside, "返回选择位置");
-    await tap(aside, /^新建会话 .+ · /);
-    await aside.getByPlaceholder("会话名称（选填）").waitFor();
-    await tap(aside, "关闭新建会话");
-    await choose.waitFor();
-  }
-});
-
-test("从头开始：不选项目直接新建会话，可换主机，归在无项目下", async (step) => {
-  const browser = await chromium.launch();
-  step.after(() => browser.close());
-  const page = await browser.newPage({
-    viewport: { width: 1400, height: 900 },
-  });
-  page.setDefaultTimeout(4000);
-  await seed(page, { groupBy: "project" });
-  await page.goto(preview);
-  await button(page, "侧边栏").click();
-  const aside = page.locator("aside");
-  await button(aside, /^选择(其他)?位置新建会话/).click();
-  await button(aside, "从头开始 · 不选项目").focus();
-  await page.keyboard.press("Enter");
-  await aside.getByText("从头开始", { exact: true }).waitFor();
-  // An older host says what it needs, and the draft survives the move.
-  await button(aside, /^主机 · /).click();
-  await button(aside, "选择 构建机").click();
-  await button(aside, "主机 · 构建机").waitFor();
-  await aside.getByPlaceholder("首条消息（选填）").fill("随手查个问题");
-  await button(aside, "创建并发送").click();
-  await aside.getByText(/需要 Paseo 0\.22/).waitFor();
-  await button(aside, "主机 · 构建机").click();
-  await button(aside, /^选择 Mac mini/).click();
-  assert.equal(
-    await aside.getByPlaceholder("首条消息（选填）").inputValue(),
-    "随手查个问题",
-  );
-  await button(aside, "创建并发送").click();
-  await page.locator("#target").getByText(/demo-/).waitFor();
-  // Folding the projects brings the end of the list onto the screen.
-  for (const name of ["设计系统", "数据平台", "Atlas", "Aurora", "Nebula"])
-    await button(aside, new RegExp("^(当前)?项目 " + name + " ")).click();
-  const group = button(aside, /^(当前)?项目 无项目/);
-  await group.waitFor();
-  await aside.getByText("随手查个问题").first().waitFor();
-  // Its own + starts another one the same way.
-  await group.hover();
-  await button(aside, "项目操作 无项目").click();
-  await button(aside, /^归档工作区 /).waitFor();
-  assert.equal(await button(aside, "项目设置 · 无项目").count(), 0);
-  await button(aside, "项目操作 无项目").click();
-  await button(aside, "新建 · 无项目").click();
-  await button(aside, /^主机 · Mac mini/).waitFor();
-  await button(aside, "关闭新建会话").click();
-});
-
-test("手机竖屏和横屏可以从头开始会话", async (step) => {
-  const browser = await chromium.launch();
-  step.after(() => browser.close());
-  const page = await browser.newPage({
-    viewport: { width: 320, height: 640 },
-    isMobile: true,
-    hasTouch: true,
-  });
-  page.setDefaultTimeout(4000);
-  const aside = page.locator("aside");
-  await page.goto(preview);
-  await tap(page, "侧边栏");
-  await tap(aside, /^选择(其他)?位置新建会话/);
-  const scratch = button(aside, "从头开始 · 不选项目");
-  await checkTarget(scratch);
-  await scratch.tap();
-  await checkTarget(button(aside, /^主机 · /));
-  await page.setViewportSize({ width: 667, height: 375 });
-  await inView(page, button(aside, "创建会话"));
-  const prompt = aside.getByPlaceholder("首条消息（选填）");
-  await prompt.scrollIntoViewIfNeeded();
-  await inView(page, prompt);
-  await tap(aside, /^主机 · /);
-  await tap(aside, /^选择 Mac mini/);
-  await tap(aside, "创建会话");
-  await page.locator("#target").getByText(/demo-/).waitFor();
 });
 
 test("在面板内新建工作区：自己命名、选分支，建好后接着新建会话", async (step) => {
@@ -1534,6 +1374,7 @@ test("在面板内新建工作区：自己命名、选分支，建好后接着�
   const aside = page.locator("aside");
   await button(aside, /^项目 设计系统/).hover();
   await button(aside, "新建 · 设计系统").click();
+  await button(aside, "＋ 新工作区").click();
   await button(aside, /^新建工作区 设计工作站 · /).click();
   // The form stays in the panel instead of leaving for Paseo's screen.
   await aside.getByText("新建工作区", { exact: true }).waitFor();
@@ -1564,9 +1405,9 @@ test("在面板内新建工作区：自己命名、选分支，建好后接着�
   await create.click();
   // The workspace arrives under its own name and opens a session form.
   await aside.getByText("新建会话", { exact: true }).waitFor();
-  await aside.getByText(/^2\.0 · #/).waitFor();
-  await aside.getByText(/release\/2\.0 · /).waitFor();
-  await aside.getByPlaceholder("首条消息（选填）").fill("把版本号改到 2.0");
+  await button(aside, "更换位置 · 设计系统 · 2.0 · 设计工作站").waitFor();
+  await aside.getByText("release/2.0", { exact: true }).waitFor();
+  await aside.getByLabel("首条消息（选填）").fill("把版本号改到 2.0");
   await button(aside, "创建并发送").click();
   await page.locator("#target").getByText(/demo-/).waitFor();
   await aside.getByText("2.0", { exact: true }).first().waitFor();
@@ -1574,6 +1415,7 @@ test("在面板内新建工作区：自己命名、选分支，建好后接着�
   // A project that is not a git repository offers only its own folder.
   await button(aside, /^项目 数据平台/).hover();
   await button(aside, "新建 · 数据平台").click();
+  await button(aside, "＋ 新工作区").click();
   await button(aside, /^新建工作区 /)
     .first()
     .click();
@@ -1586,7 +1428,7 @@ test("在面板内新建工作区：自己命名、选分支，建好后接着�
   await aside.getByLabel("工作区名称").fill("数据整理");
   await page.keyboard.press("Enter");
   await aside.getByText("新建会话", { exact: true }).waitFor();
-  await aside.getByText(/^数据整理 · #/).waitFor();
+  await button(aside, /^更换位置 · 数据平台 · 数据整理 · /).waitFor();
   await button(aside, "关闭新建会话").click();
   await button(aside, /^项目 数据平台/).waitFor();
 });
@@ -1605,12 +1447,14 @@ test("手机竖屏和横屏可以完成新建工作区，触控目标足够大",
   await page.goto(preview);
   await tap(page, "侧边栏");
   await tap(aside, "新建 · 设计系统");
+  await checkTarget(button(aside, "＋ 新工作区"));
+  await tap(aside, "＋ 新工作区");
   const place = button(aside, /^新建工作区 设计工作站 · /);
   await checkTarget(place);
   await place.tap();
   for (const label of ["位置 · 独立工作树", "位置 · 项目目录"])
     await checkTarget(radio(aside, label));
-  for (const label of ["关闭新建工作区", "取消", "创建工作区"])
+  for (const label of ["返回选择位置", "创建工作区"])
     await checkTarget(button(aside, label));
   await aside.getByLabel("工作区名称").fill("Mobile 2");
   await page.setViewportSize({ width: 667, height: 375 });
@@ -1622,13 +1466,14 @@ test("手机竖屏和横屏可以完成新建工作区，触控目标足够大",
   await inView(page, more);
   await tap(aside, "创建工作区");
   await aside.getByText("新建会话", { exact: true }).waitFor();
-  await aside.getByText(/mobile-2 · /).waitFor();
+  await aside.getByText("mobile-2", { exact: true }).waitFor();
   // Back out: closing returns to the sidebar list.
   await tap(aside, "关闭新建会话");
   await button(aside, "新建 · 设计系统").waitFor();
 
   // Paseo's own screen is still one tap away for a pull request checkout.
   await tap(aside, "新建 · 设计系统");
+  await tap(aside, "＋ 新工作区");
   await tap(aside, /^新建工作区 设计工作站 · /);
   await tap(aside, /在 Paseo 中打开$/);
   await page
@@ -1647,7 +1492,7 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   });
   page.setDefaultTimeout(4000);
   const aside = page.locator("aside");
-  const open = async (host = /^新建会话 设计工作站 · /) => {
+  const open = async (host = /^放到 设计工作站 · /) => {
     await tap(aside, "新建 · 设计系统");
     await tap(aside, host);
   };
@@ -1666,12 +1511,12 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   await aside.getByText("无需确认 · 修改文件、执行命令、联网").waitFor();
   await choose("设为默认权限");
   await aside.getByText(/本设备默认 · 设计工作站/).waitFor();
-  await choose("取消");
+  await choose("关闭新建会话");
   await page.reload();
   await tap(page, "侧边栏");
-  await open(/^新建会话 构建机 · /);
+  await open(/^放到 构建机 · /);
   await button(aside, initial).waitFor();
-  await choose("取消");
+  await choose("关闭新建会话");
   await open();
   await button(aside, full).waitFor();
   await choose("提供方 · Codex");
@@ -1681,18 +1526,18 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   await choose("选择 Codex");
   await choose(full);
   await choose("选择 默认权限");
-  await choose("取消");
+  await choose("关闭新建会话");
   await open();
   await page.setViewportSize({ width: 667, height: 375 });
   await choose(full);
   await choose("选择 跟随主机 · 自动审查");
   await choose("恢复主机默认");
   await button(aside, "恢复主机默认").waitFor({ state: "detached" });
-  await choose("取消");
+  await choose("关闭新建会话");
   await open();
   await choose(initial);
   await choose("选择 完全访问");
-  await choose("开发");
+  await choose("模板 开发");
   await choose("创建并发送");
   await page.locator("#target").getByText(/demo-/).waitFor();
   await button(aside, "关闭新建会话").waitFor({ state: "detached" });

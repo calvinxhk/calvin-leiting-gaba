@@ -190,6 +190,7 @@ export function Input({
   focus: autoFocus = false,
   escape,
   submit,
+  send,
   leave,
   selectAll = false,
   bare = false,
@@ -206,6 +207,8 @@ export function Input({
   focus?: boolean;
   escape?: () => void;
   submit?: () => void;
+  // Cmd or Ctrl with Enter, for a field where Enter alone starts a line.
+  send?: () => void;
   leave?: () => void;
   selectAll?: boolean;
   bare?: boolean;
@@ -229,10 +232,16 @@ export function Input({
       }}
       onKeyPress={(event) => {
         // Escape first belongs to an input method that is still composing.
-        const { key, isComposing } = event.nativeEvent as {
+        const { key, isComposing, metaKey, ctrlKey } = event.nativeEvent as {
           key: string;
           isComposing?: boolean;
+          metaKey?: boolean;
+          ctrlKey?: boolean;
         };
+        if (send && key === "Enter" && (metaKey || ctrlKey) && !isComposing) {
+          event.preventDefault();
+          send();
+        }
         if (escape && key === "Escape" && !isComposing) {
           // Cancel the inline editor before Esc can also dismiss the outer sheet.
           event.preventDefault();
