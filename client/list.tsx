@@ -8,6 +8,7 @@ import React, {
 import {
   View,
   FlatList,
+  Platform,
   useWindowDimensions,
   type ViewStyle,
 } from "react-native";
@@ -24,7 +25,7 @@ import {
 } from "./model";
 import { ProjectSettings } from "./project-settings";
 import { SidebarItem } from "./sidebar-item";
-import { Monograms } from "./entry";
+import { Monograms } from "./project-icon";
 import { useRowDrag } from "./row-drag";
 import {
   dragGroups,
@@ -780,7 +781,13 @@ export function Directory({
           </View>
         )}
         <View
-          style={{ flex: 1, minHeight: 0 }}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            // A browser would otherwise let the longest name in the list
+            // widen a sidebar that sizes itself to its content.
+            ...(Platform.OS === "web" && { width: 0, minWidth: "100%" }),
+          }}
           ref={drag.viewport}
           onLayout={(event) => measureViewport(event.nativeEvent.layout.height)}
           collapsable={false}
@@ -954,7 +961,11 @@ export function Directory({
                   />
                 );
               return machine ? (
-                <ZoneRow machine={machine} tail={!!item.tail}>
+                <ZoneRow
+                  machine={machine}
+                  current={item.section === nav.currentHostId}
+                  line={item}
+                >
                   {content}
                 </ZoneRow>
               ) : (

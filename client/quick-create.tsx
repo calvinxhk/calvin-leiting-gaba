@@ -5,11 +5,11 @@ import { Icon, tooltip } from "./icons";
 import { LaunchSky } from "./orbit";
 import { placeLabel, type PlaceName } from "./places";
 import { keyboardFocus, row, T, useSizes } from "./ui";
-import { zonePaint } from "./zones";
+import { MachineTile } from "./zone";
 
 // The launch deck keeps its own blue in both appearances, so the main action
 // looks the same by night and by day. White reads at 4.9:1 or more on it.
-const deck = { base: "#1F6FD1", ink: "#FFFFFF", navy: "#123F82" };
+const deck = { base: "#1F6FD1", ink: "#FFFFFF", soft: "#E3EFFF" };
 const glow =
   "linear-gradient(100deg, rgba(31,111,209,1) 0%, rgba(26,95,186,0.94) 48%, rgba(14,58,128,0.5) 100%)";
 const fill = (
@@ -74,7 +74,7 @@ function Key({
 }
 
 // The sidebar's standing way to start a session. The deck launches, and the
-// plate docked on it says where to, in that host's colour. Pressing the plate
+// plate docked on it says where to, with that host's tile. Pressing the plate
 // picks somewhere else.
 export function QuickCreate({
   name,
@@ -155,23 +155,25 @@ export function QuickCreate({
           marginLeft: 0,
           paddingHorizontal: 7,
           borderRadius: 9,
-          backgroundColor:
-            single || !machine
-              ? deck.navy
-              : zonePaint(machine.tone, false).solid,
+          // Glass over the deck: the machine's own colour stays on its tile,
+          // where it does not fight the deck's blue.
+          backgroundColor: "rgba(6,28,68,0.42)",
         }}
       >
         {!single && machine && (
-          <Icon name={machine.icon} role="symbol" color={deck.ink} />
+          <MachineTile machine={machine} size={sizes.finger ? 28 : 24} />
         )}
         <View style={{ flexGrow: 1, width: 0, minWidth: 0 }}>
           <T bold size={sizes.control} color={deck.ink}>
             {name.title}
           </T>
           {!!name.detail && (
-            <T size={sizes.secondary} color="rgba(255,255,255,0.88)">
-              {name.detail}
-            </T>
+            <View style={{ ...row, gap: 4 }}>
+              <Icon name="workspace" role="secondary" color={deck.soft} />
+              <T flex size={sizes.secondary} color={deck.soft}>
+                {name.detail}
+              </T>
+            </View>
           )}
         </View>
         <Icon name="down" color={deck.ink} />

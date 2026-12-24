@@ -1,7 +1,7 @@
 import React, { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { ActionRow } from "./action-row";
-import { ProjectMark } from "./entry";
+import { ProjectMark } from "./project-icon";
 import { connectionNames, setHostProfile, type Machine } from "./hosts";
 import { Icon, tooltip } from "./icons";
 import { InlineTitle, press, useInlineRename } from "./inline-title";
@@ -12,42 +12,102 @@ import { T, keyboardFocus, row, useColors, useSizes } from "./ui";
 import { zonePaint } from "./zones";
 
 const corner = 13;
+const card = 9;
 export const plateHeight = (sizes: Sizes) => (sizes.finger ? 58 : 46);
 
-// A host's rows share one card, though the list renders them one by one: each
-// row brings its own stretch of the sides, and the last one closes the card.
-export function ZoneRow({
+// The machine as a small square of its colour. It marks the host wherever it
+// is named: on its nameplate, on the launch button and in the pickers.
+export function MachineTile({
   machine,
-  tail,
-  children,
+  size,
+  strong = true,
 }: {
   machine: Machine;
-  tail: boolean;
-  children: ReactNode;
+  size: number;
+  // Other machines wear a wash of their colour, and one that is away none.
+  strong?: boolean;
 }) {
   const colors = useColors();
+  const paint = zonePaint(machine.tone, colors.dark);
+  const online = machine.status === "online";
   return (
     <View
       style={{
-        backgroundColor: colors.surface1,
-        borderColor: zonePaint(machine.tone, colors.dark).edge,
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.28),
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: !online
+          ? colors.surface2
+          : strong
+            ? paint.solid
+            : paint.chip,
+      }}
+    >
+      <Icon
+        name={machine.icon}
+        role={size < 24 ? "secondary" : "symbol"}
+        color={
+          !online ? colors.foregroundMuted : strong ? "#FFFFFF" : paint.ink
+        }
+      />
+    </View>
+  );
+}
+
+// A host's rows stand in one tinted room, though the list renders them one by
+// one: each brings its own stretch of the walls, and the last closes it. A
+// project and all that belongs to it lie on one card inside.
+export function ZoneRow({
+  machine,
+  current,
+  line: { cap, foot, tail, marks },
+  children,
+}: {
+  machine: Machine;
+  current: boolean;
+  line: SidebarLine;
+  children: ReactNode;
+}) {
+  const colors = useColors();
+  const paint = zonePaint(machine.tone, colors.dark);
+  return (
+    <View
+      style={{
+        backgroundColor: paint.room,
+        borderColor: current ? paint.strong : paint.edge,
         borderLeftWidth: 1,
         borderRightWidth: 1,
         borderBottomWidth: tail ? 1 : 0,
         borderBottomLeftRadius: tail ? corner : 0,
         borderBottomRightRadius: tail ? corner : 0,
         paddingHorizontal: 5,
-        paddingBottom: tail ? 6 : 0,
+        paddingBottom: tail ? 5 : foot ? 5 : 0,
         marginBottom: tail ? 12 : 0,
       }}
     >
-      {children}
+      <View
+        style={{
+          backgroundColor: marks ? undefined : colors.surface1,
+          borderTopLeftRadius: cap ? card : 0,
+          borderTopRightRadius: cap ? card : 0,
+          borderBottomLeftRadius: foot ? card : 0,
+          borderBottomRightRadius: foot ? card : 0,
+          paddingHorizontal: marks ? 0 : 2,
+          paddingTop: cap ? 2 : 0,
+          paddingBottom: foot ? 2 : 0,
+        }}
+      >
+        {children}
+      </View>
     </View>
   );
 }
 
-// The nameplate over a host's zone. The machine on screen wears its colour in
-// full, the others a wash of it, and one that is away wears none.
+// The nameplate over a host's zone. The machine on screen has its tile in full
+// colour and a firmer edge. The others are washed out, and one that is away
+// has no colour at all.
 export function HostPlate({
   line,
   machine,
@@ -80,14 +140,9 @@ export function HostPlate({
     fold,
   );
   const paint = zonePaint(machine.tone, colors.dark);
-  const solid = current && online;
-  const ink = solid ? "#FFFFFF" : online ? paint.ink : colors.foregroundMuted;
-  const soft = solid ? "rgba(255,255,255,0.88)" : colors.foregroundMuted;
-  const chip = sizes.finger ? 34 : 28;
+  const ink = online ? paint.ink : colors.foregroundMuted;
   const lamp = online
-    ? solid
-      ? "#8FF0D8"
-      : colors.lampSuccess
+    ? colors.lampSuccess
     : machine.status === "error"
       ? colors.lampDanger
       : machine.status === "connecting"
@@ -95,22 +150,11 @@ export function HostPlate({
         : colors.foregroundMuted;
   const content = (
     <>
-      <View
-        style={{
-          width: chip,
-          height: chip,
-          borderRadius: 9,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: solid
-            ? "rgba(255,255,255,0.18)"
-            : online
-              ? paint.chip
-              : colors.surface2,
-        }}
-      >
-        <Icon name={machine.icon} role="symbol" color={ink} />
-      </View>
+      <MachineTile
+        machine={machine}
+        size={sizes.finger ? 34 : 28}
+        strong={current}
+      />
       <View style={{ flex: 1, minWidth: 0 }}>
         {editing ? (
           <InlineTitle
@@ -141,7 +185,7 @@ export function HostPlate({
               backgroundColor: lamp,
             }}
           />
-          <T size={sizes.secondary} color={soft}>
+          <T muted size={sizes.secondary}>
             {connectionNames[machine.status]}
           </T>
         </View>
@@ -152,26 +196,22 @@ export function HostPlate({
           style={{
             paddingHorizontal: 7,
             borderRadius: 20,
-            backgroundColor: solid
-              ? "#FFFFFF"
-              : colors.dark
-                ? "rgba(255,180,111,0.18)"
-                : "#FBE6D3",
+            backgroundColor: colors.dark ? "rgba(255,180,111,0.18)" : "#FBE6D3",
           }}
         >
           <T
             bold
             tabular
             size={sizes.secondary}
-            color={
-              solid ? "#8B380C" : colors.dark ? colors.statusWarning : "#8B380C"
-            }
+            color={colors.dark ? colors.statusWarning : "#8B380C"}
           >
             待 {n.need}
           </T>
         </View>
       )}
-      {!empty && <Icon name={folded ? "right" : "down"} color={soft} />}
+      {!empty && (
+        <Icon name={folded ? "right" : "down"} color={colors.foregroundMuted} />
+      )}
     </>
   );
   const plate = {
@@ -185,9 +225,13 @@ export function HostPlate({
     <View
       style={{
         // The plate stays on top while its rows scroll under it.
-        backgroundColor: solid ? paint.solid : colors.surface1,
+        backgroundColor: online ? paint.plate : colors.surface1,
         borderWidth: 1,
-        borderColor: online ? paint.edge : colors.border,
+        borderColor: !online
+          ? colors.border
+          : current
+            ? paint.strong
+            : paint.edge,
         borderBottomWidth: tail ? 1 : 0,
         borderTopLeftRadius: corner,
         borderTopRightRadius: corner,
@@ -197,11 +241,7 @@ export function HostPlate({
         overflow: "hidden",
       }}
     >
-      <View
-        style={{
-          backgroundColor: solid ? undefined : online ? paint.band : undefined,
-        }}
-      >
+      <View>
         {editing || empty ? (
           <View style={plate}>{content}</View>
         ) : (
@@ -229,11 +269,11 @@ export function HostPlate({
               ...plate,
               cursor: "pointer",
               opacity: pressed ? 0.75 : 1,
-              backgroundColor: hover
-                ? solid
-                  ? "rgba(255,255,255,0.1)"
-                  : paint.band
-                : undefined,
+              backgroundColor: !hover
+                ? undefined
+                : online
+                  ? paint.chip
+                  : colors.surface2,
               // Drawn inside, since the plate clips anything outside it.
               boxShadow: focused ? "inset 0 0 0 2px " + ink : undefined,
             })}

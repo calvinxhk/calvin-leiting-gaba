@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { ProviderIcon } from "@getpaseo/plugin/client/ui";
 import {
@@ -9,7 +9,6 @@ import {
   states,
   folderTitle,
   type NodeRow,
-  type State,
   type W,
 } from "./model";
 import { workspaceCount } from "./workspace-info";
@@ -25,9 +24,8 @@ import {
   useColors,
   useSizes,
   keyboardFocus,
-  type Palette,
 } from "./ui";
-import { initial, projectTone, type IconName } from "./design";
+import type { IconName } from "./design";
 
 function ExtraFields({
   session,
@@ -142,147 +140,6 @@ export function shortModel(model: string, provider?: string | null) {
     model.length > prefix.length
     ? model.slice(prefix.length)
     : model;
-}
-
-// Monograms come from every project's name, so the sidebar and its sheets
-// agree. Without a provider the first character stands in.
-export const Monograms = createContext<Map<string, string> | null>(null);
-
-const orbitOrder: State[] = [
-  "error",
-  "input",
-  "permission",
-  "running",
-  "finished",
-  "idle",
-  "closed",
-];
-
-function satelliteColor(colors: Palette, state: State) {
-  if (state === "error") return colors.lampDanger;
-  if (state === "input" || state === "permission") return colors.lampWarning;
-  if (state === "running") return colors.statusSuccess;
-  if (state === "finished") return colors.lampSuccess;
-  return colors.foregroundMuted;
-}
-
-// One satellite per session, waiting ones first from twelve o'clock. Large
-// projects share out a fixed number of places, and every state present
-// keeps at least one so a single waiting session is never rounded away.
-export function satellites(counts: Record<State, number>, places = 12) {
-  const present = orbitOrder.filter((state) => counts[state] > 0);
-  const total = present.reduce((sum, state) => sum + counts[state], 0);
-  if (total <= places)
-    return present.flatMap((state) => Array<State>(counts[state]).fill(state));
-  const share = new Map(present.map((state) => [state, 1]));
-  let left = places - present.length;
-  const exact = present.map((state) => ({
-    state,
-    want: (counts[state] / total) * places - 1,
-  }));
-  for (const item of exact) {
-    const whole = Math.max(0, Math.floor(item.want));
-    share.set(item.state, share.get(item.state)! + whole);
-    left -= whole;
-    item.want -= whole;
-  }
-  exact.sort((one, other) => other.want - one.want);
-  for (const item of exact) {
-    if (left <= 0) break;
-    share.set(item.state, share.get(item.state)! + 1);
-    left--;
-  }
-  return present.flatMap((state) =>
-    Array<State>(share.get(state)!).fill(state),
-  );
-}
-
-// A porthole for each project. Its monogram sits in the window and its
-// sessions orbit the frame in their status colours, so amber stands out down
-// the column before any number is read.
-export function ProjectMark({
-  project,
-  grip = false,
-}: {
-  project: NodeRow;
-  grip?: boolean;
-}) {
-  const colors = useColors();
-  const sizes = useSizes();
-  const marks = useContext(Monograms);
-  const mark = projectTone(project.name, colors.dark);
-  const letters = marks?.get(project.name) ?? initial(project.name);
-  const frame = sizes.avatar + 6;
-  const window = sizes.avatar - 2;
-  const dot = sizes.finger ? 5 : 4;
-  const orbit = satellites(project.counts);
-  const radius = frame / 2 - 0.5;
-  return (
-    <View
-      accessible={false}
-      style={{
-        width: frame,
-        height: frame,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: project.total ? 1 : 0.55,
-      }}
-    >
-      <View
-        style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          width: frame,
-          height: frame,
-          borderRadius: frame / 2,
-          borderWidth: 1,
-          borderStyle: project.total ? "solid" : "dashed",
-          borderColor: mark.ring,
-        }}
-      />
-      <View
-        style={{
-          width: window,
-          height: window,
-          borderRadius: window / 2,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: mark.background,
-        }}
-      >
-        {grip ? (
-          <Icon name="grip" color={mark.foreground} />
-        ) : (
-          <T
-            bold
-            size={letters.length > 1 ? sizes.secondary - 2 : sizes.secondary}
-            color={mark.foreground}
-          >
-            {letters}
-          </T>
-        )}
-      </View>
-      {orbit.map((state, index) => {
-        const angle = -Math.PI / 2 + (index * 2 * Math.PI) / orbit.length;
-        return (
-          <View
-            key={index}
-            style={{
-              position: "absolute",
-              left: frame / 2 + radius * Math.cos(angle) - dot / 2,
-              top: frame / 2 + radius * Math.sin(angle) - dot / 2,
-              width: dot,
-              height: dot,
-              borderRadius: dot / 2,
-              backgroundColor: satelliteColor(colors, state),
-              opacity: state === "idle" || state === "closed" ? 0.6 : 1,
-            }}
-          />
-        );
-      })}
-    </View>
-  );
 }
 
 // Lists the sessions of a workspace whose row opens the workspace itself.
@@ -459,7 +316,8 @@ export function Entry({
   // The project's only workspace, named under the project on the same row.
   home?: {
     name: string;
-    text: string;
+    // What its row says after the name.
+    extra: string;
     // Double-clicking the workspace's name renames that instead.
     rename?: () => void;
     editor?: React.ReactNode;
@@ -511,11 +369,7 @@ export function Entry({
     (sizes.finger && state ? " · " + stateLabel : "") +
     (service ? " · " + service : "") +
     (unread ? " · 靠港未读" : "");
-  const titleSize = project
-    ? sizes.project
-    : workspace
-      ? sizes.control
-      : sizes.title;
+  const titleSize = project ? sizes.project : sizes.title;
   const lineHeight = Math.ceil(titleSize * 1.45);
   // On a phone the time joins the second line; the slot only holds a button.
   const timeBeside = !!time && !sizes.finger;
@@ -555,8 +409,7 @@ export function Entry({
     !!created ||
     (!!time && !timeBeside) ||
     captions.length > 0 ||
-    !!home?.text ||
-    !!home?.editor ||
+    !!home ||
     extraBeside;
   const frame = (pressed: boolean): ViewStyle => ({
     flexDirection: "row",
@@ -594,6 +447,7 @@ export function Entry({
           }}
         >
           {state && <Lamp state={state} />}
+          {workspace && <Icon name="workspace" color={colors.accentText} />}
         </View>
       )}
       <View
@@ -658,17 +512,32 @@ export function Entry({
             }}
           >
             {home?.editor ??
-              (!!home?.text && (
+              (home && (
                 <View
-                  ref={tooltip(home.text)}
+                  ref={tooltip(
+                    [home.name, home.extra].filter(Boolean).join(" · "),
+                  )}
                   onPointerDown={() => {
                     aimed.current = true;
                   }}
-                  style={{ flexShrink: 1, minWidth: 0 }}
+                  style={{ ...row, gap: 5, flex: 1, minWidth: 0 }}
                 >
-                  <T size={sizes.control} muted>
-                    {home.text}
+                  <Icon
+                    name="workspace"
+                    role="secondary"
+                    color={colors.accentText}
+                  />
+                  <T medium size={sizes.control}>
+                    {home.name}
                   </T>
+                  {!!home.extra && (
+                    // Only the room the workspace's name leaves over.
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <T muted size={sizes.secondary}>
+                        {home.extra}
+                      </T>
+                    </View>
+                  )}
                 </View>
               ))}
             {unread && (

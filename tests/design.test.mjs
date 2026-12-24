@@ -18,7 +18,8 @@ const { outputFiles } = await build({
       export { StatusTabs } from "./client/status-tabs";
       export { TouchSheet } from "./client/touch-sheet";
       export { Modal } from "@getpaseo/plugin/client/ui";
-      export { compactField, satellites, shortModel } from "./client/entry";
+      export { compactField, shortModel } from "./client/entry";
+      export { projectSignal } from "./client/project-icon";
       export { elapsed } from "./client/time";
       export { carryProject, cleanTitle, projectRename, renameProject, renameSession, renameWorkspace, titleLimit } from "./client/rename";
       export { mark, panorama, panoramaDay, station, stationDay } from "./client/orbit-media";
@@ -70,7 +71,7 @@ const {
   overviewName,
   panelPalette,
   compactField,
-  satellites,
+  projectSignal,
   shortModel,
   monograms,
   elapsed,
@@ -666,28 +667,27 @@ test("项目缩写跳过多个项目共用的开头单词，撞字时补一个�
   assert.equal(monograms([""]).get(""), "·");
 });
 
-test("舷窗卫星点按状态排序，超过上限时按比例分配且每种状态至少一点", () => {
-  const none = {
-    input: 0,
-    permission: 0,
-    error: 0,
-    running: 0,
-    finished: 0,
-    idle: 0,
-    closed: 0,
-  };
-  assert.deepEqual(satellites({ ...none, running: 2, input: 1, finished: 1 }), [
-    "input",
-    "running",
-    "running",
-    "finished",
-  ]);
-  const crowded = satellites({ ...none, running: 40, input: 1, closed: 3 });
-  assert.equal(crowded.length, 12);
-  assert.equal(crowded[0], "input");
-  assert.ok(crowded.includes("closed"));
-  assert.ok(crowded.filter((state) => state === "running").length >= 9);
-  assert.deepEqual(satellites(none), []);
+test("项目图标上的状态点先看等你处理的，再看执行中，最后是未读的靠港", () => {
+  const project = (counts, children = []) => ({
+    level: "product",
+    counts: {
+      input: 0,
+      permission: 0,
+      error: 0,
+      running: 0,
+      finished: 0,
+      idle: 0,
+      closed: 0,
+      ...counts,
+    },
+    children,
+  });
+  assert.equal(projectSignal(project({ running: 9, input: 1 })), "input");
+  assert.equal(projectSignal(project({ error: 1, input: 3 })), "error");
+  assert.equal(projectSignal(project({ running: 1, finished: 4 })), "running");
+  // Results already read, and sessions at rest, are no news.
+  assert.equal(projectSignal(project({ finished: 4, idle: 1 })), undefined);
+  assert.equal(projectSignal(project({})), undefined);
 });
 
 test("提供方已显示时省掉模型名里重复的前缀", () => {

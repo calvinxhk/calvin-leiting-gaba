@@ -115,6 +115,9 @@ for (const [engine, width, height] of [
     await hit(plate);
     await sidebar.getByRole("tab", { name: /^航行中/ }).click();
     await session("侧栏区域设计").waitFor();
+    // The workspace keeps its place between the project and its sessions.
+    const port = button(sidebar, /^(当前)?项目 nova-port · 视图优化/);
+    await port.getByText("视图优化", { exact: true }).waitFor();
     await sidebar.getByRole("tab", { name: /^全舰队/ }).click();
     await session("侧栏区域设计").waitFor({ state: "detached" });
     assert.ok(
@@ -195,7 +198,7 @@ for (const [engine, width, height] of [
     const panel = touch ? page.getByRole("dialog") : sidebar;
     await hit(button(sidebar, /^切换和管理主机/));
     await hit(button(panel, /^编辑主机 工作室/));
-    const tone = panel.getByRole("radio", { name: "橄榄", exact: true });
+    const tone = panel.getByRole("radio", { name: "松青", exact: true });
     const glyph = panel.getByRole("radio", { name: "服务器", exact: true });
     for (const radio of [tone, glyph]) {
       await radio.scrollIntoViewIfNeeded();
