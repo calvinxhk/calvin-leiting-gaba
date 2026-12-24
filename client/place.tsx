@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
 import type { ProjectLocation } from "./creation";
-import { ProjectMark } from "./entry";
+import { ProjectMark } from "./project-icon";
 import type { Machine } from "./hosts";
 import { Icon, Tool, tooltip } from "./icons";
 import {
@@ -26,9 +26,10 @@ import {
   useColors,
   useSizes,
 } from "./ui";
+import { MachineTile } from "./zone";
 import { zonePaint } from "./zones";
 
-// The nameplate of the place a draft is bound for, in its host's colour. With
+// The nameplate of the place a draft is bound for, as its host wears it. With
 // `change` it is also the way to pick another one.
 export function PlacePlate({
   name,
@@ -48,40 +49,35 @@ export function PlacePlate({
   const [hover, setHover] = useState(false);
   const [focused, focus] = useState(false);
   const paint = zonePaint(machine.tone, colors.dark);
-  const chip = sizes.finger ? 36 : 30;
-  const ink = "#FFFFFF";
-  const soft = "rgba(255,255,255,0.88)";
   const content = (
     <>
-      <View
-        style={{
-          width: chip,
-          height: chip,
-          borderRadius: 9,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: "rgba(255,255,255,0.18)",
-        }}
-      >
-        <Icon name={machine.icon} role="symbol" color={ink} />
-      </View>
+      <MachineTile machine={machine} size={sizes.finger ? 36 : 30} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <T size={sizes.secondary} color={soft}>
+        <T size={sizes.secondary} color={paint.ink}>
           {machine.label}
         </T>
-        <T bold lines={2} color={ink}>
-          {placeLabel(name)}
+        <T bold lines={2}>
+          {name.title}
         </T>
-        {!!branch && (
-          <View style={{ ...row, gap: 4 }}>
-            <Icon name="branch" role="secondary" color={soft} />
-            <T flex size={sizes.secondary} color={soft}>
-              {branch}
+        {!!(name.detail || branch) && (
+          <View style={{ ...row, gap: 5 }}>
+            <Icon
+              name={name.detail ? "workspace" : "branch"}
+              role="secondary"
+              color={colors.accentText}
+            />
+            <T medium size={sizes.control}>
+              {name.detail || branch}
             </T>
+            {!!name.detail && !!branch && (
+              <T muted size={sizes.secondary}>
+                {branch}
+              </T>
+            )}
           </View>
         )}
       </View>
-      {change && <Icon name="down" color={soft} />}
+      {change && <Icon name="down" color={colors.foregroundMuted} />}
     </>
   );
   const plate = {
@@ -91,7 +87,9 @@ export function PlacePlate({
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 12,
-    backgroundColor: paint.solid,
+    borderWidth: 1,
+    borderColor: paint.strong,
+    backgroundColor: paint.plate,
   };
   if (!change) return <View style={plate}>{content}</View>;
   const label = "更换位置 · " + placeLabel(name) + " · " + machine.label;
@@ -111,7 +109,7 @@ export function PlacePlate({
         ...plate,
         cursor: disabled ? "auto" : "pointer",
         opacity: disabled ? 0.6 : pressed ? 0.75 : hover ? 0.9 : 1,
-        boxShadow: focused ? "inset 0 0 0 2px " + ink : undefined,
+        boxShadow: focused ? "inset 0 0 0 2px " + paint.ink : undefined,
       })}
     >
       {content}
@@ -139,7 +137,6 @@ function PlaceRow({
   const sizes = useSizes();
   const { label, id, branch } = item;
   const note = [id, branch].filter(Boolean).join(" · ");
-  const own = label !== project.name ? label : "";
   return (
     <ActionRow
       fill
@@ -152,14 +149,22 @@ function PlaceRow({
     >
       {merged && <ProjectMark project={project.project} />}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <T bold={merged} medium={!merged} size={sizes.title}>
-          {merged ? project.name : label}
-        </T>
-        {!!(merged ? own || note : note) && (
-          <T muted size={sizes.secondary}>
-            {[merged && own, note].filter(Boolean).join(" · ")}
+        {merged && (
+          <T bold size={sizes.title}>
+            {project.name}
           </T>
         )}
+        <View style={{ ...row, gap: 5 }}>
+          <Icon name="workspace" role="secondary" color={colors.accentText} />
+          <T medium size={merged ? sizes.control : sizes.title}>
+            {label}
+          </T>
+          {!!note && (
+            <T muted size={sizes.secondary}>
+              {note}
+            </T>
+          )}
+        </View>
       </View>
       {chosen && <Icon name="check" color={colors.accentText} />}
     </ActionRow>
@@ -376,10 +381,10 @@ export function PlacePicker({
                   gap: 8,
                   minHeight: sizes.finger ? 42 : 34,
                   paddingHorizontal: 12,
-                  backgroundColor: paint.band,
+                  backgroundColor: paint.plate,
                 }}
               >
-                <Icon name={machine.icon} role="symbol" color={paint.ink} />
+                <MachineTile machine={machine} size={22} />
                 <T bold flex color={paint.ink}>
                   {machine.label}
                 </T>

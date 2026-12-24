@@ -2,15 +2,16 @@ import type { IconName } from "./design";
 import type { Host } from "./model";
 
 // Each machine is a dock of its own, told apart by colour before its name is
-// read. Blue, green, amber and red already speak for session states, so no
-// zone may borrow them. `solid` carries white text at 4.5:1 or more.
+// read. The colours share one muted depth, so several side by side still look
+// like one port, and none is a session state's blue, green, amber or red.
+// `solid` carries a white glyph at 4.5:1 or more. Keys are saved in settings.
 export const zoneTones = {
-  violet: { name: "靛紫", hue: 248, sat: 46, solid: 46 },
-  plum: { name: "梅红", hue: 326, sat: 46, solid: 42 },
-  olive: { name: "橄榄", hue: 68, sat: 40, solid: 29 },
-  graphite: { name: "石墨", hue: 215, sat: 16, solid: 40 },
-  orchid: { name: "丁香", hue: 288, sat: 34, solid: 46 },
-  cocoa: { name: "可可", hue: 22, sat: 28, solid: 36 },
+  violet: { name: "靛蓝", hue: 238, sat: 34, solid: 55 },
+  plum: { name: "玫瑰", hue: 338, sat: 34, solid: 49 },
+  olive: { name: "松青", hue: 188, sat: 40, solid: 34 },
+  graphite: { name: "石墨", hue: 215, sat: 16, solid: 43 },
+  orchid: { name: "藤紫", hue: 278, sat: 28, solid: 53 },
+  cocoa: { name: "陶土", hue: 18, sat: 34, solid: 44 },
 } as const;
 export type ZoneTone = keyof typeof zoneTones;
 export const toneNames = Object.keys(zoneTones) as ZoneTone[];
@@ -52,15 +53,46 @@ export function assignTones(
   return result;
 }
 
+type RGB = [number, number, number];
+function toRGB(hue: number, sat: number, light: number): RGB {
+  const reach = (sat / 100) * Math.min(light / 100, 1 - light / 100);
+  const channel = (offset: number) => {
+    const k = (offset + hue / 30) % 12;
+    const value = light / 100 - reach * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(value * 255);
+  };
+  return [channel(0), channel(8), channel(4)];
+}
+const blend = (paper: RGB, colour: RGB, share: number) =>
+  "#" +
+  paper
+    .map((value, index) =>
+      Math.round(value + (colour[index] - value) * share)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+
+// Every surface is the panel's own paper with a little of the machine's
+// colour in it. Mixed from the paper, a zone stays part of the port by day
+// and by night instead of standing on it as a block of paint.
 export function zonePaint(tone: ZoneTone, dark: boolean) {
   const { hue, sat, solid } = zoneTones[tone];
-  const wash = (alpha: number) =>
-    `hsla(${hue}, ${sat}%, ${dark ? 58 : solid}%, ${alpha})`;
+  const colour = toRGB(hue, sat, dark ? solid - 3 : solid);
+  // On white a muted colour thins out to grey, so the wash is a purer one.
+  const wash = dark ? colour : toRGB(hue, Math.min(70, sat * 1.6), 56);
+  const paper: RGB = dark ? [13, 22, 35] : [255, 255, 255];
+  const tint = (share: number) => blend(paper, wash, share);
   return {
-    solid: `hsl(${hue}, ${sat}%, ${dark ? solid - 5 : solid}%)`,
-    ink: `hsl(${hue}, ${sat}%, ${dark ? 84 : Math.min(32, solid)}%)`,
-    band: wash(dark ? 0.2 : 0.13),
-    chip: wash(dark ? 0.26 : 0.18),
-    edge: wash(dark ? 0.48 : 0.36),
+    // The colour itself, for the machine's tile and little else.
+    solid: blend(paper, colour, 1),
+    // The floor of the zone, and its nameplate.
+    room: dark ? blend([7, 12, 21], colour, 0.07) : tint(0.08),
+    plate: tint(dark ? 0.2 : 0.15),
+    chip: tint(dark ? 0.42 : 0.27),
+    edge: tint(dark ? 0.32 : 0.28),
+    // Around the machine on screen.
+    strong: tint(dark ? 0.8 : 0.6),
+    ink: blend(dark ? [255, 255, 255] : [10, 20, 40], colour, dark ? 0.3 : 0.4),
   };
 }

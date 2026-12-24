@@ -5,13 +5,8 @@ import { TouchSheet } from "./touch-sheet";
 import { ActionRow } from "./action-row";
 import type { CreationTarget } from "./create-panel";
 import { projectless, projectLocations } from "./creation";
-import {
-  Entry,
-  ProjectMark,
-  SessionToggle,
-  Totals,
-  workspaceDetails,
-} from "./entry";
+import { Entry, SessionToggle, Totals, workspaceDetails } from "./entry";
+import { ProjectMark } from "./project-icon";
 import { FieldOptions } from "./field-options";
 import { Icon, Tool } from "./icons";
 import { InlineTitle, useInlineRename } from "./inline-title";
@@ -212,22 +207,19 @@ export function SidebarItem({
   }
   // The toggle at the end of the row carries the count itself.
   // An open project leaves its counts to the workspaces under it.
-  const heading = project && c.workspaceView === "auto" && !triage && !opens;
+  const heading = project && c.workspaceView === "auto" && !opens;
   const badges = opens
     ? shown.filter((field) => field !== "会话数")
     : heading && !folded
       ? []
       : shown;
-  // The workspace's own name, unless the project already says it.
-  function homeText(w: W) {
-    const name = folderTitle(w);
-    const extra = workspaceDetails(
+  function homeExtra(w: W) {
+    return workspaceDetails(
       w,
-      name,
+      folderTitle(w),
       c.rowFields["w:" + w.ref.key] ?? c.fields.folder,
       c.collections[w.ref.key],
     );
-    return [name !== n.name && name, extra].filter(Boolean).join(" · ");
   }
   const entry = (covered = false, details?: () => void) => (
     <Entry
@@ -237,7 +229,7 @@ export function SidebarItem({
       home={
         home && {
           name: folderTitle(home),
-          text: homeText(home),
+          extra: homeExtra(home),
           rename:
             !touch && plain && !home.pending
               ? () => {
@@ -289,9 +281,7 @@ export function SidebarItem({
               n.name
             }
             value={original}
-            size={
-              project ? sizes.project : workspace ? sizes.control : sizes.title
-            }
+            size={project ? sizes.project : sizes.title}
             limit={agent ? sessionTitleLimit : titleLimit}
             save={rename}
             close={stop}
@@ -306,20 +296,25 @@ export function SidebarItem({
   const lifted = drag.hint?.source === n.key || drag.lifted === n.key;
   return (
     <View>
-      {touch && project && index > 0 && !current && !drag.hint && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: sizes.hit + 2,
-            right: 4,
-            height: 1,
-            backgroundColor: colors.border,
-            opacity: 0.6,
-          }}
-        />
-      )}
+      {touch &&
+        project &&
+        !line.section &&
+        index > 0 &&
+        !current &&
+        !drag.hint && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: sizes.hit + 2,
+              right: 4,
+              height: 1,
+              backgroundColor: colors.border,
+              opacity: 0.6,
+            }}
+          />
+        )}
       {drag.hint?.group.id === group &&
         (drag.hint.slot === index ||
           (!project &&
@@ -361,7 +356,15 @@ export function SidebarItem({
                 : 4,
           borderRadius: sizes.radius,
           // More room after an open group than between the rows inside one.
-          marginTop: agent || !index ? 0 : afterGroup ? 6 : project ? 4 : 2,
+          // In a zone each project has a card of its own to set it apart.
+          marginTop:
+            agent || !index || (project && line.section)
+              ? 0
+              : afterGroup
+                ? 6
+                : project
+                  ? 4
+                  : 2,
           backgroundColor: current
             ? colors.selection
             : lifted || (!agent && (hover || inside))

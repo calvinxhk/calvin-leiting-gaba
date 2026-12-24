@@ -154,6 +154,40 @@ export function ProviderIcon({ provider, size, color }) {
   const Glyph = /claude/i.test(provider) ? Sparkles : Bot;
   return <Glyph aria-hidden size={size} color={color} />;
 }
+// Paseo shows the icon set in a project's settings, else one found in its
+// repository, else a letter. The sample has a project of the second kind.
+const placeholders = ["#4f7cac", "#8a6fb0", "#b0705a", "#4d8f83", "#7a7f8c"];
+export function ProjectIcon({ project, size = 16, displayName }) {
+  const name = project.id;
+  const radius = Math.round(size * 0.25);
+  if (/companion/.test(name))
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+        <rect width="24" height="24" rx="6" fill="#101c33" />
+        <circle cx="12" cy="12" r="6" fill="#7ad0ff" />
+        <circle cx="14.5" cy="10" r="4.6" fill="#101c33" />
+      </svg>
+    );
+  const hash = [...name].reduce((sum, c) => sum + c.codePointAt(0), 0);
+  return (
+    <span
+      aria-hidden
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        font: `600 ${Math.max(9, Math.round(size * 0.5))}px system-ui`,
+        color: "#fff",
+        background: placeholders[hash % placeholders.length],
+      }}
+    >
+      {(displayName || name).slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
 export function useToast() {
   const show = (message, { durationMs = 2200 } = {}) => {
     document.getElementById("sample-toast")?.remove();

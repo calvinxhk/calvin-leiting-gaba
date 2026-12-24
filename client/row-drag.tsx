@@ -8,7 +8,7 @@ import {
 } from "react-native";
 import { Icon, tooltip } from "./icons";
 import { useColors, useSizes, keyboardFocus } from "./ui";
-import { ProjectMark } from "./entry";
+import { ProjectMark } from "./project-icon";
 import type { SidebarLine } from "./sidebar";
 import type { NodeRow } from "./model";
 import { insertionSlot, type DragGroup, type Header } from "./project-order";

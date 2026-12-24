@@ -12,6 +12,7 @@ const { outputFiles } = await build({
       "creation",
       "zones",
       "places",
+      "contrast",
     ]
       .map((name) => 'export * from "./client/' + name + '";')
       .join("\n"),
@@ -59,6 +60,7 @@ const {
   guessIcon,
   toneNames,
   zonePaint,
+  orbitPalette,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
@@ -187,28 +189,21 @@ test("主机名牌的文字在深浅两套配色下都不低于 4.5:1", () => {
     const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  const parse = (value) => {
-    const [h, s, l, a = 1] = value.match(/[\d.]+/g).map(Number);
-    const f = (n) => {
-      const k = (n + h / 30) % 12;
-      const c = (s / 100) * Math.min(l / 100, 1 - l / 100);
-      return l / 100 - c * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    };
-    return { rgb: [f(0), f(8), f(4)], a };
-  };
-  const over = ({ rgb, a }, paper) =>
-    rgb.map((v, i) => v * a + paper[i] * (1 - a));
+  const parse = (value) =>
+    [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255);
   for (const tone of toneNames)
     for (const dark of [false, true]) {
       const paint = zonePaint(tone, dark);
-      const paper = dark ? [0x10, 0x1b, 0x29].map((v) => v / 255) : [1, 1, 1];
-      const solid = parse(paint.solid).rgb;
-      const soft = over({ rgb: [1, 1, 1], a: 0.88 }, solid);
-      const band = over(parse(paint.band), paper);
+      const { foregroundMuted } = orbitPalette(
+        { foreground: "#000000", background: "#ffffff" },
+        dark ? "dark" : "light",
+      );
       for (const [name, value] of [
-        ["实色名牌", ratio([1, 1, 1], solid)],
-        ["实色名牌的状态", ratio(soft, solid)],
-        ["浅色名牌", ratio(parse(paint.ink).rgb, band)],
+        ["机型图标", ratio([1, 1, 1], parse(paint.solid))],
+        ["名牌", ratio(parse(paint.ink), parse(paint.plate))],
+        ["其他主机的图标", ratio(parse(paint.ink), parse(paint.chip))],
+        ["连接状态", ratio(parse(foregroundMuted), parse(paint.plate))],
+        ["空闲项目", ratio(parse(foregroundMuted), parse(paint.room))],
       ])
         assert.ok(value >= 4.5, [tone, dark, name, value].join(" "));
     }

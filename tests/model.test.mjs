@@ -19,6 +19,7 @@ const {
   sessionMatcher,
   stageCounts,
   sidebarRows,
+  projectWorkspaces,
   expandProject,
   selectedProject,
   projectVisible,
@@ -1108,7 +1109,7 @@ test("同主机重名工作区仅在侧栏附短 ID，跨主机同名保留原�
   );
 });
 
-test("状态分页只留下对应会话并重算数量，结果直接列在项目下，折叠单独记住", () => {
+test("状态分页只留下对应会话并重算数量，结果仍按工作区分组，折叠单独记住", () => {
   const root = run();
   const keep = (focus) => narrowRoot(root, sessionMatcher(focus));
   const titles = (tree) => tasks(tree).map((node) => node.name);
@@ -1131,6 +1132,8 @@ test("状态分页只留下对应会话并重算数量，结果直接列在项�
   // Results are open from the start and keep their own folds. The flat
   // layout already lists sessions, so its tabs share the list's folds.
   const { key } = waiting.children[0];
+  const workspace = projectWorkspaces(waiting.children[0])[0];
+  const store = "s:" + workspace.ref.key;
   const names = (config) =>
     sidebarRows(
       waiting,
@@ -1144,8 +1147,12 @@ test("状态分页只留下对应会话并重算数量，结果直接列在项�
   ];
   const closed = [["product", "alpha", true]];
   assert.deepEqual(names({}), open);
-  assert.deepEqual(names({ fold: { [key]: true } }), open);
-  assert.deepEqual(names({ fold: { ["t:" + key]: true } }), closed);
+  assert.deepEqual(names({ fold: { [key]: true, [store]: true } }), open);
+  assert.deepEqual(names({ fold: { ["t:" + store]: true } }), closed);
+  // The one workspace left still shows its name on the project's row.
+  const [head] = sidebarRows(waiting, defaults, {}, { narrowed: true });
+  assert.equal(head.home.ref.key, workspace.ref.key);
+  assert.equal(head.opens, true);
   const flat = { workspaceView: "flat" };
   assert.deepEqual(names(flat), closed);
   assert.deepEqual(names({ ...flat, fold: { [key]: false } }), open);
