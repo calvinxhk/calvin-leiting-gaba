@@ -15,6 +15,7 @@ import {
   MenuDivider,
   MenuFrame,
   WorkspaceMenu,
+  NewWorkspaceItems,
   ProjectSettingsItems,
 } from "./workspace-menu";
 import { T, row, useColors, useSizes, keyboardFocus } from "./ui";
@@ -157,6 +158,7 @@ export function ProjectMenu({
   locations,
   settings,
   open,
+  create,
   close,
 }: {
   project: NodeRow;
@@ -167,17 +169,26 @@ export function ProjectMenu({
   locations: ProjectLocation[];
   settings: (location: ProjectLocation) => void;
   open: (workspace: W) => void;
+  create: (location: ProjectLocation) => void;
   close: () => void;
 }) {
   const machine = (hostId: string) => hostLabel(hosts, hostId);
   const items = workspaceGroups(project).flatMap((group) => group.items);
   const projectSettings = (
-    <ProjectSettingsItems
-      name={project.name}
-      locations={locations}
-      machine={machine}
-      open={settings}
-    />
+    <>
+      <NewWorkspaceItems
+        name={project.name}
+        locations={locations}
+        machine={machine}
+        open={create}
+      />
+      <ProjectSettingsItems
+        name={project.name}
+        locations={locations}
+        machine={machine}
+        open={settings}
+      />
+    </>
   );
   if (items.length === 1) {
     const [{ workspace, label, sessions }] = items;

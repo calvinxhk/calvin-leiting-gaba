@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { z } from "zod";
 import { defineSettings } from "@getpaseo/plugin";
 import { getPaseoClient, useSettings } from "@getpaseo/plugin/client";
@@ -12,15 +12,48 @@ import {
   loadModels,
   type Catalog,
 } from "./creation";
-import { Icon, Tool } from "./icons";
-import { shortWorkspaceId, type A, type W } from "./model";
-import { Button, Input, Panel, row, T, useColors, wrap, useSizes } from "./ui";
+import type { Machine } from "./hosts";
+import { Icon, Tool, tooltip } from "./icons";
+import type { A, W } from "./model";
+import { PlacePlate } from "./place";
+import { placeLabel, type PlaceName } from "./places";
+import {
+  Button,
+  Input,
+  Panel,
+  keyboardFocus,
+  row,
+  T,
+  useColors,
+  wrap,
+  useSizes,
+} from "./ui";
 
 const permissions = defineSettings({
   id: "session-permissions",
   scope: "device",
   version: 1,
   schema: z.object({ defaults: z.record(z.string(), z.string()).default({}) }),
+});
+
+// What the last session on each host was started with. Sessions come and go
+// many times a day, mostly with the same setup.
+const setups = defineSettings({
+  id: "session-setup",
+  scope: "device",
+  version: 1,
+  schema: z.object({
+    last: z
+      .record(
+        z.string(),
+        z.object({
+          provider: z.string(),
+          model: z.string(),
+          thinking: z.string(),
+        }),
+      )
+      .default({}),
+  }),
 });
 
 function modeLabel(provider: string, mode: Option) {
@@ -35,64 +68,107 @@ function modeLabel(provider: string, mode: Option) {
 }
 
 type Option = { id: string; label: string };
-function Choice({
-  label,
-  options,
-  value,
-  onSelect,
-  disabled,
-}: {
+type Setting = {
   label: string;
+  // Shorter wording for the chip. The full one is read out.
+  text?: string;
   options: Option[];
   value: string;
   onSelect: (id: string) => void;
   disabled: boolean;
+  warn?: boolean;
+};
+
+function Chip({
+  setting,
+  open,
+  on,
+}: {
+  setting: Setting;
+  open: boolean;
+  on: () => void;
 }) {
-  const [expanded, toggle] = useState(false);
   const colors = useColors();
   const sizes = useSizes();
-  const chosen = options.find((option) => option.id === value);
+  const [hover, setHover] = useState(false);
+  const [focused, focus] = useState(false);
+  const { label, options, value, disabled, warn } = setting;
+  const chosen = options.find((option) => option.id === value)?.label ?? "";
+  const full = label + " · " + chosen;
+  const ink = warn ? colors.statusWarning : colors.foreground;
   return (
-    <View style={{ borderBottomWidth: 1, borderColor: colors.border }}>
-      <ActionRow
-        label={label + " · " + chosen?.label}
-        expanded={expanded}
-        disabled={disabled}
-        on={() => toggle(!expanded)}
-      >
-        <T muted size={sizes.control}>
-          {label}
-        </T>
-        <T bold flex size={sizes.control} lines={2}>
-          {chosen?.label}
-        </T>
-        <Icon
-          name={expanded ? "down" : "right"}
-          color={colors.foregroundMuted}
-        />
-      </ActionRow>
-      {expanded &&
-        options.map((option) => (
-          <ActionRow
-            key={option.id}
-            label={"选择 " + option.label}
-            selected={option.id === value}
-            disabled={disabled}
-            on={() => {
-              onSelect(option.id);
-              toggle(false);
-            }}
-          >
-            <T flex size={sizes.control} lines={2}>
-              {option.label}
-            </T>
-            {option.id === value && (
-              <Icon name="check" color={colors.accentText} />
-            )}
-          </ActionRow>
-        ))}
-    </View>
+    <Pressable
+      ref={tooltip(full)}
+      accessibilityRole="button"
+      accessibilityLabel={full}
+      accessibilityState={{ expanded: open, disabled }}
+      aria-expanded={open}
+      disabled={disabled}
+      onPress={on}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      onFocus={() => focus(keyboardFocus())}
+      onBlur={() => focus(false)}
+      style={({ pressed }) => ({
+        ...row,
+        gap: 4,
+        maxWidth: "100%",
+        minHeight: sizes.hit,
+        paddingLeft: 10,
+        paddingRight: 7,
+        borderRadius: sizes.hit / 2,
+        borderWidth: 1,
+        borderColor: focused
+          ? colors.accentText
+          : warn
+            ? colors.statusWarning
+            : open
+              ? colors.accentText
+              : colors.border,
+        backgroundColor: open
+          ? colors.selection
+          : hover
+            ? colors.surface2
+            : colors.surface1,
+        cursor: disabled ? "auto" : "pointer",
+        opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
+      })}
+    >
+      {warn && <Icon name="warn" role="secondary" color={ink} />}
+      <T size={sizes.control} medium color={ink}>
+        {setting.text ?? chosen}
+      </T>
+      <Icon
+        name="down"
+        role="secondary"
+        color={warn ? ink : colors.foregroundMuted}
+      />
+    </Pressable>
   );
+}
+
+function Options({ setting, done }: { setting: Setting; done: () => void }) {
+  const colors = useColors();
+  const sizes = useSizes();
+  return setting.options.map((option) => (
+    <ActionRow
+      key={option.id}
+      label={"选择 " + option.label}
+      selected={option.id === setting.value}
+      disabled={setting.disabled}
+      on={() => {
+        setting.onSelect(option.id);
+        done();
+      }}
+    >
+      <T flex size={sizes.control} lines={2}>
+        {option.label}
+      </T>
+      {option.id === setting.value && (
+        <Icon name="check" color={colors.accentText} />
+      )}
+    </ActionRow>
+  ));
 }
 
 function usePermission(hostId: string, provider?: Catalog[number]) {
@@ -109,7 +185,7 @@ function usePermission(hostId: string, provider?: Catalog[number]) {
   const hostMode = modes.find((item) => item.id === provider?.defaultModeId);
   const effective = mode ?? hostMode;
   const unrestricted =
-    effective &&
+    !!effective &&
     (effective.isUnattended ||
       effective.colorTier === "dangerous" ||
       effective.id === "full-access" ||
@@ -136,11 +212,6 @@ function usePermission(hostId: string, provider?: Catalog[number]) {
     setSaveError(true);
   }
 
-  const warning = unrestricted
-    ? effective.id === "full-access"
-      ? "完全访问"
-      : "高权限"
-    : null;
   return {
     status: prefs.status,
     modes,
@@ -149,7 +220,7 @@ function usePermission(hostId: string, provider?: Catalog[number]) {
     saved,
     unavailable: !!requested && !mode,
     waiting,
-    warning,
+    unrestricted,
     saveError,
     reload: () => {
       setSaveError(false);
@@ -160,7 +231,8 @@ function usePermission(hostId: string, provider?: Catalog[number]) {
   };
 }
 
-function PermissionChoice({
+// What the chosen permission allows, and whether it outlives this session.
+function PermissionNote({
   permission,
   provider,
   machine,
@@ -173,53 +245,12 @@ function PermissionChoice({
 }) {
   const sizes = useSizes();
   const colors = useColors();
-  const {
-    status,
-    modes,
-    modeId,
-    hostMode,
-    saved,
-    unavailable,
-    waiting,
-    warning,
-    saveError,
-    reload,
-    selectMode,
-    saveDefault,
-  } = permission;
-  if (!modes.length) return null;
+  const { status, modeId, saved, waiting, unrestricted, saveDefault } =
+    permission;
   return (
-    <View style={{ gap: 5 }}>
-      <Choice
-        key={"permissions/" + provider.id}
-        label="权限"
-        options={[
-          {
-            id: "",
-            label: hostMode
-              ? "跟随主机 · " + modeLabel(provider.id, hostMode)
-              : "跟随主机",
-          },
-          ...modes.map((item) => ({
-            id: item.id,
-            label: modeLabel(provider.id, item),
-          })),
-        ]}
-        value={modeId}
-        disabled={busy || waiting}
-        onSelect={selectMode}
-      />
-      {warning && (
-        <View
-          style={{
-            ...row,
-            gap: 6,
-            padding: 8,
-            borderRadius: 8,
-            borderWidth: 1,
-            borderColor: colors.statusWarning,
-          }}
-        >
+    <View style={{ gap: 6, padding: 5 }}>
+      {unrestricted && (
+        <View style={{ ...row, gap: 6 }}>
           <Icon name="warn" color={colors.statusWarning} />
           <T
             flex
@@ -231,11 +262,6 @@ function PermissionChoice({
             无需确认 · 修改文件、执行命令、联网
           </T>
         </View>
-      )}
-      {unavailable && (
-        <T size={sizes.secondary} lines={3} color={colors.statusWarning}>
-          原权限不可用 · 已跟随主机
-        </T>
       )}
       {status === "ready" && (!!modeId || !!saved) && (
         <View style={wrap}>
@@ -253,19 +279,6 @@ function PermissionChoice({
           )}
         </View>
       )}
-      {(saveError || status === "invalid" || status === "error") && (
-        <View style={wrap}>
-          <T size={sizes.secondary} color={colors.statusDanger} lines={3}>
-            默认权限同步失败
-          </T>
-          <Button
-            small
-            label="重新读取权限"
-            disabled={busy || waiting}
-            on={reload}
-          />
-        </View>
-      )}
     </View>
   );
 }
@@ -279,10 +292,9 @@ const templates = [
 export function NewSession({
   target,
   hostId,
-  places,
-  move,
-  label,
+  name,
   machine,
+  change,
   available,
   agents,
   open,
@@ -293,11 +305,10 @@ export function NewSession({
   // aside once the draft is submitted.
   target?: W;
   hostId: string;
-  // The hosts a session from scratch may run on.
-  places?: { id: string; label: string }[];
-  move?: (hostId: string) => void;
-  label: string;
-  machine: string;
+  name: PlaceName;
+  machine?: Machine;
+  // Picks another place. The draft stays as it is.
+  change?: () => void;
   available: boolean;
   agents: A[];
   open: (agent: A) => void;
@@ -309,30 +320,49 @@ export function NewSession({
   const [catalog, setCatalog] = useState<Catalog>();
   const [reload, retry] = useState(0);
   const [error, fail] = useState("");
-  const [providerId, chooseProvider] = useState("");
-  const [modelId, chooseModel] = useState("");
-  const [thinking, setThinking] = useState("");
+  const setup = useSettings(setups);
+  // Only what the user picked here. Everything else follows the host's last
+  // session, then the host's own defaults.
+  const [picked, choose] = useState<{
+    provider?: string;
+    model?: string;
+    thinking?: string;
+  }>({});
+  const [shown, show] = useState("");
   const [title, rename] = useState("");
   const [prompt, typePrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState("");
   // The folder made for this draft. A retry reuses it.
   const [scratch, setScratch] = useState<{ hostId: string; id: string }>();
-  const place = target?.ref.id ?? scratch?.id;
+  const place =
+    target?.ref.id ?? (scratch?.hostId === hostId ? scratch.id : undefined);
   const folderKey = useRef<{ hostId: string; key: string } | null>(null);
   const sending = useRef(false);
   const previous = useRef<{ fingerprint: string; key: string } | null>(null);
   const routed = useRef(false);
+  const last = setup.status === "ready" ? setup.values.last[hostId] : undefined;
   const provider =
-    catalog?.find((item) => item.id === providerId) ?? catalog?.[0];
+    catalog?.find((item) => item.id === picked.provider) ??
+    catalog?.find((item) => item.id === last?.provider) ??
+    catalog?.[0];
+  const recent = provider && provider.id === last?.provider ? last : undefined;
   const model =
-    provider?.models.find((item) => item.id === modelId) ??
+    provider?.models.find((item) => item.id === picked.model) ??
+    provider?.models.find((item) => item.id === recent?.model) ??
     provider?.models.find((item) => item.isDefault) ??
     provider?.models[0];
   const options = model?.thinkingOptions;
+  const thinking =
+    [
+      picked.thinking,
+      model && model.id === recent?.model ? recent.thinking : undefined,
+    ].find(
+      (id) => id === "" || (id && options?.some((option) => option.id === id)),
+    ) ?? "";
   const permission = usePermission(hostId, provider);
-  const { modeId, waiting, warning } = permission;
-  const suffix = target ? " · #" + shortWorkspaceId(target.ref.id) : "";
+  const { modeId, hostMode, waiting } = permission;
+  const targetKey = target?.ref.key;
   useEffect(() => {
     if (!available || created) return;
     let disposed = false;
@@ -350,7 +380,7 @@ export function NewSession({
     return () => {
       disposed = true;
     };
-  }, [target, hostId, available, reload, created]);
+  }, [targetKey, target?.directory, hostId, available, reload, created]);
   useEffect(() => {
     if (!created || !place || routed.current) return;
     // Use the app's real ref when replication catches up, including on another host.
@@ -361,19 +391,20 @@ export function NewSession({
     }
   }, [agents, created, hostId, place, open]);
 
+  const ready =
+    available &&
+    !!provider &&
+    !!model &&
+    !waiting &&
+    setup.status !== "loading" &&
+    !busy &&
+    !created;
+
   async function submit() {
-    if (
-      !available ||
-      !catalog ||
-      !provider ||
-      !model ||
-      waiting ||
-      sending.current ||
-      created
-    )
-      return;
+    if (!ready || !catalog || !provider || !model || sending.current) return;
     sending.current = true;
     setBusy(true);
+    show("");
     fail("");
     const draft = {
       provider: provider.id,
@@ -383,7 +414,7 @@ export function NewSession({
       title,
       prompt,
     };
-    const fingerprint = JSON.stringify([hostId, draft]);
+    const fingerprint = JSON.stringify([hostId, targetKey ?? null, draft]);
     // A retry after a connection loss should not launch the same work twice.
     if (previous.current?.fingerprint !== fingerprint)
       previous.current = {
@@ -421,6 +452,19 @@ export function NewSession({
           ),
         );
       }
+      if (setup.status === "ready")
+        void setup
+          .save(
+            {
+              last: {
+                ...setup.values.last,
+                [hostId]: { provider: provider.id, model: model.id, thinking },
+              },
+            },
+            setup.revision,
+          )
+          // The session is running. Only the next draft's defaults are lost.
+          .catch(() => {});
     } catch (reason) {
       sending.current = false;
       fail("创建失败" + (reason instanceof Error ? "：" + reason.message : ""));
@@ -429,59 +473,111 @@ export function NewSession({
     }
   }
 
+  const settings: Setting[] =
+    catalog && provider && model
+      ? [
+          {
+            label: "提供方",
+            options: catalog,
+            value: provider.id,
+            disabled: busy || waiting,
+            onSelect: (id) => {
+              if (id === provider.id) return;
+              choose({ provider: id });
+              permission.selectMode();
+            },
+          },
+          {
+            label: "模型",
+            options: provider.models,
+            value: model.id,
+            disabled: busy,
+            onSelect: (id) => choose({ provider: provider.id, model: id }),
+          },
+          ...(options?.length
+            ? [
+                {
+                  label: "思考强度",
+                  text:
+                    "思考 " +
+                    (options.find((option) => option.id === thinking)?.label ??
+                      "默认"),
+                  options: [{ id: "", label: "默认" }, ...options],
+                  value: thinking,
+                  disabled: busy,
+                  onSelect: (id: string) =>
+                    choose({
+                      provider: provider.id,
+                      model: model.id,
+                      thinking: id,
+                    }),
+                },
+              ]
+            : []),
+          ...(permission.modes.length
+            ? [
+                {
+                  label: "权限",
+                  text:
+                    !modeId && hostMode
+                      ? modeLabel(provider.id, hostMode)
+                      : undefined,
+                  options: [
+                    {
+                      id: "",
+                      label: hostMode
+                        ? "跟随主机 · " + modeLabel(provider.id, hostMode)
+                        : "跟随主机",
+                    },
+                    ...permission.modes.map((item) => ({
+                      id: item.id,
+                      label: modeLabel(provider.id, item),
+                    })),
+                  ],
+                  value: modeId,
+                  disabled: busy || waiting,
+                  warn: permission.unrestricted,
+                  onSelect: permission.selectMode,
+                },
+              ]
+            : []),
+        ]
+      : [];
+  const current = settings.find(({ label }) => label === shown);
+  const branch = target?.branch;
+
   return (
-    <View style={{ flex: 1, gap: 6 }}>
+    <View style={{ flex: 1, gap: 8 }}>
       <View style={{ ...row, paddingLeft: 6 }}>
         <T flex bold>
           新建会话
         </T>
-        {warning && !created && available && (
-          <T bold color={colors.statusWarning} size={sizes.control}>
-            {warning}
-          </T>
-        )}
         <Tool icon="close" disabled={busy} label="关闭新建会话" on={close} />
       </View>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ gap: 9, paddingBottom: 10 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: 10 }}
       >
-        <Panel>
-          <View style={row}>
-            <Icon
-              name={target ? "host" : "edit"}
-              role="symbol"
-              color={colors.accentText}
-            />
-            <T bold flex color={colors.accentText} lines={2}>
-              {target ? machine : label}
-            </T>
-          </View>
-          {target && (
-            <>
-              <T bold lines={2} size={sizes.control}>
-                {label.endsWith(suffix) ? label : label + suffix}
-              </T>
-              <T muted selectable lines={5} size={sizes.secondary}>
-                {[target.branch, target.directory].filter(Boolean).join(" · ")}
-              </T>
-            </>
-          )}
-          {!target && places && (
-            <Choice
-              label="主机"
-              options={places}
-              value={hostId}
-              disabled={busy || !!created}
-              onSelect={(id) => {
-                move?.(id);
-                permission.selectMode();
-                chooseModel("");
-                setThinking("");
-              }}
-            />
-          )}
-        </Panel>
+        {machine ? (
+          <PlacePlate
+            name={name}
+            branch={
+              branch &&
+              branch !== name.detail &&
+              branch !== name.title &&
+              !/^(main|master)$/.test(branch)
+                ? branch
+                : undefined
+            }
+            machine={machine}
+            change={created ? undefined : change}
+            disabled={busy}
+          />
+        ) : (
+          <T bold lines={2}>
+            {placeLabel(name)}
+          </T>
+        )}
         {created ? (
           <Panel>
             <T lines={3}>已创建 · 等待主机同步</T>
@@ -492,119 +588,145 @@ export function NewSession({
               on={() => place && openWorkspace(place)}
             />
           </Panel>
-        ) : !available ? (
-          <Panel>
-            <T lines={4} color={colors.statusWarning}>
-              {target ? "工作区" : "主机"}不可用 · 已保留草稿
-            </T>
-          </Panel>
         ) : (
           <>
-            {catalog && provider && model ? (
-              <>
-                <Choice
-                  label="提供方"
-                  options={catalog}
-                  value={provider.id}
-                  disabled={busy || waiting}
-                  onSelect={(id) => {
-                    chooseProvider(id);
-                    permission.selectMode();
-                    chooseModel("");
-                    setThinking("");
-                  }}
-                />
-                <Choice
-                  key={provider.id}
-                  label="模型"
-                  options={provider.models}
-                  value={model.id}
-                  disabled={busy}
-                  onSelect={(id) => {
-                    chooseModel(id);
-                    setThinking("");
-                  }}
-                />
-                {!!options?.length && (
-                  <Choice
-                    key={provider.id + "/" + model.id}
-                    label="思考强度"
-                    options={[{ id: "", label: "默认" }, ...options]}
-                    value={thinking}
+            {!available && (
+              <Panel>
+                <T lines={4} color={colors.statusWarning}>
+                  {target ? "工作区" : "主机"}不可用 · 已保留草稿
+                </T>
+              </Panel>
+            )}
+            <Input
+              multiline
+              focus={!sizes.finger}
+              label="首条消息（选填）"
+              placeholder="想让它做什么？"
+              value={prompt}
+              set={typePrompt}
+              disabled={busy}
+              height={sizes.finger ? 132 : 124}
+              send={() => void submit()}
+            />
+            {!prompt && (
+              <View style={{ ...wrap, gap: 0, marginTop: -6 }}>
+                {templates.map(([name, text]) => (
+                  <Button
+                    small
+                    quiet
+                    label={name}
+                    help={"模板 " + name}
+                    key={name}
                     disabled={busy}
-                    onSelect={setThinking}
+                    on={() => typePrompt(text)}
                   />
-                )}
-                <PermissionChoice
-                  permission={permission}
-                  provider={provider}
-                  machine={machine}
-                  busy={busy}
-                />
-                <Input
-                  placeholder="会话名称（选填）"
-                  value={title}
-                  set={rename}
-                  disabled={busy}
-                />
-                <Input
-                  multiline
-                  placeholder="首条消息（选填）"
-                  value={prompt}
-                  set={typePrompt}
-                  disabled={busy}
-                />
-                {!prompt && (
-                  <View style={wrap}>
-                    <T muted size={sizes.secondary}>
-                      模板
-                    </T>
-                    {templates.map(([name, text]) => (
-                      <Button
-                        small
-                        label={name}
-                        key={name}
-                        disabled={busy}
-                        on={() => typePrompt(text)}
+                ))}
+              </View>
+            )}
+            {settings.length > 0 ? (
+              <View style={{ gap: 6 }}>
+                <View style={wrap}>
+                  {settings.map((setting) => (
+                    <Chip
+                      key={setting.label}
+                      setting={setting}
+                      open={setting === current}
+                      on={() => show(setting === current ? "" : setting.label)}
+                    />
+                  ))}
+                </View>
+                {current && provider && (
+                  <View
+                    style={{
+                      padding: 4,
+                      borderRadius: sizes.radius + 3,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.surface1,
+                    }}
+                  >
+                    <Options
+                      setting={current}
+                      // A permission shows what it allows once it is chosen.
+                      done={() => current.label !== "权限" && show("")}
+                    />
+                    {current.label === "权限" && (
+                      <PermissionNote
+                        permission={permission}
+                        provider={provider}
+                        machine={machine?.label ?? hostId}
+                        busy={busy}
                       />
-                    ))}
+                    )}
                   </View>
                 )}
-              </>
+              </View>
             ) : (
-              !error && <T muted>正在读取目标主机的模型…</T>
+              available &&
+              !error && (
+                <View style={{ ...row, minHeight: sizes.hit, paddingLeft: 6 }}>
+                  <T muted size={sizes.control}>
+                    正在读取模型…
+                  </T>
+                </View>
+              )
             )}
+            {permission.unavailable && (
+              <T size={sizes.secondary} lines={3} color={colors.statusWarning}>
+                原权限不可用 · 已跟随主机
+              </T>
+            )}
+            {!!permission.modes.length &&
+              (permission.saveError ||
+                permission.status === "invalid" ||
+                permission.status === "error") && (
+                <View style={wrap}>
+                  <T
+                    size={sizes.secondary}
+                    color={colors.statusDanger}
+                    lines={3}
+                  >
+                    默认权限同步失败
+                  </T>
+                  <Button
+                    small
+                    label="重新读取权限"
+                    disabled={busy || waiting}
+                    on={permission.reload}
+                  />
+                </View>
+              )}
+            <Input
+              placeholder="会话名称（选填）"
+              value={title}
+              set={rename}
+              disabled={busy}
+              submit={() => void submit()}
+            />
             {!!error && (
               <Panel>
                 <T lines={5} size={sizes.control} color={colors.statusDanger}>
                   {error}
                 </T>
-                <Button
-                  small
-                  label="重新读取模型"
-                  on={() => {
-                    setThinking("");
-                    retry(reload + 1);
-                  }}
-                />
+                {!settings.length && (
+                  <Button
+                    small
+                    label="重新读取模型"
+                    on={() => retry(reload + 1)}
+                  />
+                )}
               </Panel>
             )}
           </>
         )}
       </ScrollView>
       {!created && (
-        <View style={row}>
-          <Button small label="取消" disabled={busy} on={close} />
-          <Button
-            fill
-            selected
-            label={
-              busy ? "正在创建…" : prompt.trim() ? "创建并发送" : "创建会话"
-            }
-            on={() => void submit()}
-            disabled={!available || !model || busy || waiting}
-          />
-        </View>
+        <Button
+          selected
+          label={busy ? "正在创建…" : prompt.trim() ? "创建并发送" : "创建会话"}
+          on={() => void submit()}
+          disabled={!ready}
+        />
       )}
     </View>
   );

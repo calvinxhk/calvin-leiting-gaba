@@ -58,7 +58,8 @@ import { useData } from "./data";
 import { StationBackdrop, Wordmark } from "./orbit";
 import { StatusTabs } from "./status-tabs";
 import { QuickCreate } from "./quick-create";
-import { resolveWorkspace, scratchHosts } from "./creation";
+import { resolveWorkspace } from "./creation";
+import { defaultPlace, placeHost, placeName } from "./places";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
@@ -225,6 +226,9 @@ export function Directory({
   );
   // A status tab shows a project with only the workspaces that hold a match.
   // Starting a session from it still offers every workspace the project has.
+  // The place the button last pointed at. It stays put while sessions elsewhere
+  // come and go, so the target never changes under the pointer.
+  const berth = useRef<string>(undefined);
   const begin = (intent: CreationTarget) =>
     create(
       "project" in intent
@@ -334,7 +338,21 @@ export function Directory({
           (workspace) => "w:" + workspace.ref.key === currentWorkspace,
         )
       : undefined;
-  const startHere = here && resolveWorkspace(here, hosts, ws, c.hostScopes);
+  const available = (workspace: W) =>
+    resolveWorkspace(workspace, hosts, ws, c.hostScopes);
+  const startHere = here && available(here);
+  const launch = startHere
+    ? { workspace: startHere }
+    : defaultPlace(
+        berth.current,
+        root.children,
+        hosts,
+        c.hostScopes,
+        nav.currentHostId,
+        available,
+      );
+  berth.current =
+    launch && "workspace" in launch ? launch.workspace.ref.key : undefined;
   const scoped_ = c.hostScopes.length > 0;
   const selectedOnline = selection.filter(
     (host) => host.status === "online",
@@ -503,17 +521,20 @@ export function Directory({
   if (managingHosts && !touch) return <View style={layout}>{hostPicker}</View>;
   if (creating)
     return (
-      <View style={layout}>
-        <CreatePanel
-          intent={creating}
-          hosts={hosts}
-          scopes={c.hostScopes}
-          ws={ws}
-          agents={agents}
-          nav={nav}
-          close={() => create(undefined)}
-        />
-      </View>
+      <Monograms.Provider value={marks}>
+        <View style={layout}>
+          <CreatePanel
+            intent={creating}
+            projects={root.children}
+            hosts={hosts}
+            scopes={c.hostScopes}
+            ws={ws}
+            agents={agents}
+            nav={nav}
+            close={() => create(undefined)}
+          />
+        </View>
+      </Monograms.Provider>
     );
   const projectSettings = tab === "项目" && (
     <ProjectSettings
@@ -579,18 +600,13 @@ export function Directory({
   // A phone on its side has room for little more than the list, so there the
   // button and the hosts' nameplates scroll away with it.
   const shallow = windowHeight < 480;
-  const startable =
-    root.children.length > 0 || scratchHosts(hosts, c.hostScopes).length > 0;
-  const quickCreate = startable && !manual && !edit && (
+  const quickCreate = launch && !manual && !edit && (
     <QuickCreate
-      workspace={startHere}
-      machine={
-        hosts.length > 1
-          ? hosts.find((host) => host.serverId === startHere?.ref.hostId)
-          : undefined
-      }
-      start={(workspace) => begin({ workspace, name: folderTitle(workspace) })}
-      choose={() => begin({ projects: root.children })}
+      name={placeName(launch, root.children)}
+      machine={hosts.find((host) => host.serverId === placeHost(launch))}
+      single={hosts.length < 2}
+      start={() => begin({ place: launch })}
+      choose={() => begin({ from: launch })}
     />
   );
   const latest = unread.latest;

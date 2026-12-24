@@ -11,6 +11,7 @@ const { outputFiles } = await build({
       "project-order",
       "creation",
       "zones",
+      "places",
     ]
       .map((name) => 'export * from "./client/' + name + '";')
       .join("\n"),
@@ -33,6 +34,10 @@ const {
   dragGroups,
   selectedWorkspaceKey,
   tasks,
+  placeZones,
+  filterZones,
+  placeName,
+  defaultPlace,
   resolveWorkspace,
   projectLocations,
   selectableModels,
@@ -914,4 +919,72 @@ test("面板内新建工作区：名称由人填写，分支名合规，首条�
     undefined,
   );
   assert.equal(createdWorkspace(ws, lab, "b"), undefined);
+});
+
+test("选位置按主机和项目分组，跳过离线主机，搜索只留匹配的工作区", () => {
+  const view = fleetView(hosts, ws, agents, config);
+  const available = (item) => resolveWorkspace(item, hosts, ws, []);
+  const zones = placeZones(hosts, [], view.root.children, available);
+  const names = (list) =>
+    list.map(({ machine, projects }) => [
+      machine.serverId,
+      projects.map(({ name, items }) => [
+        name,
+        items.map(({ workspace }) => workspace.ref.id),
+      ]),
+    ]);
+  assert.deepEqual(Object.fromEntries(names(zones)), {
+    [dev]: [["Alpha", ["a", "b"]]],
+    [lab]: [
+      ["Alpha", ["a"]],
+      ["Beta", ["c"]],
+    ],
+  });
+  // Two workspaces with one name are told apart by their short ids.
+  const alpha = zones.find(({ machine }) => machine.serverId === dev);
+  const ids = alpha.projects[0].items.map(({ id }) => id);
+  assert.equal(new Set(ids).size, 2);
+  assert.ok(ids.every(Boolean));
+  assert.equal(alpha.projects[0].location.ref.hostId, dev);
+  assert.deepEqual(names(filterZones(zones, " beta ")), [
+    [lab, [["Beta", ["c"]]]],
+  ]);
+  assert.deepEqual(filterZones(zones, "没有"), []);
+  assert.equal(filterZones(zones, "  "), zones);
+  // Only the hosts in view are offered.
+  const [only, ...rest] = placeZones(hosts, [lab], view.root.children, (item) =>
+    resolveWorkspace(item, hosts, ws, [lab]),
+  );
+  assert.equal(only.machine.serverId, lab);
+  assert.equal(rest.length, 0);
+});
+
+test("新建按钮先留在上次的工作区，再取最近用过的，都没有时在当前主机从头开始", () => {
+  const timed = agents.map((item, index) => ({
+    ...item,
+    lastActivityAt: new Date(Date.UTC(2026, 0, 1, index)).toISOString(),
+  }));
+  const pick = (previous, workspaces = ws) => {
+    const { root } = fleetView(hosts, workspaces, timed, config);
+    return defaultPlace(previous, root.children, hosts, [], lab, (item) =>
+      resolveWorkspace(item, hosts, workspaces, []),
+    );
+  };
+  // The latest one sits on a host that is away, or is not a project's.
+  assert.equal(pick().workspace.ref.key, ref(lab, "c").key);
+  assert.equal(pick(ref(dev, "a").key).workspace.ref.key, ref(dev, "a").key);
+  assert.equal(
+    pick(ref(offline, "a").key).workspace.ref.key,
+    ref(lab, "c").key,
+  );
+  assert.deepEqual(pick(undefined, []), { scratch: lab });
+  const { root } = fleetView(hosts, ws, timed, config);
+  assert.deepEqual(placeName({ workspace: ws[4] }, root.children), {
+    title: "Beta",
+    detail: "同名工作区",
+  });
+  assert.deepEqual(placeName({ scratch: lab }, root.children), {
+    title: "从头开始",
+    detail: "",
+  });
 });
