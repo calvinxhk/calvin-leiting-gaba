@@ -6,6 +6,7 @@ import {
   sortChildren,
   tasks,
   type Config,
+  type Host,
   type NodeRow,
   type W,
 } from "./model";
@@ -31,6 +32,19 @@ export type SidebarLine = {
   group?: string;
   // The host section a row sits in when the sidebar leads with hosts.
   section?: string;
+  // The only workspace of a project, which shares the project's row.
+  home?: W;
+  // Where this row remembers whether it is folded, when not under its key.
+  store?: string;
+  // Pressing the row opens its workspace. A button at the end lists sessions.
+  opens?: boolean;
+  // A session shown while its siblings are folded, because it needs an answer.
+  signal?: boolean;
+  // A row that stands for several projects: the idle ones of a list, or all
+  // that a folded host holds.
+  marks?: "idle" | "dock";
+  // The last row of its host's zone.
+  tail?: boolean;
 };
 
 export function selectedProject(projects: NodeRow[], selection: Selection) {
@@ -164,89 +178,206 @@ export function narrowRoot(
   );
 }
 
-// `narrowed` is set while a status tab is active. Projects keep the folds
-// they have in the full list, so changing tabs never reopens them.
+// Projects without a session have nothing going on. They keep to one row at
+// the end of the list, so the ones in use stay together.
+export function splitIdle(root: NodeRow) {
+  const active = root.children.filter((project) => project.total > 0);
+  const idle = root.children.filter((project) => !project.total);
+  // A shelf for one project would take the same room as the project.
+  return idle.length < 2
+    ? { active: [...active, ...idle], idle: [] }
+    : { active, idle };
+}
+
+export type RowOptions = {
+  opened?: ReadonlySet<string>;
+  // Set while a status tab is active. The list then holds the matching
+  // sessions themselves.
+  narrowed?: boolean;
+  // Rearranging or tuning rows needs every project in reach.
+  whole?: boolean;
+};
+
+const sessionsKey = (workspace: W) => "s:" + workspace.ref.key;
+
+// Work happens in workspaces, so those are the rows. Sessions are the tabs
+// Paseo opens beside the list: they stay folded under their workspace, apart
+// from the ones waiting for the user. A project with one workspace shares
+// its row, and one with several becomes a heading.
 export function sidebarRows(
   root: NodeRow,
   config: Config,
   selection: Selection,
-  opened?: ReadonlySet<string>,
-  narrowed = false,
+  options: RowOptions = {},
 ): SidebarLine[] {
+  if (options.narrowed || config.workspaceView === "flat")
+    return sessionRows(root, config, selection, options);
+  const { opened, whole } = options;
   const currentProject = selectedProject(root.children, selection);
   const activeWorkspace = selectedWorkspaceKey(currentProject, selection);
   const output: SidebarLine[] = [];
+
+  function appendProject(project: NodeRow, parent: NodeRow, index: number) {
+    const selected = project === currentProject;
+    const sessions = tasks(project);
+    const container = {
+      ...project,
+      key: "sessions:" + project.key,
+      children: sessions,
+    };
+    sortChildren(container, config);
+    // The row of one workspace, and the sessions that belong under it.
+    function appendWorkspace(
+      line: Pick<SidebarLine, "n" | "parent" | "index" | "showHost" | "home">,
+      workspace: W,
+      children: NodeRow[],
+      nested: boolean,
+    ) {
+      const store = sessionsKey(workspace);
+      // A session started from scratch has a workspace nobody named, so its
+      // own title is what tells it apart.
+      const folded =
+        !children.length || (config.fold[store] ?? workspace.project !== null);
+      const shown = folded ? children.filter(({ need }) => need > 0) : children;
+      const active = selected && "w:" + workspace.ref.key === activeWorkspace;
+      const session = active
+        ? shown.find(({ a }) => a?.ref.key === selection.agentKey)
+        : undefined;
+      output.push({
+        ...line,
+        folded,
+        store,
+        opens: !workspace.pending,
+        current: active && !session,
+      });
+      const siblings = { ...container, children: shown };
+      shown.forEach((child, childIndex) =>
+        output.push({
+          n: child,
+          parent: siblings,
+          index: childIndex,
+          folded: false,
+          current: child === session,
+          showHost: false,
+          nested,
+          group: line.n.key,
+          signal: folded,
+        }),
+      );
+    }
+    const workspaces = projectWorkspaces(project);
+    if (workspaces.length === 1) {
+      const [home] = workspaces;
+      return appendWorkspace(
+        { n: project, parent, index, showHost: false, home },
+        home,
+        container.children,
+        false,
+      );
+    }
+    const folded =
+      !opened?.has(project.key) && (config.fold[project.key] ?? false);
+    output.push({
+      n: project,
+      parent,
+      index,
+      folded,
+      current: selected && (folded || !activeWorkspace),
+      showHost: false,
+    });
+    if (folded) return;
+    const list = branches(project, container.children, config);
+    list.children.forEach((workspace, workspaceIndex) =>
+      appendWorkspace(
+        {
+          n: workspace,
+          parent: list,
+          index: workspaceIndex,
+          showHost: project.children.length > 1,
+        },
+        workspace.w!,
+        workspace.children,
+        true,
+      ),
+    );
+  }
+
+  const { active, idle } = whole
+    ? { active: root.children, idle: [] }
+    : splitIdle(root);
+  const main = { ...root, children: active };
+  active.forEach((project, index) => appendProject(project, main, index));
+  if (idle.length) {
+    const shelf = branchRow("idle:" + root.key, "空闲项目", "product", idle);
+    // With nothing in use, the idle projects are the list.
+    const folded = config.fold[shelf.key] ?? active.length > 0;
+    output.push({
+      n: shelf,
+      parent: main,
+      index: active.length,
+      folded,
+      current: false,
+      showHost: false,
+      marks: "idle",
+    });
+    // The project on screen keeps its row, in the place it has when open.
+    idle.forEach((project, index) => {
+      if (!folded || project === currentProject)
+        appendProject(project, shelf, index);
+    });
+  }
+  return output;
+}
+
+// Projects with their sessions directly inside: the results of a status tab,
+// and the flat layout. A tab is opened to see its sessions, so its projects
+// start open and all tabs share the folds made in them.
+function sessionRows(
+  root: NodeRow,
+  config: Config,
+  selection: Selection,
+  { opened, narrowed = false }: RowOptions,
+): SidebarLine[] {
+  const currentProject = selectedProject(root.children, selection);
+  const output: SidebarLine[] = [];
+  const results = narrowed && config.workspaceView === "auto";
   root.children.forEach((project, index) => {
     const selected = project === currentProject;
     const expanded = opened?.has(project.key) ?? selected;
-    // Triage wants the sessions themselves, so results skip the workspace
-    // level and sit directly under their project.
-    const grouped =
-      !narrowed &&
-      config.workspaceView === "auto" &&
-      workspaceCount(project) > 1;
+    const store = results ? "t:" + project.key : project.key;
     const folded =
-      (!project.total && !grouped) ||
-      (!expanded && (config.fold[project.key] ?? true));
+      !project.total || (!expanded && (config.fold[store] ?? !results));
     const sessions = folded ? [] : tasks(project);
     const currentSession =
       selected && selection.agentKey
         ? sessions.find((child) => child.a?.ref.key === selection.agentKey)
         : undefined;
-    const line = {
+    output.push({
       n: project,
       parent: root,
       index,
       folded,
+      store,
       current: selected && !currentSession,
       showHost: false,
-    };
-    output.push(line);
-    if (folded) return;
+    });
     const parent = {
       ...project,
       key: "sessions:" + project.key,
       children: sessions,
     };
     sortChildren(parent, config);
-    function appendSessions(
-      children: NodeRow[],
-      nested: boolean,
-      group?: string,
-    ) {
-      const container = { ...parent, children };
-      children.forEach((session, sessionIndex) =>
-        output.push({
-          n: session,
-          parent: container,
-          index: sessionIndex,
-          folded: false,
-          current: session === currentSession,
-          showHost: !nested && project.children.length > 1,
-          nested,
-          group,
-        }),
-      );
-    }
-    if (!grouped) return appendSessions(sessions, false);
-    const workspaceParent = branches(project, sessions, config);
-    workspaceParent.children.forEach((workspace, workspaceIndex) => {
-      const active = selected && workspace.key === activeWorkspace;
-      const collapsed =
-        !workspace.total ||
-        (!(opened?.has(workspace.key) ?? active) &&
-          (config.fold[workspace.key] ?? false));
-      if (active) line.current = false;
+    parent.children.forEach((session, sessionIndex) =>
       output.push({
-        n: workspace,
-        parent: workspaceParent,
-        index: workspaceIndex,
-        folded: collapsed,
-        current: active && (!currentSession || collapsed),
+        n: session,
+        parent,
+        index: sessionIndex,
+        folded: false,
+        current: session === currentSession,
         showHost: project.children.length > 1,
-      });
-      if (!collapsed) appendSessions(workspace.children, true, workspace.key);
-    });
+        nested: false,
+      }),
+    );
   });
   return output;
 }
@@ -258,55 +389,67 @@ export function hostSidebarRows(
   root: NodeRow,
   config: Config,
   selection: Selection,
-  hostOrder: readonly string[],
-  opened?: ReadonlySet<string>,
-  narrowed = false,
+  // The machines in view, in display order.
+  hosts: readonly Host[],
+  options: RowOptions = {},
 ): SidebarLine[] {
   const sections = new Map<string, NodeRow[]>();
-  const machines = new Map<string, NodeRow>();
   for (const project of root.children)
     for (const machine of project.children) {
       if (!machine.h) continue;
       const id = machine.h.serverId;
-      machines.set(id, machine);
       const projects = sections.get(id) ?? [];
       projects.push(branchRow(project.key, project.name, "product", [machine]));
       sections.set(id, projects);
     }
-  const rank = (id: string) => {
-    const index = hostOrder.indexOf(id);
-    return index < 0 ? hostOrder.length : index;
-  };
-  const ids = [...sections.keys()].sort((a, b) => rank(a) - rank(b));
+  if (!sections.size) return [];
   const output: SidebarLine[] = [];
-  ids.forEach((id, index) => {
-    const projects = sections.get(id)!;
-    const head = branchRow(
-      "host:" + id,
-      machines.get(id)!.name,
-      "host",
-      projects,
-    );
-    head.h = machines.get(id)!.h;
-    const folded = config.fold[head.key] ?? false;
+  let index = 0;
+  // A machine that is away or empty keeps its plate, below the ones with
+  // work on them. A tab only holds results, so it leaves them out.
+  const busy = hosts.filter((host) => sections.has(host.serverId));
+  const rest = hosts.filter((host) => !sections.has(host.serverId));
+  for (const host of options.narrowed ? busy : [...busy, ...rest]) {
+    const id = host.serverId;
+    const projects = sections.get(id) ?? [];
+    const head = branchRow("host:" + id, host.label, "host", projects);
+    head.h = host;
+    const folded = !projects.length || (config.fold[head.key] ?? false);
+    const from = output.length;
     output.push({
       n: head,
       parent: root,
-      index,
+      index: index++,
       folded,
       current: false,
       showHost: false,
       section: id,
     });
-    if (folded) return;
-    const sub = branchRow(root.key, root.name, root.level, projects);
-    for (const line of sidebarRows(sub, config, selection, opened, narrowed))
-      output.push({
-        ...line,
-        section: id,
-        // Drag groups are per host, though the order is saved per project.
-        group: id + "|" + (line.group ?? line.parent.key),
-      });
-  });
+    if (folded) {
+      const { active, idle } = splitIdle(head);
+      const docked = active.length ? active : idle;
+      if (docked.length)
+        output.push({
+          n: branchRow("dock:" + id, head.name, "host", docked),
+          parent: root,
+          index: 0,
+          folded,
+          current: false,
+          showHost: false,
+          section: id,
+          marks: "dock",
+        });
+    } else {
+      const sub = branchRow(id, root.name, root.level, projects);
+      for (const line of sidebarRows(sub, config, selection, options))
+        output.push({
+          ...line,
+          section: id,
+          // Drag groups are per host, though the order is saved per project.
+          group: id + "|" + (line.group ?? line.parent.key),
+        });
+    }
+    if (output.length > from) output[output.length - 1].tail = true;
+  }
   return output;
 }

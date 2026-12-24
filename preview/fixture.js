@@ -171,80 +171,119 @@ const fleetScenario = new URLSearchParams(globalThis.location?.search).get(
 );
 // ?fleet=small mirrors a light day: four machines, a handful of sessions and
 // sibling repositories that share a leading word.
-if (fleetScenario === "small") {
+// ?fleet=zones has two machines whose workspaces carry names of their own,
+// and more projects at rest than in use.
+const codex = ["Codex", "gpt-6.3-astra"];
+const claude = ["Claude", "claude-opus-5-5"];
+const zones = [
+  ["nova-companion", "laptop", "多音字校对", ...claude, "finished", 6, "1.1.0"],
+  ["nova-port", "laptop", "侧栏区域设计", ...claude, "running", 1, "视图优化"],
+  ["个人笔记", "laptop", "重置音色", ...codex, "finished", 740, "起号"],
+  ["nova-course", "laptop", null, , , , , "main"],
+  ["nova-course-studio", "laptop", null, , , , , "课程样例"],
+  ["nova-user", "laptop", null, , , , , "登录测试"],
+  ["周报", "laptop", null, , , , , "main"],
+  [
+    "nova-companion",
+    "mini",
+    "应用商店回归检查",
+    ...codex,
+    "question",
+    12,
+    "1.0.9",
+  ],
+  ["nova-companion", "mini", "崩溃日志归类", ...codex, "running", 2, "1.0.9"],
+  ["nova-companion", "mini", "新引导页", ...claude, "finished", 55, "2.0"],
+];
+if (fleetScenario === "small" || fleetScenario === "zones") {
   hosts = ["工作笔记本", "构建机", "Mac mini", "测试机"].map((label, i) => ({
     serverId: ["laptop", "linux", "mini", "test"][i],
     label,
     status: "online",
   }));
-  const plan = [
-    [
-      "nova-course-studio",
-      "laptop",
-      "课程素材整理",
-      "Codex",
-      "gpt-6.3-astra",
-      "finished",
-      24,
-    ],
-    [
-      "nova-companion",
-      "laptop",
-      "侧栏视觉优化",
-      "Claude",
-      "claude-opus-5-5",
-      "finished",
-      4,
-    ],
-    [
-      "nova-companion",
-      "laptop",
-      "看一下 PR 进度并评审",
-      "Codex",
-      "gpt-6.3-astra",
-      "running",
-      1,
-    ],
-    [
-      "nova-companion",
-      "mini",
-      "调研新版本能力，看看哪些能用上",
-      "Claude",
-      "claude-opus-5-5",
-      "running",
-      1,
-    ],
-    [
-      "nova-companion-windows",
-      "linux",
-      "对齐 Windows 端设置页",
-      "Codex",
-      "gpt-6.3-astra",
-      "running",
-      2,
-    ],
-    [
-      "个人笔记",
-      "laptop",
-      "帮我写一段一分钟的自我介绍视频脚本，先给结构",
-      "Codex",
-      "gpt-6.3-astra",
-      "question",
-      5,
-    ],
-    ["周报", "laptop", null],
-  ];
+  if (fleetScenario === "zones")
+    hosts = [
+      { serverId: "laptop", label: "工作 MacBook Pro", status: "online" },
+      { serverId: "mini", label: "工作室 Mac mini", status: "online" },
+    ];
+  const plan =
+    fleetScenario === "zones"
+      ? zones
+      : [
+          [
+            "nova-course-studio",
+            "laptop",
+            "课程素材整理",
+            "Codex",
+            "gpt-6.3-astra",
+            "finished",
+            24,
+          ],
+          [
+            "nova-companion",
+            "laptop",
+            "侧栏视觉优化",
+            "Claude",
+            "claude-opus-5-5",
+            "finished",
+            4,
+          ],
+          [
+            "nova-companion",
+            "laptop",
+            "看一下 PR 进度并评审",
+            "Codex",
+            "gpt-6.3-astra",
+            "running",
+            1,
+          ],
+          [
+            "nova-companion",
+            "mini",
+            "调研新版本能力，看看哪些能用上",
+            "Claude",
+            "claude-opus-5-5",
+            "running",
+            1,
+          ],
+          [
+            "nova-companion-windows",
+            "linux",
+            "对齐 Windows 端设置页",
+            "Codex",
+            "gpt-6.3-astra",
+            "running",
+            2,
+          ],
+          [
+            "个人笔记",
+            "laptop",
+            "帮我写一段一分钟的自我介绍视频脚本，先给结构",
+            "Codex",
+            "gpt-6.3-astra",
+            "question",
+            5,
+          ],
+          ["周报", "laptop", null],
+        ];
   ws = [];
   agents = [];
   plan.forEach(
-    ([project, hostId, title, provider, model, state, minutes], index) => {
+    (
+      [project, hostId, title, provider, model, state, minutes, name],
+      index,
+    ) => {
       const directory = "/Projects/" + project;
-      const workspace = ref("workspace", hostId, "small-" + project);
+      const workspace = ref(
+        "workspace",
+        hostId,
+        "small-" + project + (name ? "-" + name : ""),
+      );
       if (!ws.some((item) => item.ref.key === workspace.key))
         ws.push({
           ref: workspace,
           project: ref("project", hostId, "small-" + project),
-          title: null,
+          title: name ?? null,
           projectDisplayName: project,
           name: project,
           directory,

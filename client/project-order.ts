@@ -112,7 +112,7 @@ export function dragGroups(root: NodeRow | undefined, lines: SidebarLine[]) {
   const sessions = new Map<string, DragGroup>();
   for (const line of lines) {
     const siblings = line.parent.children;
-    if (!line.n.a || siblings.length < 2) continue;
+    if (!line.n.a || line.signal || siblings.length < 2) continue;
     const id = line.group ?? line.parent.key;
     let group = sessions.get(id);
     if (!group) {

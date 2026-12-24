@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
+import { openProjects } from "./open-projects.mjs";
 
 const preview = new URL("../dist/demo.html", import.meta.url).href;
 const button = (root, name) =>
@@ -16,14 +17,7 @@ async function open(step, engine, options) {
   page.setDefaultTimeout(4000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  // Every project starts open, as if the user had unfolded it.
-  await page.addInitScript(() => {
-    if (localStorage.getItem("calvin-demo")) return;
-    const names = ["Nebula", "Atlas", "Aurora", "星桥", "设计系统", "数据平台"];
-    const fold = names.map((name) => [JSON.stringify([name]), false]);
-    const saved = { fold: Object.fromEntries(fold) };
-    localStorage.setItem("calvin-demo", JSON.stringify(saved));
-  });
+  await openProjects(page, { groupBy: "project" });
   await page.goto(preview);
   return { page, errors, sidebar: page.locator("aside") };
 }

@@ -49,9 +49,12 @@ export function panelPalette(colors: Palette) {
   const ink = rgb(colors.foreground);
   const paper = rgb(colors.surface0);
   const accent = rgb(colors.accent);
-  const selection =
-    paper && accent ? hex(mix(paper, accent, 0.095)) : colors.surface2;
   const dark = paper ? luminance(paper) < 0.3 : true;
+  // The row in use has to stand out from raised cards as well as the paper.
+  const selection =
+    paper && accent
+      ? hex(mix(paper, accent, dark ? 0.17 : 0.095))
+      : colors.surface2;
   // Only a normalised opaque colour may be embedded in an illustration.
   const backgrounds = [
     colors.surface0,

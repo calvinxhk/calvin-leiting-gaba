@@ -150,7 +150,7 @@ export function carryProject(
       const end = at + head.length;
       if (
         (at === 0 ||
-          (at > 0 && /^(sessions|workspaces):$/.test(key.slice(0, at)))) &&
+          (at > 0 && /^(sessions|workspaces|t):$/.test(key.slice(0, at)))) &&
         (key[end] === "]" || key[end] === ",")
       )
         return (

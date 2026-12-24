@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
-import { openProjects } from "./open-projects.mjs";
+import { openOne, openProjects, seed } from "./open-projects.mjs";
 
 // Only the bundled offline fixture is used. Changes to workspaces and
 // sessions are scoped to a fresh browser context, never to a paired host.
@@ -13,7 +13,8 @@ const radio = (root, name) => root.getByRole("radio", { name, exact: true });
 
 async function checkTarget(locator) {
   const box = await locator.boundingBox();
-  assert.ok(box && box.width >= 44 && box.height >= 44, String(locator));
+  // Scrolled rows can measure a rounding error short of their size.
+  assert.ok(box && box.width >= 43.99 && box.height >= 43.99, String(locator));
 }
 
 async function tapMark(page, label) {
@@ -247,6 +248,7 @@ for (const engine of [webkit, chromium]) {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         page.setDefaultTimeout(5000);
+        await openProjects(page, { groupBy: "project" });
         await page.goto(preview);
         if (width !== 430) await tap(page, "切换主题");
         await checkTower(page);
@@ -325,6 +327,7 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
   });
   page.setDefaultTimeout(4000);
   const input = await page.context().newCDPSession(page);
+  await openProjects(page, { groupBy: "project" });
   await page.goto(preview);
   await tap(page, "侧边栏");
   for (const [label, title] of [
@@ -815,13 +818,13 @@ for (const engine of [chromium, webkit]) {
         if (!phone) await button(aside, new RegExp("^会话 " + name)).hover();
         await use(button(aside, "更多操作 " + name));
       };
+      await openProjects(page);
       await page.goto(preview + "?fleet=small&services=1&silent=1");
       await towerTotals(page, { running: 3, waiting: 1, total: 6 });
       if (phone) {
         await use(button(page, "切换主题"));
         await side();
       }
-      await use(button(aside, /^项目 nova-companion /));
       await more("演示站点预览");
       await use(button(panel, /^等待此作业完成/));
       await tab("航行中 4").waitFor();
@@ -1099,6 +1102,10 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   const desk = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
+  await seed(desk, {
+    groupBy: "project",
+    fold: openOne("linux", "folder4"),
+  });
   await desk.goto(preview);
   await button(desk, "侧边栏").click();
   assert.deepEqual((await handles(desk)).slice(1, 4), workspace);
@@ -1136,6 +1143,10 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   });
   phone.setDefaultTimeout(4000);
   const input = await phone.context().newCDPSession(phone);
+  await seed(phone, {
+    groupBy: "project",
+    fold: openOne("linux", "folder4"),
+  });
   await phone.goto(preview);
   await tap(phone, "侧边栏");
   assert.deepEqual((await handles(phone)).slice(1, 4), workspace);
@@ -1168,6 +1179,10 @@ for (const engine of [chromium, webkit]) {
         viewport: { width: 1400, height: 1200 },
       });
       page.setDefaultTimeout(4000);
+      await seed(page, {
+        groupBy: "project",
+        fold: openOne("linux", "folder4"),
+      });
       await page.goto(preview);
       await button(page, "侧边栏").click();
       const aside = page.locator("aside");
@@ -1200,6 +1215,7 @@ test("项目设置按主机打开 Paseo 的项目页，手机在项目菜单中�
     viewport: { width: 1400, height: 900 },
   });
   page.setDefaultTimeout(4000);
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await button(page, "侧边栏").click();
   const aside = page.locator("aside");
@@ -1250,6 +1266,7 @@ test("项目设置按主机打开 Paseo 的项目页，手机在项目菜单中�
   });
   phone.setDefaultTimeout(4000);
   const input = await phone.context().newCDPSession(phone);
+  await seed(phone, { groupBy: "project" });
   await phone.goto(preview);
   await tap(phone, "侧边栏");
   const row = button(phone.locator("aside"), /^项目 Nebula /);
@@ -1437,6 +1454,7 @@ test("从头开始：不选项目直接新建会话，可换主机，归在无�
     viewport: { width: 1400, height: 900 },
   });
   page.setDefaultTimeout(4000);
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await button(page, "侧边栏").click();
   const aside = page.locator("aside");
@@ -1459,7 +1477,10 @@ test("从头开始：不选项目直接新建会话，可换主机，归在无�
   );
   await button(aside, "创建并发送").click();
   await page.locator("#target").getByText(/demo-/).waitFor();
-  const group = button(aside, /^项目 无项目/);
+  // Folding the projects brings the end of the list onto the screen.
+  for (const name of ["设计系统", "数据平台", "Atlas", "Aurora", "Nebula"])
+    await button(aside, new RegExp("^(当前)?项目 " + name + " ")).click();
+  const group = button(aside, /^(当前)?项目 无项目/);
   await group.waitFor();
   await aside.getByText("随手查个问题").first().waitFor();
   // Its own + starts another one the same way.
@@ -1580,6 +1601,7 @@ test("手机竖屏和横屏可以完成新建工作区，触控目标足够大",
   });
   page.setDefaultTimeout(4000);
   const aside = page.locator("aside");
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await tap(page, "侧边栏");
   await tap(aside, "新建 · 设计系统");
@@ -1635,6 +1657,7 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
     await checkTarget(button(aside, label));
     await tap(aside, label);
   };
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await tap(page, "侧边栏");
   await open();
@@ -1682,6 +1705,7 @@ test("桌面项目行和工作区行只有新建与更多，菜单一次只开�
     viewport: { width: 1400, height: 900 },
   });
   page.setDefaultTimeout(4000);
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await button(page, "侧边栏").click();
   const aside = page.locator("aside");
@@ -1711,8 +1735,8 @@ test("桌面项目行和工作区行只有新建与更多，菜单一次只开�
   await more.focus();
   await page.keyboard.press("Enter");
   assert.equal(await more.getAttribute("aria-expanded"), "true");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
+  // The button that lists its sessions comes first, then the menu.
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await aside.getByPlaceholder("工作区名称").press("Escape");
   assert.equal(await more.getAttribute("aria-expanded"), "false");
@@ -1779,7 +1803,7 @@ test("塔台入口的待应答数跟随侧栏所选主机，塔台读数仍算�
   }
 });
 
-test("项目的展开与收起在状态标签、分组、主机范围和重新进入之间保持一致", async (step) => {
+test("平铺时，项目的展开与收起在状态标签、分组、主机范围和重新进入之间保持一致", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   for (const mobile of [false, true]) {
@@ -1791,6 +1815,7 @@ test("项目的展开与收起在状态标签、分组、主机范围和重新�
       hasTouch: mobile,
     });
     page.setDefaultTimeout(4000);
+    await seed(page, { groupBy: "project", workspaceView: "flat" });
     await page.goto(preview);
     await button(page, "侧边栏").click();
     const aside = page.locator("aside");
