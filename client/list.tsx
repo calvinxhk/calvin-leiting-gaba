@@ -5,7 +5,12 @@ import React, {
   useEffect,
   useRef,
 } from "react";
-import { View, FlatList, useWindowDimensions } from "react-native";
+import {
+  View,
+  FlatList,
+  useWindowDimensions,
+  type ViewStyle,
+} from "react-native";
 import {
   projectVisible,
   folderTitle,
@@ -37,6 +42,7 @@ import {
   sessionMatcher,
   sidebarRows,
   hostSidebarRows,
+  splitIdle,
   type Selection,
 } from "./sidebar";
 import type { Focus } from "./stages";
@@ -56,7 +62,7 @@ import { resolveWorkspace, scratchHosts } from "./creation";
 import { Button, T, row, useColors, useSizes, Panel } from "./ui";
 import { type Tab, Settings } from "./settings";
 import { TouchSheet } from "./touch-sheet";
-import { HostSection } from "./host-section";
+import { Dock, HostPlate, IdleShelf, ZoneRow, plateHeight } from "./zone";
 import { ViewMenu } from "./view-menu";
 export type Nav = Selection & {
   newWorkspace?: (project: NonNullable<W["project"]>) => void;
@@ -229,49 +235,61 @@ export function Directory({
           }
         : intent,
     );
-  const lines = useMemo(
+  const hostFirst = c?.groupBy === "host" && hosts.length > 1;
+  const whole = manual || edit;
+  const lines = useMemo(() => {
+    if (!c || !listed) return [];
+    const selection =
+      outside || hiddenCurrent ? {} : { agentKey, workspaceKey };
+    const options = { opened, narrowed, whole };
+    return hostFirst
+      ? hostSidebarRows(
+          listed,
+          c,
+          selection,
+          hosts.filter((host) => inScope(c, host.serverId)),
+          options,
+        )
+      : sidebarRows(listed, c, selection, options);
+  }, [
+    listed,
+    c,
+    agentKey,
+    workspaceKey,
+    outside,
+    hiddenCurrent,
+    opened,
+    narrowed,
+    whole,
+    hostFirst,
+    hosts,
+  ]);
+  const plates = useMemo(
     () =>
-      c && listed
-        ? c.groupBy === "host"
-          ? hostSidebarRows(
-              listed,
-              c,
-              outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
-              hosts.map((host) => host.serverId),
-              opened,
-              narrowed,
-            )
-          : sidebarRows(
-              listed,
-              c,
-              outside || hiddenCurrent ? {} : { agentKey, workspaceKey },
-              opened,
-              narrowed,
-            )
-        : [],
-    [
-      listed,
-      c,
-      agentKey,
-      workspaceKey,
-      outside,
-      hiddenCurrent,
-      opened,
-      narrowed,
-      hosts,
-    ],
+      // The list counts its own header as the first child.
+      lines.flatMap(({ n }, index) =>
+        n.key.startsWith("host:") ? [index + 1] : [],
+      ),
+    [lines],
+  );
+  // Projects move among the ones in use. The idle ones wait on their shelf.
+  const movable = useMemo(
+    () =>
+      !root || whole || c?.workspaceView === "flat"
+        ? root
+        : { ...root, children: splitIdle(root).active },
+    [root, whole, c?.workspaceView],
   );
   // Projects repeat under each host, so only sessions move by hand there.
-  const hostFirst = c?.groupBy === "host";
   const groups = useMemo(
-    () => dragGroups(hostFirst ? undefined : root, lines),
-    [root, lines, hostFirst],
+    () => dragGroups(hostFirst ? undefined : movable, lines),
+    [movable, lines, hostFirst],
   );
   function drop(group: DragGroup, source: string, slot: number) {
-    if (!view || !c) return;
+    if (!view || !c || !movable) return;
     const next =
       group.level === "product"
-        ? reorderProject(c, view.all, view.root, source, slot)
+        ? reorderProject(c, view.all, movable, source, slot)
         : reorderSessions(c, group.store, group.keys, source, slot);
     if (next !== c) void save(next);
   }
@@ -358,6 +376,7 @@ export function Directory({
         config={c}
         save={(next) => void save(next)}
         hidden={hiddenCount}
+        several={hosts.length > 1}
         open={(next) => (next === "项目" ? manageProjects() : setTab(next))}
       />
     </View>
@@ -558,13 +577,18 @@ export function Directory({
     </>
   );
   // A phone on its side has room for little more than the list, so there the
-  // button scrolls away with it.
+  // button and the hosts' nameplates scroll away with it.
   const shallow = windowHeight < 480;
   const startable =
     root.children.length > 0 || scratchHosts(hosts, c.hostScopes).length > 0;
   const quickCreate = startable && !manual && !edit && (
     <QuickCreate
       workspace={startHere}
+      machine={
+        hosts.length > 1
+          ? hosts.find((host) => host.serverId === startHere?.ref.hostId)
+          : undefined
+      }
       start={(workspace) => begin({ workspace, name: folderTitle(workspace) })}
       choose={() => begin({ projects: root.children })}
     />
@@ -763,7 +787,7 @@ export function Directory({
             ListFooterComponent={
               <View style={{ paddingBottom: 12 }}>
                 {drag.hint?.group.id === root.key &&
-                  drag.hint.slot === root.children.length && (
+                  drag.hint.slot === movable?.children.length && (
                     <View
                       style={{
                         height: 2,
@@ -790,9 +814,18 @@ export function Directory({
                 )}
               </View>
             }
-            style={{ flex: 1 }}
+            // A browser that scrolls to a focused row stops it below the
+            // nameplate instead of under it.
+            style={
+              {
+                flex: 1,
+                scrollPaddingTop:
+                  hostFirst && !shallow ? plateHeight(sizes) + 4 : 0,
+              } as ViewStyle
+            }
             keyboardShouldPersistTaps="handled"
             data={lines}
+            stickyHeaderIndices={shallow ? [] : plates}
             keyExtractor={(l) => (l.section ? l.section + "|" : "") + l.n.key}
             ListHeaderComponent={header}
             ListEmptyComponent={
@@ -839,49 +872,79 @@ export function Directory({
                 </Empty>
               )
             }
-            renderItem={({ item, index }) =>
-              item.n.level === "host" ? (
-                <HostSection
-                  line={item}
-                  config={c}
-                  current={item.section === nav.currentHostId}
-                  saving={prefs.saving}
-                  save={save}
-                  triage={narrowed}
-                />
+            renderItem={({ item, index }) => {
+              const machine =
+                item.section &&
+                hosts.find((host) => host.serverId === item.section);
+              if (machine && item.n.key.startsWith("host:"))
+                return (
+                  <HostPlate
+                    line={item}
+                    machine={machine}
+                    config={c}
+                    current={item.section === nav.currentHostId}
+                    saving={prefs.saving}
+                    save={save}
+                  />
+                );
+              const content =
+                item.marks === "dock" ? (
+                  <Dock
+                    line={item}
+                    open={() =>
+                      void save({
+                        ...c,
+                        fold: { ...c.fold, ["host:" + item.section]: false },
+                      })
+                    }
+                  />
+                ) : item.marks ? (
+                  <IdleShelf
+                    line={item}
+                    config={c}
+                    saving={prefs.saving}
+                    save={save}
+                  />
+                ) : (
+                  <SidebarItem
+                    moveRow={(key, slot) => {
+                      const group = groups.get(key);
+                      if (group) drop(group, key, slot);
+                    }}
+                    line={item}
+                    afterGroup={!!lines[index - 1]?.n.a}
+                    config={c}
+                    nav={nav}
+                    hosts={hosts}
+                    saving={prefs.saving}
+                    save={save}
+                    edit={edit}
+                    manual={manual}
+                    picker={picker}
+                    pick={pick}
+                    target={target}
+                    choose={choose}
+                    create={begin}
+                    drag={drag}
+                    triage={narrowed}
+                    collapse={(key) =>
+                      setOpened((previous) => {
+                        if (!previous.has(key)) return previous;
+                        const next = new Set(previous);
+                        next.delete(key);
+                        return next;
+                      })
+                    }
+                  />
+                );
+              return machine ? (
+                <ZoneRow machine={machine} tail={!!item.tail}>
+                  {content}
+                </ZoneRow>
               ) : (
-                <SidebarItem
-                  moveRow={(key, slot) => {
-                    const group = groups.get(key);
-                    if (group) drop(group, key, slot);
-                  }}
-                  line={item}
-                  afterGroup={!!lines[index - 1]?.n.a}
-                  config={c}
-                  nav={nav}
-                  hosts={hosts}
-                  saving={prefs.saving}
-                  save={save}
-                  edit={edit}
-                  manual={manual}
-                  picker={picker}
-                  pick={pick}
-                  target={target}
-                  choose={choose}
-                  create={begin}
-                  drag={drag}
-                  triage={narrowed}
-                  collapse={(key) =>
-                    setOpened((previous) => {
-                      if (!previous.has(key)) return previous;
-                      const next = new Set(previous);
-                      next.delete(key);
-                      return next;
-                    })
-                  }
-                />
-              )
-            }
+                content
+              );
+            }}
           />
         </View>
       </View>

@@ -5,7 +5,13 @@ import { TouchSheet } from "./touch-sheet";
 import { ActionRow } from "./action-row";
 import type { CreationTarget } from "./create-panel";
 import { projectless, projectLocations } from "./creation";
-import { Entry, ProjectMark, Totals } from "./entry";
+import {
+  Entry,
+  ProjectMark,
+  SessionToggle,
+  Totals,
+  workspaceDetails,
+} from "./entry";
 import { FieldOptions } from "./field-options";
 import { Icon, Tool } from "./icons";
 import { InlineTitle, useInlineRename } from "./inline-title";
@@ -18,6 +24,7 @@ import {
   sessionLocation,
   type Config,
   type Host,
+  type W,
 } from "./model";
 import {
   carryProject,
@@ -87,7 +94,9 @@ export function SidebarItem({
   // Moves a project or session to before the sibling at `slot`.
   moveRow: (key: string, slot: number) => void;
 }) {
-  const { n, parent, index, folded, current, showHost, nested } = line;
+  const { n, parent, index, folded, current, showHost, nested, home, opens } =
+    line;
+  const store = line.store ?? n.key;
   const group = line.group ?? parent.key;
   const siblings = parent.children.length;
   const colors = useColors();
@@ -101,10 +110,14 @@ export function SidebarItem({
   const plain = !manual && !edit;
   // Under host sections a project repeats per host, so it keeps its place.
   const grip =
-    (project ? !line.section : !!agent) && siblings > 1 && plain && !triage;
+    (project ? !line.section && n.total > 0 : !!agent && !line.signal) &&
+    siblings > 1 &&
+    plain &&
+    !triage;
   const workspace = n.level === "folder" ? n.w : undefined;
   const expandable =
     !agent &&
+    !opens &&
     (n.total > 0 ||
       (project && c.workspaceView === "auto" && workspaceCount(n) > 1));
   // One menu is open at a time. A project repeats under each host section.
@@ -133,7 +146,7 @@ export function SidebarItem({
   const toggle = () => {
     if (saving) return;
     if (!folded && menuOpen) closeMenu();
-    void save({ ...c, fold: { ...c.fold, [n.key]: !folded } }).then((saved) => {
+    void save({ ...c, fold: { ...c.fold, [store]: !folded } }).then((saved) => {
       if (!saved || folded) return;
       collapse(n.key);
     });
@@ -145,11 +158,13 @@ export function SidebarItem({
   );
   const action = () => {
     if (agent) return nav.agent(agent);
+    if (opens) return nav.folder((home ?? workspace)!);
     if (!expandable) return workspace ? nav.folder(workspace) : toggleMenu();
     remember();
     toggle();
   };
   const touch = sizes.finger;
+  const [renamingHome, renameHome] = useState(false);
   const renamable =
     !touch && plain && !workspace?.pending && !(project && scratch);
   const original = agent
@@ -162,7 +177,7 @@ export function SidebarItem({
       return renameSession(agent.ref, agent.workspace.id, next, getPaseoClient);
     if (workspace) return renameWorkspace(workspace.ref, next, getPaseoClient);
     const { grouped, projects } = projectRename(projectWorkspaces(n), c);
-    const unfolded = { ...c, fold: { ...c.fold, [n.key]: folded } };
+    const unfolded = { ...c, fold: { ...c.fold, [store]: folded } };
     // The new name is a new row, so its settings have to be there first.
     if (!(await save(carryProject(unfolded, n.name, next, grouped))))
       throw Error("设置没有保存");
@@ -195,11 +210,55 @@ export function SidebarItem({
     if (triage) return;
     if (hasMenu) return toggleMenu;
   }
+  // The toggle at the end of the row carries the count itself.
+  // An open project leaves its counts to the workspaces under it.
+  const heading = project && c.workspaceView === "auto" && !triage && !opens;
+  const badges = opens
+    ? shown.filter((field) => field !== "会话数")
+    : heading && !folded
+      ? []
+      : shown;
+  // The workspace's own name, unless the project already says it.
+  function homeText(w: W) {
+    const name = folderTitle(w);
+    const extra = workspaceDetails(
+      w,
+      name,
+      c.rowFields["w:" + w.ref.key] ?? c.fields.folder,
+      c.collections[w.ref.key],
+    );
+    return [name !== n.name && name, extra].filter(Boolean).join(" · ");
+  }
   const entry = (covered = false, details?: () => void) => (
     <Entry
       n={n}
       folded={folded}
       expandable={expandable}
+      home={
+        home && {
+          name: folderTitle(home),
+          text: homeText(home),
+          rename:
+            !touch && plain && !home.pending
+              ? () => {
+                  closeMenu();
+                  renameHome(true);
+                }
+              : undefined,
+          editor:
+            (renamingHome && !touch && plain && (
+              <InlineTitle
+                label={"工作区名称 " + folderTitle(home)}
+                value={folderTitle(home)}
+                size={sizes.control}
+                limit={titleLimit}
+                save={(next) => renameWorkspace(home.ref, next, getPaseoClient)}
+                close={() => renameHome(false)}
+              />
+            )) ||
+            undefined,
+        }
+      }
       isActive={current}
       slot={agent && plain ? actionSlot(sizes) : 0}
       covered={covered}
@@ -208,7 +267,7 @@ export function SidebarItem({
       action={action}
       trailing={
         touch && !agent && plain ? (
-          <Totals node={n} shown={shown} plain={triage} />
+          <Totals node={n} shown={badges} plain={triage} />
         ) : undefined
       }
       onLongPress={holdAction(details)}
@@ -302,9 +361,7 @@ export function SidebarItem({
                 : 4,
           borderRadius: sizes.radius,
           // More room after an open group than between the rows inside one.
-          marginTop: agent || !index ? 0 : afterGroup ? 10 : project ? 4 : 2,
-          borderLeftWidth: touch ? 0 : 3,
-          borderLeftColor: current ? colors.accent : "transparent",
+          marginTop: agent || !index ? 0 : afterGroup ? 6 : project ? 4 : 2,
           backgroundColor: current
             ? colors.selection
             : lifted || (!agent && (hover || inside))
@@ -400,7 +457,16 @@ export function SidebarItem({
                       )}
                   </View>
                 )}
-                {!touch && <Totals node={n} shown={shown} plain={triage} />}
+                {!touch && <Totals node={n} shown={badges} plain={triage} />}
+                {opens && n.total > 0 && (
+                  <SessionToggle
+                    name={n.name}
+                    count={n.total}
+                    counted={shown.includes("会话数")}
+                    folded={folded}
+                    on={toggle}
+                  />
+                )}
               </>
             )}
           </View>

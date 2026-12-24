@@ -61,8 +61,7 @@ for (const [engine, width, height] of targets) {
         );
       }
       await hit(button(page, "侧边栏"));
-      await setGroup("按主机");
-      assert.equal((await config()).groupBy, "host");
+      // Hosts lead from the start when there are several.
       const head = sidebar.getByRole("button", { name: /^构建机 · \d+ 会话$/ });
       await head.waitFor();
       assert.equal(await head.getAttribute("aria-expanded"), "true");
@@ -82,6 +81,9 @@ for (const [engine, width, height] of targets) {
       await setGroup("按项目");
       assert.equal((await config()).groupBy, "project");
       await head.waitFor({ state: "detached" });
+      await setGroup("按主机");
+      assert.equal((await config()).groupBy, "host");
+      await head.waitFor();
       assert.deepEqual(errors, []);
     },
   );

@@ -4,7 +4,14 @@ import { build } from "esbuild";
 
 const { outputFiles } = await build({
   stdin: {
-    contents: ["model", "hosts", "sidebar", "project-order", "creation"]
+    contents: [
+      "model",
+      "hosts",
+      "sidebar",
+      "project-order",
+      "creation",
+      "zones",
+    ]
       .map((name) => 'export * from "./client/' + name + '";')
       .join("\n"),
     resolveDir: process.cwd(),
@@ -44,6 +51,9 @@ const {
   scratchHosts,
   insertionSlot,
   reorderProject,
+  guessIcon,
+  toneNames,
+  zonePaint,
 } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
@@ -85,6 +95,10 @@ const agents = ws.map((item) => ({
   status: "idle",
   cwd: item.directory,
 }));
+// Every workspace lists its sessions, as if the user had unfolded them.
+const unfolded = Object.fromEntries(
+  ws.map((item) => ["s:" + item.ref.key, false]),
+);
 const keys = (node) => node.children.map((project) => project.key);
 
 test("旧偏好默认显示全部主机，名称与后六位相同仍能区分，重复快照不重复计数", () => {
@@ -112,6 +126,87 @@ test("旧偏好默认显示全部主机，名称与后六位相同仍能区分�
     setHostProfile(assigned, lab, { alias: "", note: "", pinned: false }),
     old,
   );
+});
+
+test("主机颜色按 Paseo 的顺序分配，自选优先且不重复，机型由名称推断", () => {
+  const tones = (profiles) =>
+    hostDirectory(machines, profiles).map(({ serverId, tone }) => [
+      serverId,
+      tone,
+    ]);
+  const base = Object.fromEntries(tones());
+  assert.equal(base[dev], "violet");
+  assert.equal(base[lab], "plum");
+  // Another machine leaves the earlier ones as they were.
+  const grown = hostDirectory([...machines, { ...machines[0], serverId: "z" }]);
+  for (const { serverId, tone } of grown)
+    if (serverId !== "z") assert.equal(tone, base[serverId]);
+  const picked = setHostProfile(config, lab, {
+    alias: "",
+    note: "",
+    pinned: false,
+    color: "violet",
+    glyph: "server",
+  });
+  const next = Object.fromEntries(tones(picked.hostProfiles));
+  assert.equal(next[lab], "violet");
+  assert.equal(new Set(Object.values(next)).size, 3);
+  assert.equal(
+    hostDirectory(machines, picked.hostProfiles).find(
+      (host) => host.serverId === lab,
+    ).icon,
+    "server",
+  );
+  // A colour this version does not know falls back to the assigned one.
+  const saved = JSON.parse(JSON.stringify(picked));
+  saved.hostProfiles[lab].color = "neon";
+  assert.equal(schema.parse(saved).hostProfiles[lab].color, undefined);
+  assert.deepEqual(schema.parse(JSON.parse(JSON.stringify(picked))), picked);
+  for (const [name, icon] of [
+    ["工作 MacBook Pro", "laptop"],
+    ["Mac Mini", "box"],
+    ["构建机", "server"],
+    ["测试机", "host"],
+  ])
+    assert.equal(guessIcon(name), icon);
+});
+
+test("主机名牌的文字在深浅两套配色下都不低于 4.5:1", () => {
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((v) =>
+      v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4,
+    );
+    return r * 0.2126 + g * 0.7152 + b * 0.0722;
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const parse = (value) => {
+    const [h, s, l, a = 1] = value.match(/[\d.]+/g).map(Number);
+    const f = (n) => {
+      const k = (n + h / 30) % 12;
+      const c = (s / 100) * Math.min(l / 100, 1 - l / 100);
+      return l / 100 - c * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+    return { rgb: [f(0), f(8), f(4)], a };
+  };
+  const over = ({ rgb, a }, paper) =>
+    rgb.map((v, i) => v * a + paper[i] * (1 - a));
+  for (const tone of toneNames)
+    for (const dark of [false, true]) {
+      const paint = zonePaint(tone, dark);
+      const paper = dark ? [0x10, 0x1b, 0x29].map((v) => v / 255) : [1, 1, 1];
+      const solid = parse(paint.solid).rgb;
+      const soft = over({ rgb: [1, 1, 1], a: 0.88 }, solid);
+      const band = over(parse(paint.band), paper);
+      for (const [name, value] of [
+        ["实色名牌", ratio([1, 1, 1], solid)],
+        ["实色名牌的状态", ratio(soft, solid)],
+        ["浅色名牌", ratio(parse(paint.ink).rgb, band)],
+      ])
+        assert.ok(value >= 4.5, [tone, dark, name, value].join(" "));
+    }
 });
 
 test("主机切换同步收窄项目、会话与工作区，离线或被移除时不暗中切换", () => {
@@ -205,6 +300,7 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
   const grouped = {
     ...config,
     collections: Object.fromEntries(ws.map((item) => [item.ref.key, "合集"])),
+    fold: unfolded,
   };
   const root = tree(hosts, ws, agents, grouped);
   const selected = { agentKey: agents[2].ref.key, workspaceKey: ws[1].ref.key };
@@ -220,22 +316,20 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
     ).size,
     2,
   );
-  assert.equal(lines.filter((line) => line.n.a).length, 3);
+  assert.equal(lines.filter((line) => line.n.a).length, 4);
   assert.equal(
     lines.find((line) => line.current).n.a.ref.key,
     agents[2].ref.key,
   );
   const project = root.children[0];
   const workspaceKey = selectedWorkspaceKey(project, selected);
-  const collapsed = { ...grouped, fold: { [workspaceKey]: true } };
-  const closed = sidebarRows(root, collapsed, selected, new Set([project.key]));
-  assert.equal(closed.find((line) => line.current).n.w.ref.key, ws[2].ref.key);
-  assert.equal(
-    sidebarRows(root, collapsed, selected, new Set()).find(
+  assert.equal(workspaceKey, "w:" + ws[2].ref.key);
+  const marked = (fold) =>
+    sidebarRows(root, { ...grouped, fold }, selected).find(
       (line) => line.current,
-    ).n.key,
-    project.key,
-  );
+    ).n;
+  assert.equal(marked({}).w.ref.key, ws[2].ref.key);
+  assert.equal(marked({ [project.key]: true }).key, project.key);
   const single = fleetView(hosts, ws, agents, {
     ...grouped,
     hostScopes: [lab],
@@ -249,15 +343,29 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
 });
 
 test("按主机分组：主机领头，同名项目在各主机下只含本机会话，折叠和拖放互不串门", () => {
-  const root = tree(hosts, ws, agents, config);
+  const open = { ...config, fold: unfolded };
+  const root = tree(hosts, ws, agents, open);
   const order = hosts.map((host) => host.serverId);
   const opened = new Set(root.children.map((project) => project.key));
-  const lines = hostSidebarRows(root, config, {}, order, opened);
+  const lines = hostSidebarRows(root, open, {}, hosts, { opened });
   const heads = lines.filter((line) => line.n.level === "host");
-  // Offline hosts carry nothing in the tree, so they get no section.
+  // An offline host carries nothing, so only its plate is left, at the end.
   assert.deepEqual(
     heads.map((line) => line.section),
-    order.filter((id) => id !== offline),
+    [...order.filter((id) => id !== offline), offline],
+  );
+  assert.equal(heads.at(-1).folded, true);
+  // A tab holds results only, so it leaves the empty plates out.
+  assert.equal(
+    hostSidebarRows(root, open, {}, hosts, { narrowed: true }).filter(
+      (line) => line.n.level === "host",
+    ).length,
+    2,
+  );
+  // Each zone closes with exactly one row.
+  assert.deepEqual(
+    lines.filter((line) => line.tail).map((line) => line.section),
+    heads.map((line) => line.section),
   );
   for (const line of lines)
     if (line.n.a) assert.equal(line.n.a.ref.hostId, line.section);
@@ -287,14 +395,19 @@ test("按主机分组：主机领头，同名项目在各主机下只含本机�
     );
   const folded = hostSidebarRows(
     root,
-    { ...config, fold: { ["host:" + dev]: true } },
+    { ...open, fold: { ...unfolded, ["host:" + dev]: true } },
     {},
-    order,
-    opened,
+    hosts,
+    { opened },
   );
   assert.deepEqual(
-    folded.filter((line) => line.section === dev).map((line) => line.n.level),
-    ["host"],
+    folded
+      .filter((line) => line.section === dev)
+      .map(({ n, marks }) => [n.key, marks, n.children.length]),
+    [
+      ["host:" + dev, undefined, 1],
+      ["dock:" + dev, "dock", 1],
+    ],
   );
   assert.equal(
     folded.filter((line) => line.section === lab).length,

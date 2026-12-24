@@ -42,7 +42,7 @@ async function launch(step, engine, width, height, query = "") {
       window.alerts.push(e.detail),
     );
   });
-  if (query.includes("fleet=small")) await openProjects(page);
+  await openProjects(page);
   await page.goto(preview + "?silent=1&" + query);
   const main = page.locator("main");
   const report = main.getByRole("region", { name: "GitHub 成果" });

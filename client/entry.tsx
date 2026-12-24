@@ -10,6 +10,7 @@ import {
   folderTitle,
   type NodeRow,
   type State,
+  type W,
 } from "./model";
 import { workspaceCount } from "./workspace-info";
 import { activity, elapsed, exactTime } from "./time";
@@ -78,26 +79,38 @@ export function compactField(field: string, value: string) {
   return value;
 }
 
+// What a workspace's row says after its name.
+export function workspaceDetails(
+  w: W,
+  name: string,
+  shown: string[],
+  collection?: string,
+) {
+  const information: Record<string, string | null | undefined> = {
+    // A default branch says nothing the workspace's name has not said.
+    分支:
+      w.branch &&
+      !/^(main|master)$/.test(w.branch) &&
+      name !== w.branch &&
+      !name.startsWith(w.branch + " · #")
+        ? w.branch
+        : null,
+    标签: w.labels.join("、"),
+    置顶: w.pinnedAt ? "已置顶" : null,
+    状态: w.indicatorLabel,
+    最近提问: activity(w.lastPromptAt),
+    原项目: w.projectDisplayName,
+    "工作区 ID": w.ref.id,
+  };
+  return [collection, ...shown.map((field) => information[field])]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function details(n: NodeRow, shown: string[]) {
   const a = n.a;
-  if (n.level === "folder" && n.w) {
-    const w = n.w;
-    const information: Record<string, string | null | undefined> = {
-      分支:
-        w.branch && n.name !== w.branch && !n.name.startsWith(w.branch + " · #")
-          ? w.branch
-          : null,
-      标签: w.labels.join("、"),
-      置顶: w.pinnedAt ? "已置顶" : null,
-      状态: w.indicatorLabel,
-      最近提问: activity(w.lastPromptAt),
-      原项目: w.projectDisplayName,
-      "工作区 ID": w.ref.id,
-    };
-    return [n.collection, ...shown.map((field) => information[field])]
-      .filter(Boolean)
-      .join(" · ");
-  }
+  if (n.level === "folder" && n.w)
+    return workspaceDetails(n.w, n.name, shown, n.collection);
   const value: Record<string, string | undefined | null> = {
     // A single host is named on the row itself; a count says nothing new.
     主机数: n.children.length > 1 ? n.children.length + " 台主机" : null,
@@ -272,6 +285,64 @@ export function ProjectMark({
   );
 }
 
+// Lists the sessions of a workspace whose row opens the workspace itself.
+export function SessionToggle({
+  name,
+  count,
+  counted,
+  folded,
+  on,
+}: {
+  name: string;
+  count: number;
+  // Off when the sidebar is set not to show session counts.
+  counted: boolean;
+  folded: boolean;
+  on: () => void;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const [hover, setHover] = useState(false);
+  const [focused, focus] = useState(false);
+  const label =
+    (folded ? "展开会话 · " : "收起会话 · ") + name + " · " + count + " 会话";
+  return (
+    <Pressable
+      ref={tooltip(label)}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: !folded }}
+      aria-expanded={!folded}
+      onPress={on}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      onFocus={() => focus(keyboardFocus())}
+      onBlur={() => focus(false)}
+      style={({ pressed }) => ({
+        ...row,
+        gap: 2,
+        justifyContent: "flex-end",
+        minWidth: sizes.finger ? sizes.hit : 34,
+        minHeight: sizes.finger ? sizes.hit : 26,
+        paddingHorizontal: 5,
+        borderRadius: sizes.radius,
+        borderWidth: 1,
+        borderColor: focused ? colors.accentText : "transparent",
+        cursor: "pointer",
+        backgroundColor: hover ? colors.selection : undefined,
+        opacity: pressed ? 0.6 : 1,
+      })}
+    >
+      {counted && (
+        <T tabular muted size={sizes.secondary}>
+          {count}
+        </T>
+      )}
+      <Icon name={folded ? "right" : "down"} color={colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
 // Waiting sessions first, in the warning colour; then the plain total.
 export function Totals({
   node,
@@ -362,6 +433,7 @@ export function Entry({
   trailing,
   rename,
   editor,
+  home,
 }: {
   n: NodeRow;
   host?: string;
@@ -384,6 +456,14 @@ export function Entry({
   rename?: () => void;
   // Takes the title's place while it is being renamed.
   editor?: React.ReactNode;
+  // The project's only workspace, named under the project on the same row.
+  home?: {
+    name: string;
+    text: string;
+    // Double-clicking the workspace's name renames that instead.
+    rename?: () => void;
+    editor?: React.ReactNode;
+  };
 }) {
   const colors = useColors();
   const sizes = useSizes();
@@ -392,6 +472,7 @@ export function Entry({
   // Touch browsers synthesize a click at release. Opening a sheet before
   // then can send the click to its backdrop or to an action under the finger.
   const held = useRef(false);
+  const aimed = useRef(false);
   const deferSheet = Platform.OS === "web" && !!onLongPress;
   const project = n.level === "product";
   const workspace = n.level === "folder";
@@ -422,6 +503,7 @@ export function Entry({
     levels[n.level] +
     " " +
     n.name +
+    (home && home.name !== n.name ? " · " + home.name : "") +
     (section && shown.includes("会话数") ? " " + n.total + " 会话" : "") +
     (host && !overview ? " · " + host : "") +
     (creator ? " · 创建者 " + creator : "") +
@@ -473,6 +555,8 @@ export function Entry({
     !!created ||
     (!!time && !timeBeside) ||
     captions.length > 0 ||
+    !!home?.text ||
+    !!home?.editor ||
     extraBeside;
   const frame = (pressed: boolean): ViewStyle => ({
     flexDirection: "row",
@@ -570,9 +654,23 @@ export function Entry({
               rowGap: 0,
               // Desktop rows must keep their height when hover actions appear.
               flexWrap: section && !sizes.finger ? "nowrap" : "wrap",
-              overflow: "hidden",
+              overflow: home?.editor ? "visible" : "hidden",
             }}
           >
+            {home?.editor ??
+              (!!home?.text && (
+                <View
+                  ref={tooltip(home.text)}
+                  onPointerDown={() => {
+                    aimed.current = true;
+                  }}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
+                  <T size={sizes.control} muted>
+                    {home.text}
+                  </T>
+                </View>
+              ))}
             {unread && (
               <T medium size={sizes.secondary} color={colors.accentText}>
                 未读
@@ -636,7 +734,7 @@ export function Entry({
         {agent && <ExtraFields session={n} shown={shown} />}
       </View>
       {trailing}
-      {sizes.finger && empty && !expands && (
+      {sizes.finger && empty && !expands && !home && (
         <Icon name="folder" color={colors.foregroundMuted} />
       )}
       {sizes.finger && expands && (
@@ -645,7 +743,8 @@ export function Entry({
     </>
   );
   // A field inside a button would press it with every space and Enter.
-  if (editor) return <View style={frame(false)}>{content}</View>;
+  if (editor || home?.editor)
+    return <View style={frame(false)}>{content}</View>;
   return (
     <Pressable
       ref={tooltip(label)}
@@ -656,9 +755,9 @@ export function Entry({
           ? folded
             ? "展开"
             : "折叠"
-          : empty
+          : empty && !home
             ? "查看工作区"
-            : workspace
+            : workspace || home
               ? "打开工作区"
               : undefined
       }
@@ -671,7 +770,11 @@ export function Entry({
       onHoverOut={() => setHover(false)}
       onFocus={() => focus(keyboardFocus())}
       onBlur={() => focus(false)}
-      onPress={(event) => press(event, action, rename)}
+      onPress={(event) => {
+        const wanted = aimed.current ? home?.rename : rename;
+        aimed.current = false;
+        press(event, action, wanted);
+      }}
       onLongPress={
         deferSheet
           ? () => {

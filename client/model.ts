@@ -6,6 +6,12 @@ import type { PluginHostSummary } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { predates, type Activity } from "./activity";
 import { serviceLabel } from "../shared/services";
+import {
+  machineIconNames,
+  toneNames,
+  type MachineIcon,
+  type ZoneTone,
+} from "./zones";
 
 export const states = {
   input: "待回答",
@@ -86,13 +92,22 @@ const layout = z.object({
         alias: z.string().default(""),
         note: z.string().default(""),
         pinned: z.boolean().default(false),
+        // Left out until the user picks one, so both follow the defaults.
+        color: z
+          .enum(toneNames as [ZoneTone, ...ZoneTone[]])
+          .optional()
+          .catch(undefined),
+        glyph: z
+          .enum(machineIconNames as [MachineIcon, ...MachineIcon[]])
+          .optional()
+          .catch(undefined),
       }),
     )
     .default({}),
   workspaceView: z.enum(["auto", "flat"]).default("auto"),
-  // The sidebar's outer level: projects with their hosts inside, or hosts
-  // with the projects they carry.
-  groupBy: z.enum(["project", "host"]).catch("project"),
+  // The sidebar's outer level: hosts with the projects they carry, or
+  // projects with their hosts inside. A single host needs no zone.
+  groupBy: z.enum(["project", "host"]).catch("host"),
   // These preferences follow the visible project group, across hosts.
   projectVisibility: z.record(z.string(), z.boolean()).default({}),
   hideEmptyProjects: z.boolean().default(false),

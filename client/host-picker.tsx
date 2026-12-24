@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
 import {
   connectionNames,
@@ -7,9 +7,29 @@ import {
   setHostProfile,
   type Machine,
 } from "./hosts";
-import { Icon, Tool } from "./icons";
+import { Icon, Tool, tooltip } from "./icons";
 import { visibleRoot, type Config, type NodeRow } from "./model";
-import { Button, Input, Panel, row, T, useColors, wrap, useSizes } from "./ui";
+import {
+  Button,
+  Input,
+  Panel,
+  row,
+  T,
+  useColors,
+  useSheetColors,
+  wrap,
+  useSizes,
+} from "./ui";
+import {
+  guessIcon,
+  machineIconNames,
+  machineIcons,
+  toneNames,
+  zonePaint,
+  zoneTones,
+  type MachineIcon,
+  type ZoneTone,
+} from "./zones";
 
 type Controls = {
   config: Config;
@@ -31,11 +51,19 @@ function EditMachine({
   const [alias, rename] = useState(machine.alias);
   const [note, annotate] = useState(machine.note);
   const [pinned, pin] = useState(machine.pinned);
+  const [color, paint] = useState(machine.color);
+  const [glyph, draw] = useState(machine.glyph);
   async function submit() {
     if (
       !saving &&
       (await save(
-        setHostProfile(config, machine.serverId, { alias, note, pinned }),
+        setHostProfile(config, machine.serverId, {
+          alias,
+          note,
+          pinned,
+          color,
+          glyph,
+        }),
       ))
     )
       close();
@@ -80,6 +108,12 @@ function EditMachine({
         set={annotate}
         maxLength={64}
       />
+      <ZonePicker
+        tone={color ?? machine.tone}
+        icon={glyph ?? guessIcon(alias + " " + machine.original)}
+        paint={paint}
+        draw={draw}
+      />
       <View style={wrap}>
         <Tool
           icon="pin"
@@ -99,6 +133,101 @@ function EditMachine({
         />
       </View>
     </Panel>
+  );
+}
+
+// How the host's zone looks in the sidebar: its colour and its machine.
+function ZonePicker({
+  tone,
+  icon,
+  paint,
+  draw,
+}: {
+  tone: ZoneTone;
+  icon: MachineIcon;
+  paint: (tone: ZoneTone) => void;
+  draw: (icon: MachineIcon) => void;
+}) {
+  const colors = useSheetColors();
+  const sizes = useSizes();
+  // React Native Web presses a radio on Enter but keeps Space for buttons.
+  const keys = (choose: () => void) =>
+    Platform.OS === "web"
+      ? {
+          onKeyDown(event: { key: string; preventDefault(): void }) {
+            if (event.key !== " ") return;
+            event.preventDefault();
+            choose();
+          },
+        }
+      : {};
+  const chip = (selected: boolean, background: string) =>
+    ({
+      width: sizes.hit - 6,
+      height: sizes.hit - 6,
+      borderRadius: 9,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: background,
+      borderWidth: 2,
+      borderColor: selected ? colors.foreground : "transparent",
+    }) as const;
+  const target = {
+    width: sizes.hit,
+    height: sizes.hit,
+    alignItems: "center",
+    justifyContent: "center",
+    cursor: "pointer",
+  } as const;
+  return (
+    <View style={{ gap: 2 }}>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="主机颜色"
+        style={{ ...wrap, gap: 0 }}
+      >
+        {toneNames.map((name) => (
+          <Pressable
+            key={name}
+            ref={tooltip(zoneTones[name].name)}
+            accessibilityRole="radio"
+            accessibilityLabel={zoneTones[name].name}
+            accessibilityState={{ checked: tone === name }}
+            aria-checked={tone === name}
+            onPress={() => paint(name)}
+            {...keys(() => paint(name))}
+            style={target}
+          >
+            <View style={chip(tone === name, zonePaint(name, false).solid)}>
+              {tone === name && <Icon name="check" color="#FFFFFF" />}
+            </View>
+          </Pressable>
+        ))}
+      </View>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="主机机型"
+        style={{ ...wrap, gap: 0 }}
+      >
+        {machineIconNames.map((name) => (
+          <Pressable
+            key={name}
+            ref={tooltip(machineIcons[name])}
+            accessibilityRole="radio"
+            accessibilityLabel={machineIcons[name]}
+            accessibilityState={{ checked: icon === name }}
+            aria-checked={icon === name}
+            onPress={() => draw(name)}
+            {...keys(() => draw(name))}
+            style={target}
+          >
+            <View style={chip(icon === name, colors.surface2)}>
+              <Icon name={name} role="symbol" color={colors.foreground} />
+            </View>
+          </Pressable>
+        ))}
+      </View>
+    </View>
   );
 }
 

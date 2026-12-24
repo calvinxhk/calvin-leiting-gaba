@@ -88,12 +88,15 @@ export function ViewMenu({
   config,
   save,
   hidden,
+  several,
   open,
 }: {
   config: Config;
   save: (next: Config) => void;
   // Projects the user has hidden in the hosts now in view.
   hidden: number;
+  // One host has nothing to group by.
+  several: boolean;
   open: (tab: Tab) => void;
 }) {
   const colors = useColors();
@@ -133,17 +136,19 @@ export function ViewMenu({
           options={densityNames.map((value) => ({ value, label: value }))}
         />
       </Line>
-      <Line label="分组">
-        <Segmented
-          label="侧栏最外层"
-          value={config.groupBy}
-          change={(groupBy) => save({ ...config, groupBy })}
-          options={[
-            { value: "project", label: "按项目" },
-            { value: "host", label: "按主机" },
-          ]}
-        />
-      </Line>
+      {several && (
+        <Line label="分组">
+          <Segmented
+            label="侧栏最外层"
+            value={config.groupBy}
+            change={(groupBy) => save({ ...config, groupBy })}
+            options={[
+              { value: "host", label: "按主机" },
+              { value: "project", label: "按项目" },
+            ]}
+          />
+        </Line>
+      )}
       <Line label="工作区">
         <Segmented
           label="工作区层级"

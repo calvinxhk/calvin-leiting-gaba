@@ -13,6 +13,13 @@ import {
   type W,
 } from "./model";
 
+import {
+  assignTones,
+  guessIcon,
+  type MachineIcon,
+  type ZoneTone,
+} from "./zones";
+
 export const connectionNames: Record<Host["status"], string> = {
   idle: "未连接",
   connecting: "连接中",
@@ -22,7 +29,13 @@ export const connectionNames: Record<Host["status"], string> = {
 };
 
 type HostProfile = Config["hostProfiles"][string];
-export type Machine = Host & HostProfile & { original: string };
+export type Machine = Host &
+  HostProfile & {
+    original: string;
+    // What the zone wears: the user's choice, or one assigned to it.
+    tone: ZoneTone;
+    icon: MachineIcon;
+  };
 
 export function setHostProfile(
   config: Config,
@@ -32,8 +45,15 @@ export function setHostProfile(
   const hostProfiles = { ...config.hostProfiles };
   const alias = profile.alias.trim();
   const note = profile.note.trim();
-  if (alias || note || profile.pinned)
-    hostProfiles[serverId] = { alias, note, pinned: profile.pinned };
+  const { pinned, color, glyph } = profile;
+  if (alias || note || pinned || color || glyph)
+    hostProfiles[serverId] = {
+      alias,
+      note,
+      pinned,
+      ...(color && { color }),
+      ...(glyph && { glyph }),
+    };
   else delete hostProfiles[serverId];
   return { ...config, hostProfiles };
 }
@@ -44,6 +64,7 @@ export function hostDirectory(
   hosts: readonly Host[],
   profiles: Config["hostProfiles"] = {},
 ): Machine[] {
+  const tones = assignTones(hosts, (id) => profiles[id]?.color);
   const machines = Array.from(
     new Map(hosts.map((host) => [host.serverId, host])).values(),
     (host) => {
@@ -56,6 +77,10 @@ export function hostDirectory(
         label: alias || host.label.trim() || host.serverId,
         note: profile?.note || "",
         pinned: profile?.pinned ?? false,
+        color: profile?.color,
+        glyph: profile?.glyph,
+        tone: tones.get(host.serverId)!,
+        icon: profile?.glyph ?? guessIcon(alias + " " + host.label),
       };
     },
   );

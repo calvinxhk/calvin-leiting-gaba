@@ -1,6 +1,7 @@
 import React, { useState, type ReactNode } from "react";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { Icon, tooltip } from "./icons";
+import type { Machine } from "./hosts";
 import { folderTitle, type W } from "./model";
 import { LaunchSky } from "./orbit";
 import { keyboardFocus, row, T, useSizes } from "./ui";
@@ -68,10 +69,13 @@ function Key({
 // workspace on screen, and the arrow offers every other place.
 export function QuickCreate({
   workspace,
+  machine,
   start,
   choose,
 }: {
   workspace?: W;
+  // The host it would start on, when there are several to mix up.
+  machine?: Machine;
   start: (workspace: W) => void;
   choose: () => void;
 }) {
@@ -116,9 +120,16 @@ export function QuickCreate({
           </T>
         </View>
         {name && (
-          <T flex size={sizes.secondary} color={deck.soft}>
-            {name}
-          </T>
+          <View style={{ ...row, flex: 1, minWidth: 0, gap: 5 }}>
+            {machine && (
+              <View ref={tooltip(machine.label)}>
+                <Icon name={machine.icon} color={deck.soft} />
+              </View>
+            )}
+            <T flex size={sizes.secondary} color={deck.soft}>
+              {name}
+            </T>
+          </View>
         )}
       </Key>
       {workspace && (
