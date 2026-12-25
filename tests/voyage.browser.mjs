@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium, webkit } from "playwright";
 import { build } from "esbuild";
-import { openProjects } from "./open-projects.mjs";
 
 const preview = new URL("../dist/demo.html", import.meta.url).href;
 async function breakdown(report, visible, hidden, unit) {
@@ -42,7 +41,6 @@ async function launch(step, engine, width, height, query = "") {
       window.alerts.push(e.detail),
     );
   });
-  await openProjects(page);
   await page.goto(preview + "?silent=1&" + query);
   const main = page.locator("main");
   const report = main.getByRole("region", { name: "GitHub 成果" });

@@ -16,6 +16,7 @@ import {
   hostLabel,
   title,
   sessionLocation,
+  tasks,
   type Config,
   type Host,
   type W,
@@ -31,7 +32,12 @@ import {
 } from "./rename";
 import { DropLine, ProjectGrip, RowGrip, type RowDrag } from "./row-drag";
 import { SessionActions, actionSlot } from "./session";
-import { lineId, projectWorkspaces, type SidebarLine } from "./sidebar";
+import {
+  berthName,
+  lineId,
+  projectWorkspaces,
+  type SidebarLine,
+} from "./sidebar";
 import {
   Button,
   Panel,
@@ -110,6 +116,7 @@ export function SidebarItem({
   const expandable =
     !agent &&
     !opens &&
+    !home &&
     (n.total > 0 ||
       (project && c.workspaceView === "auto" && workspaceCount(n) > 1));
   // One menu is open at a time. A project repeats under each host section.
@@ -201,14 +208,17 @@ export function SidebarItem({
     if (triage) return;
     if (hasMenu) return toggleMenu;
   }
-  // The toggle at the end of the row carries the count itself.
+  // Only a status tab lists sessions, and there the toggle that folds them
+  // carries the count. An empty workspace has nothing to count.
   // An open project leaves its counts to the workspaces under it.
   const heading = project && c.workspaceView === "auto" && !opens;
-  const badges = opens
-    ? shown.filter((field) => field !== "会话数")
-    : heading && !folded
-      ? []
-      : shown;
+  const counted = opens && triage && n.total > 0;
+  const badges =
+    counted || (opens && !n.total)
+      ? shown.filter((field) => field !== "会话数")
+      : heading && !folded
+        ? []
+        : shown;
   function homeExtra(w: W) {
     return workspaceDetails(
       w,
@@ -224,7 +234,7 @@ export function SidebarItem({
       expandable={expandable}
       home={
         home && {
-          name: folderTitle(home),
+          name: triage ? folderTitle(home) : berthName(home, tasks(n)),
           extra: homeExtra(home),
           rename:
             !touch && plain && !home.pending
@@ -449,7 +459,7 @@ export function SidebarItem({
                   </View>
                 )}
                 {!touch && <Totals node={n} shown={badges} plain={triage} />}
-                {opens && n.total > 0 && (
+                {counted && (
                   <SessionToggle
                     name={n.name}
                     count={n.total}

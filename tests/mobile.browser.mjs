@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
-import { openOne, openProjects, seed } from "./open-projects.mjs";
+import { flat, seed } from "./open-projects.mjs";
 
 // Only the bundled offline fixture is used. Changes to workspaces and
 // sessions are scoped to a fresh browser context, never to a paired host.
@@ -161,12 +161,15 @@ async function checkSidebar(page) {
   const sidebar = page.locator("aside");
   const dialog = page.getByRole("dialog");
   await tap(page, "侧边栏");
+  // The workspace on screen carries its menu; a held finger opens any other.
+  await tap(sidebar, /^工作区 服务/);
+  await tap(page, /^模拟跳转/);
   await button(sidebar, /^工作区操作 服务/).waitFor();
   for (const name of [
     /^项目 设计系统 /,
     /^新建 · 设计系统/,
+    /^当前工作区 服务/,
     /^工作区操作 服务/,
-    /^更多操作 导出进度/,
     /^切换和管理主机/,
     "视图设置",
   ])
@@ -198,6 +201,14 @@ async function checkSidebar(page) {
     await tabs.nth(index).tap();
     assert.equal(await tabs.nth(index).getAttribute("aria-selected"), "true");
     await sidebar.getByText(status, { exact: true }).first().waitFor();
+    // Sessions are listed under a status, with their own actions.
+    if (status === "执行中") {
+      const more = button(sidebar, /^更多操作 导出进度/);
+      await checkTarget(more);
+      await more.tap();
+      await tap(dialog, "归档 导出进度");
+      await tap(dialog, "取消");
+    }
     if (status === "本轮结束")
       await sidebar.getByText("本轮结束 14  ·  已休眠 2  ·  空闲 2").waitFor();
     if (status !== "待回答")
@@ -212,6 +223,7 @@ async function checkSidebar(page) {
   await tabs.last().tap();
   assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
   await checkSettings(page, sidebar, dialog);
+  assert.equal(await button(sidebar, /^(当前)?会话 /).count(), 0);
   await tap(sidebar, /^工作区操作 服务/);
   await tap(dialog, /^重命名工作区 服务/);
   // A saved title equal to the project must survive even on a worktree.
@@ -220,9 +232,6 @@ async function checkSidebar(page) {
   await tap(sidebar, /^工作区操作 设计系统/);
   await tap(dialog, /^归档工作区 设计系统/);
   await dialog.getByText("可能删除工作树目录及未提交的改动").waitFor();
-  await tap(dialog, "取消");
-  await tap(sidebar, /^更多操作 导出进度/);
-  await tap(dialog, "归档 导出进度");
   await tap(dialog, "取消");
   await tap(sidebar, /^工作区操作 设计系统/);
   await tap(dialog, /^归档工作区 设计系统/);
@@ -248,7 +257,7 @@ for (const engine of [webkit, chromium]) {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         page.setDefaultTimeout(5000);
-        await openProjects(page, { groupBy: "project" });
+        await seed(page, { groupBy: "project" });
         await page.goto(preview);
         if (width !== 430) await tap(page, "切换主题");
         await checkTower(page);
@@ -327,7 +336,7 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
   });
   page.setDefaultTimeout(4000);
   const input = await page.context().newCDPSession(page);
-  await openProjects(page, { groupBy: "project" });
+  await seed(page, { groupBy: "project" });
   await page.goto(preview);
   await tap(page, "侧边栏");
   for (const [label, title] of [
@@ -335,6 +344,9 @@ test("长按松手后保持菜单打开，不触发普通点击或跳转", async
     [/^工作区 服务/, "工作区"],
     [/^会话 导出进度/, "会话详情"],
   ]) {
+    // Sessions have rows under a status.
+    if (title === "会话详情")
+      await page.locator("aside").getByRole("tab").first().tap();
     const row = button(page.locator("aside"), label);
     await row.scrollIntoViewIfNeeded();
     const box = await row.boundingBox();
@@ -517,7 +529,6 @@ for (const engine of [chromium, webkit]) {
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const parent = button(aside, /^会话 侧栏视觉优化/);
       const tower = (count) => towerTotals(page, { running: count });
-      await openProjects(page);
       await page.goto(preview + "?fleet=small&children=1");
       // One child predates the subscription. A running sibling in another
       // workspace must not pull that workspace's idle parent into the filter.
@@ -610,7 +621,6 @@ for (const engine of [chromium, webkit]) {
       const advance = () =>
         phone ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
-      await openProjects(page);
       await page.goto(preview + "?fleet=small&questions=events");
       await towerTotals(page, { waiting: 1 });
       if (phone) {
@@ -695,7 +705,6 @@ for (const engine of [chromium, webkit]) {
         mobile ? tap(page, "模拟进度") : button(page, "模拟进度").click();
       const row = button(side, /^会话 看一下 PR 进度并评审/);
       const tower = (running) => towerTotals(page, { running, total: 6 });
-      await openProjects(page);
       await page.goto(preview + "?fleet=small&turns=lag");
       await tower(2);
       if (mobile) {
@@ -818,7 +827,7 @@ for (const engine of [chromium, webkit]) {
         if (!phone) await button(aside, new RegExp("^会话 " + name)).hover();
         await use(button(aside, "更多操作 " + name));
       };
-      await openProjects(page);
+      await seed(page, flat("nova-companion"));
       await page.goto(preview + "?fleet=small&services=1&silent=1");
       await towerTotals(page, { running: 3, waiting: 1, total: 6 });
       if (phone) {
@@ -900,7 +909,6 @@ test("漏收提问事件时按工作区提示补查，只将实际有问题的�
   const page = await browser.newPage();
   await page.context().setOffline(true);
   page.setDefaultTimeout(4000);
-  await openProjects(page);
   await page.goto(preview + "?fleet=small&questions=gap");
   const aside = page.locator("aside");
   await towerTotals(page, { running: 3 });
@@ -921,7 +929,6 @@ test("工作区可能有终端在忙，或无法排除终端时，不把已结�
   const page = await browser.newPage();
   await page.context().setOffline(true);
   page.setDefaultTimeout(4000);
-  await openProjects(page);
   for (const mode of ["terminal", "unknown"]) {
     await page.goto(preview + "?fleet=small&children=" + mode);
     const aside = page.locator("aside");
@@ -1088,7 +1095,10 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
       .evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute("aria-label").slice(5)),
       );
-  const workspace = ["发布前检查", "任务回放", "体验优化"];
+  const names = ["导出进度", "发布前检查"];
+  const third = "界面走查与侧边栏交互验收，整理不同屏幕宽度下的布局问题";
+  const created = [...names, third];
+  const arranged = [names[1], third, names[0]];
   const center = async (page, name) => {
     const handle = page
       .locator("aside")
@@ -1102,35 +1112,27 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   const desk = await browser.newPage({
     viewport: { width: 1280, height: 900 },
   });
-  await seed(desk, {
-    groupBy: "project",
-    fold: openOne("linux", "folder4"),
-  });
+  await seed(desk, flat("设计系统"));
   await desk.goto(preview);
   await button(desk, "侧边栏").click();
-  assert.deepEqual((await handles(desk)).slice(2, 5), workspace);
-  const from = await center(desk, "发布前检查");
-  const below = await center(desk, "体验优化");
+  assert.deepEqual((await handles(desk)).slice(1, 4), created);
+  const from = await center(desk, names[0]);
+  const below = await center(desk, third);
   await desk.mouse.move(from.x, from.y);
   await desk.mouse.down();
   await desk.mouse.move(from.x, below.y + 30, { steps: 12 });
-  await desk.locator("aside").getByText("放到最后", { exact: true }).waitFor();
+  await desk
+    .locator("aside")
+    .getByText("放到「课程目录与检索」前", { exact: true })
+    .waitFor();
   await desk.mouse.up();
   await desk.waitForTimeout(300);
-  assert.deepEqual((await handles(desk)).slice(2, 5), [
-    "任务回放",
-    "体验优化",
-    "发布前检查",
-  ]);
+  assert.deepEqual((await handles(desk)).slice(1, 4), arranged);
   assert.equal(await desk.locator("#target").count(), 0);
   // Status changes from the host leave the order alone.
   await button(desk, "模拟进度").click();
-  assert.deepEqual((await handles(desk)).slice(2, 5), [
-    "任务回放",
-    "体验优化",
-    "发布前检查",
-  ]);
-  const click = await center(desk, "任务回放");
+  assert.deepEqual((await handles(desk)).slice(1, 4), arranged);
+  const click = await center(desk, names[1]);
   await desk.mouse.click(click.x, click.y);
   await desk.locator("#target").waitFor();
   await button(desk, /^模拟跳转/).click();
@@ -1143,15 +1145,12 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   });
   phone.setDefaultTimeout(4000);
   const input = await phone.context().newCDPSession(phone);
-  await seed(phone, {
-    groupBy: "project",
-    fold: openOne("linux", "folder4"),
-  });
+  await seed(phone, flat("设计系统"));
   await phone.goto(preview);
   await tap(phone, "侧边栏");
-  assert.deepEqual((await handles(phone)).slice(2, 5), workspace);
-  const start = await center(phone, "发布前检查");
-  const end = await center(phone, "体验优化");
+  assert.deepEqual((await handles(phone)).slice(1, 4), created);
+  const start = await center(phone, names[0]);
+  const end = await center(phone, third);
   const touch = (type, points) =>
     input.send("Input.dispatchTouchEvent", { type, touchPoints: points });
   await touch("touchStart", [start]);
@@ -1160,11 +1159,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
     await touch("touchMove", [{ x: start.x, y }]);
   await touch("touchEnd", []);
   await phone.waitForTimeout(300);
-  assert.deepEqual((await handles(phone)).slice(2, 5), [
-    "任务回放",
-    "体验优化",
-    "发布前检查",
-  ]);
+  assert.deepEqual((await handles(phone)).slice(1, 4), arranged);
   assert.equal(await phone.getByRole("dialog").count(), 0);
   assert.equal(await phone.locator("#target").count(), 0);
 });
@@ -1179,10 +1174,7 @@ for (const engine of [chromium, webkit]) {
         viewport: { width: 1400, height: 1200 },
       });
       page.setDefaultTimeout(4000);
-      await seed(page, {
-        groupBy: "project",
-        fold: openOne("linux", "folder4"),
-      });
+      await seed(page, flat("设计系统"));
       await page.goto(preview);
       await button(page, "侧边栏").click();
       const aside = page.locator("aside");
@@ -1543,7 +1535,7 @@ test("新建会话按主机和提供方保存权限，支持单次切换和恢�
   await button(aside, "关闭新建会话").waitFor({ state: "detached" });
 });
 
-test("桌面项目行和工作区行只有新建与更多，菜单一次只开一个，平铺时才列出工作区", async (step) => {
+test("桌面项目行只有新建与更多，工作区按钮只有更多，菜单一次只开一个，平铺时才列出工作区", async (step) => {
   const browser = await chromium.launch();
   step.after(() => browser.close());
   const page = await browser.newPage({
@@ -1570,18 +1562,20 @@ test("桌面项目行和工作区行只有新建与更多，菜单一次只开�
     "项目操作 设计系统",
   ]);
   await workspace.hover();
-  assert.deepEqual(await buttons(workspace), [
-    "新建会话 · 服务 · 设计系统",
-    "工作区操作 服务 · 设计系统",
-  ]);
+  assert.deepEqual(await buttons(workspace), ["工作区操作 服务 · 设计系统"]);
 
   // The keyboard reaches the menu and its forms.
   const more = button(aside, /^工作区操作 服务/);
   await more.focus();
   await page.keyboard.press("Enter");
   assert.equal(await more.getAttribute("aria-expanded"), "true");
-  // The button that lists its sessions comes first, then the menu.
-  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  // The other workspaces of the project come first, then the menu.
+  const rename = button(aside, /^重命名工作区 服务/);
+  const focused = () =>
+    rename.evaluate((node) => node === document.activeElement);
+  for (let i = 0; i < 8 && !(await focused()); i++)
+    await page.keyboard.press("Tab");
+  assert.ok(await focused());
   await page.keyboard.press("Enter");
   await aside.getByPlaceholder("工作区名称").press("Escape");
   assert.equal(await more.getAttribute("aria-expanded"), "false");

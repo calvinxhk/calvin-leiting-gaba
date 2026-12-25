@@ -25,6 +25,7 @@ import {
 } from "./model";
 import { ProjectSettings } from "./project-settings";
 import { SidebarItem } from "./sidebar-item";
+import { Berths } from "./berths";
 import { Monograms } from "./project-icon";
 import { useRowDrag } from "./row-drag";
 import {
@@ -942,60 +943,70 @@ export function Directory({
                         save={save}
                       />
                     );
-                  const content =
-                    item.marks === "dock" ? (
-                      <Dock
-                        line={item}
-                        open={() =>
-                          void save({
-                            ...c,
-                            fold: {
-                              ...c.fold,
-                              ["host:" + item.section]: false,
-                            },
-                          })
-                        }
-                      />
-                    ) : item.marks ? (
-                      <IdleShelf
-                        line={item}
-                        config={c}
-                        saving={prefs.saving}
-                        save={save}
-                      />
-                    ) : (
-                      <SidebarItem
-                        moveRow={(id, slot) => {
-                          const group = groups.get(id);
-                          if (group) drop(group, id, slot);
-                        }}
-                        last={lineId(item) === last}
-                        line={item}
-                        afterGroup={typeof above === "object" && !!above.n.a}
-                        config={c}
-                        nav={nav}
-                        hosts={hosts}
-                        saving={prefs.saving}
-                        save={save}
-                        edit={edit}
-                        manual={manual}
-                        picker={picker}
-                        pick={pick}
-                        target={target}
-                        choose={choose}
-                        create={begin}
-                        drag={drag}
-                        triage={narrowed}
-                        collapse={(key) =>
-                          setOpened((previous) => {
-                            if (!previous.has(key)) return previous;
-                            const next = new Set(previous);
-                            next.delete(key);
-                            return next;
-                          })
-                        }
-                      />
-                    );
+                  const content = item.berths ? (
+                    <Berths
+                      line={item}
+                      config={c}
+                      nav={nav}
+                      hosts={hosts}
+                      picker={picker}
+                      pick={pick}
+                      create={begin}
+                      drag={drag}
+                    />
+                  ) : item.marks === "dock" ? (
+                    <Dock
+                      line={item}
+                      open={() =>
+                        void save({
+                          ...c,
+                          fold: {
+                            ...c.fold,
+                            ["host:" + item.section]: false,
+                          },
+                        })
+                      }
+                    />
+                  ) : item.marks ? (
+                    <IdleShelf
+                      line={item}
+                      config={c}
+                      saving={prefs.saving}
+                      save={save}
+                    />
+                  ) : (
+                    <SidebarItem
+                      moveRow={(id, slot) => {
+                        const group = groups.get(id);
+                        if (group) drop(group, id, slot);
+                      }}
+                      last={lineId(item) === last}
+                      line={item}
+                      afterGroup={typeof above === "object" && !!above.n.a}
+                      config={c}
+                      nav={nav}
+                      hosts={hosts}
+                      saving={prefs.saving}
+                      save={save}
+                      edit={edit}
+                      manual={manual}
+                      picker={picker}
+                      pick={pick}
+                      target={target}
+                      choose={choose}
+                      create={begin}
+                      drag={drag}
+                      triage={narrowed}
+                      collapse={(key) =>
+                        setOpened((previous) => {
+                          if (!previous.has(key)) return previous;
+                          const next = new Set(previous);
+                          next.delete(key);
+                          return next;
+                        })
+                      }
+                    />
+                  );
                   return machine ? (
                     <ZoneRow
                       machine={machine}

@@ -54,7 +54,7 @@ for (const [engine, width, height] of [
   [webkit, 320, 640],
   [chromium, 812, 375],
 ])
-  test(`${engine.name()} ${width}×${height} 主机各成一区：工作区直接打开，会话收起，空闲项目合并`, async (step) => {
+  test(`${engine.name()} ${width}×${height} 主机各成一区：工作区直接打开，不列会话，空闲项目合并`, async (step) => {
     const { page, sidebar, errors, config, hit, touch, enter } = await open(
       step,
       engine,
@@ -65,19 +65,13 @@ for (const [engine, width, height] of [
     const session = (name) => button(sidebar, new RegExp("^会话 " + name));
     const row = button(sidebar, /^项目 nova-companion · 1\.1\.0 /);
     await row.waitFor();
-    // The row opens the workspace and leaves its sessions folded.
+    // The row opens the workspace, whose tabs hold its sessions.
     await hit(row);
     const target = page.locator("#target");
     await target.getByText(/small-nova-companion-1\.1\.0/).waitFor();
     await button(page, /^模拟跳转/).click();
-    assert.equal(await session("多音字校对").count(), 0);
-    const toggle = button(sidebar, /会话 · nova-companion · 1 会话$/);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    await hit(toggle);
-    await session("多音字校对").waitFor();
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    await hit(toggle);
-    await session("多音字校对").waitFor({ state: "detached" });
+    assert.equal(await button(sidebar, /^(当前)?会话 /).count(), 0);
+    assert.equal(await button(sidebar, /^展开会话/).count(), 0);
 
     // Four projects at rest share one row.
     const shelf = button(sidebar, "空闲项目 4");
@@ -94,12 +88,11 @@ for (const [engine, width, height] of [
     await row.waitFor({ state: "detached" });
     assert.equal((await config()).fold["host:laptop"], true);
 
-    // The other host's question shows itself; the session at work does not.
-    const question = session("应用商店回归检查");
-    await question.scrollIntoViewIfNeeded();
-    assert.equal(await session("崩溃日志归类").count(), 0);
-    await hit(question);
-    await target.getByText(/"kind":"agent"/).waitFor();
+    // The other host's question is counted on its workspace's button.
+    const asking = button(sidebar, /^工作区 1\.0\.9 2 会话 · 1 待应答$/);
+    await asking.getByText("待 1", { exact: true }).waitFor();
+    await hit(asking);
+    await target.getByText(/"kind":"workspace"/).waitFor();
     await button(page, /^模拟跳转/).click();
 
     // A folded host still says how many sessions wait.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium, webkit } from "playwright";
-import { openProjects } from "./open-projects.mjs";
+import { flat, seed } from "./open-projects.mjs";
 
 const preview = new URL("../dist/demo.html", import.meta.url).href;
 const button = (root, name) =>
@@ -17,7 +17,7 @@ async function open(step, engine, options) {
   page.setDefaultTimeout(4000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await openProjects(page, { groupBy: "project" });
+  await seed(page, flat("设计系统"));
   await page.goto(preview);
   return { page, errors, sidebar: page.locator("aside") };
 }
@@ -70,14 +70,15 @@ for (const engine of [chromium, webkit])
       assert.equal(await renamed.getAttribute("aria-expanded"), before);
       assert.equal(await button(sidebar, /项目 Nebula/).count(), 0);
 
+      // The buttons of a project with several workspaces rename the same way.
+      await button(sidebar, "视图设置").click();
+      await sidebar.getByRole("tab", { name: "分层", exact: true }).click();
+      await button(sidebar, "视图设置").click();
       const folder = button(sidebar, /工作区 整理产品需求与设计稿/);
-      const open_ = await folder.getAttribute("aria-expanded");
       await folder.getByText("整理产品需求与设计稿").dblclick();
       await sidebar.getByLabel(/^工作区名称 /).fill("2.0");
       await page.keyboard.press("Enter");
-      const line = button(sidebar, /工作区 2\.0/);
-      await line.waitFor();
-      assert.equal(await line.getAttribute("aria-expanded"), open_);
+      await button(sidebar, /工作区 2\.0/).waitFor();
 
       // Hosts take the alias this device shows.
       await button(sidebar, "视图设置").click();

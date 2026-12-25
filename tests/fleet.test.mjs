@@ -106,10 +106,6 @@ const agents = ws.map((item) => ({
   status: "idle",
   cwd: item.directory,
 }));
-// Every workspace lists its sessions, as if the user had unfolded them.
-const unfolded = Object.fromEntries(
-  ws.map((item) => ["s:" + item.ref.key, false]),
-);
 const keys = (node) => node.children.map((project) => project.key);
 
 test("旧偏好默认显示全部主机，名称与后六位相同仍能区分，重复快照不重复计数", () => {
@@ -304,11 +300,10 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
   const grouped = {
     ...config,
     collections: Object.fromEntries(ws.map((item) => [item.ref.key, "合集"])),
-    fold: unfolded,
   };
   const root = tree(hosts, ws, agents, grouped);
   const selected = { agentKey: agents[2].ref.key, workspaceKey: ws[1].ref.key };
-  const lines = sidebarRows(root, grouped, selected);
+  const lines = sidebarRows(root, grouped, selected, { narrowed: true });
   const headers = lines.filter((line) => line.n.level === "folder");
   assert.equal(headers.length, 3);
   assert.equal(new Set(headers.map((item) => item.n.key)).size, 3);
@@ -328,12 +323,12 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
   const project = root.children[0];
   const workspaceKey = selectedWorkspaceKey(project, selected);
   assert.equal(workspaceKey, "w:" + ws[2].ref.key);
-  const marked = (fold) =>
-    sidebarRows(root, { ...grouped, fold }, selected).find(
-      (line) => line.current,
-    ).n;
-  assert.equal(marked({}).w.ref.key, ws[2].ref.key);
-  assert.equal(marked({ [project.key]: true }).key, project.key);
+  const marked = (fold) => sidebarRows(root, { ...grouped, fold }, selected);
+  const [head, group] = marked({});
+  assert.equal(head.current, false);
+  assert.equal(group.berths.active, workspaceKey);
+  assert.equal(group.n.children.length, 3);
+  assert.equal(marked({ [project.key]: true })[0].current, true);
   const single = fleetView(hosts, ws, agents, {
     ...grouped,
     hostScopes: [lab],
@@ -347,12 +342,20 @@ test("同目录和同名集合保留独立工作区，每个会话只出现一�
 });
 
 test("按主机分组：主机领头，同名项目在各主机下只含本机会话，折叠和拖放互不串门", () => {
-  const open = { ...config, fold: unfolded };
+  const open = config;
   const root = tree(hosts, ws, agents, open);
   const order = hosts.map((host) => host.serverId);
   const opened = new Set(root.children.map((project) => project.key));
-  const lines = hostSidebarRows(root, open, {}, hosts, { opened });
-  const heads = lines.filter((line) => line.n.level === "host");
+  const lines = hostSidebarRows(root, open, {}, hosts, {
+    opened,
+    narrowed: true,
+  });
+  const plain = hostSidebarRows(root, open, {}, hosts, { opened });
+  assert.equal(
+    plain.some((line) => line.n.a),
+    false,
+  );
+  const heads = plain.filter((line) => line.n.level === "host");
   // An offline host carries nothing, so only its plate is left, at the end.
   assert.deepEqual(
     heads.map((line) => line.section),
@@ -368,7 +371,7 @@ test("按主机分组：主机领头，同名项目在各主机下只含本机�
   );
   // Each zone closes with exactly one row.
   assert.deepEqual(
-    lines.filter((line) => line.tail).map((line) => line.section),
+    plain.filter((line) => line.tail).map((line) => line.section),
     heads.map((line) => line.section),
   );
   for (const line of lines)
@@ -398,7 +401,7 @@ test("按主机分组：主机领头，同名项目在各主机下只含本机�
     );
   const folded = hostSidebarRows(
     root,
-    { ...open, fold: { ...unfolded, ["host:" + dev]: true } },
+    { ...open, fold: { ["host:" + dev]: true } },
     {},
     hosts,
     { opened },
@@ -414,7 +417,7 @@ test("按主机分组：主机领头，同名项目在各主机下只含本机�
   );
   assert.equal(
     folded.filter((line) => line.section === lab).length,
-    lines.filter((line) => line.section === lab).length,
+    plain.filter((line) => line.section === lab).length,
   );
 });
 
@@ -422,8 +425,9 @@ test("全部空工作区仍能分层，每个入口独立，平铺视图可恢�
   const root = tree(hosts, ws, [], config);
   const selected = { workspaceKey: ws[0].ref.key };
   const rows = sidebarRows(root, config, selected);
-  assert.equal(rows.filter((line) => line.n.level === "folder").length, 3);
-  assert.equal(rows.find((line) => line.current).n.w.ref.key, ws[0].ref.key);
+  const { n, berths } = rows.find((line) => line.berths);
+  assert.equal(n.children.length, 3);
+  assert.equal(berths.active, "w:" + ws[0].ref.key);
   assert.equal(
     sidebarRows(root, { ...config, workspaceView: "flat" }, selected).length,
     2,
@@ -525,31 +529,35 @@ test("按主机分组时项目只在本机内排序，各台主机互不影响�
   assert.equal(view(third).order(lab), "CBA");
 });
 
-test("同一项目的工作区可以拖动，插入线落在最后一个工作区的会话之后", () => {
+test("同一项目的工作区按钮可以拖动，拖项目时插入线落在它的按钮组之后", () => {
   const spaces = ["一", "二", "三"].map((title, i) => ({
     ...workspace(dev, String(i), "A"),
     title,
   }));
+  spaces.push(workspace(dev, "b", "B"), workspace(dev, "b2", "B"));
   const people = spaces.map((space, i) => ({
     ...agents[0],
     ref: ref(dev, "s" + i),
     workspace: space.ref,
   }));
-  const open = {
-    ...config,
-    fold: Object.fromEntries(spaces.map((w) => ["s:" + w.ref.key, false])),
-  };
   const rows = (config) =>
     hostSidebarRows(tree(hosts, spaces, people, config), config, {}, hosts);
-  const lines = rows(open);
-  const folders = lines.filter((l) => l.n.level === "folder");
-  const group = dragGroups(lines).get(lineId(folders[0]));
+  const lines = rows(config);
+  const berths = lines.filter((line) => line.berths);
+  assert.equal(berths.length, 2);
+  const [first] = berths;
+  const groups = dragGroups(lines);
+  const group = groups.get(first.section + "|" + first.n.children[0].key);
   assert.equal(group.level, "folder");
+  assert.equal(group.flow, true);
   assert.equal(group.keys.length, 3);
-  const end = lines.find((l) => lineId(l) === groupEnd(lines, group));
-  assert.equal(end.n.a.workspace.key, folders[2].n.w.ref.key);
+  const heads = lines.filter((line) => line.n.level === "product");
+  assert.equal(
+    groupEnd(lines, groups.get(lineId(heads[0]))),
+    lineId(berths[1]),
+  );
   const next = reorderRows(
-    open,
+    config,
     "folder",
     group.store,
     group.keys,
@@ -559,10 +567,27 @@ test("同一项目的工作区可以拖动，插入线落在最后一个工作�
   assert.equal(next.sort.folder, "自定义");
   assert.deepEqual(
     rows(next)
-      .filter((l) => l.n.level === "folder")
-      .map((l) => l.n.key),
+      .find((line) => line.berths)
+      .n.children.map((n) => n.key),
     [group.keys[1], group.keys[2], group.keys[0]],
   );
+});
+
+test("按钮换行排列时按所在行和左右位置决定插入点", () => {
+  // Two buttons on the first line, one on the second.
+  const flow = [
+    { index: 0, center: 20, half: 14, middle: 40 },
+    { index: 1, center: 20, half: 14, middle: 120 },
+    { index: 2, center: 54, half: 14, middle: 60 },
+  ];
+  const at = (x, y) => insertionSlot(flow, y, x);
+  assert.equal(at(10, 20), 0);
+  assert.equal(at(80, 20), 1);
+  assert.equal(at(200, 20), 2);
+  assert.equal(at(20, 54), 2);
+  assert.equal(at(100, 54), 3);
+  assert.equal(at(100, 90), 3);
+  assert.equal(at(300, 0), 0);
 });
 
 test("主机可以手动排序，拖过置顶分界时同步置顶状态，新主机排在后面", () => {

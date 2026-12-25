@@ -19,6 +19,7 @@ const {
   sessionMatcher,
   stageCounts,
   sidebarRows,
+  berthName,
   projectWorkspaces,
   expandProject,
   selectedProject,
@@ -46,13 +47,8 @@ const {
     Buffer.from(outputFiles[0].text).toString("base64")
 );
 const defaults = schema.parse({});
-// Every workspace lists its sessions, as if the user had unfolded them.
-const unfolded = {
-  ...defaults,
-  fold: Object.fromEntries(
-    ["a:dir", "b:dir", "a:dir2"].map((key) => ["s:" + key, false]),
-  ),
-};
+// Only a status tab lists sessions under their workspaces.
+const tab = { narrowed: true };
 const hosts = ["a", "b", "c"].map((serverId, i) => ({
   label: "主机",
   serverId,
@@ -483,12 +479,13 @@ test("主机的首个工作区与会话或项目同名时保留标题，切分�
       defaults,
     );
     const project = root.children[0];
-    const lines = sidebarRows(
-      root,
-      defaults,
-      {},
-      { opened: new Set([project.key]) },
-    );
+    const lines = sidebarRows(root, defaults, {}, tab);
+    const [, berths] = sidebarRows(root, defaults, {});
+    assert.equal(berths.showHost, true);
+    assert.deepEqual(berths.n.children.map(({ name }) => name).sort(), [
+      "alpha",
+      title,
+    ]);
     const rows = lines.filter(({ n }) => n.level === "folder");
     assert.equal(rows.length, 2);
     assert.ok(rows.every((line) => line.showHost));
@@ -505,35 +502,45 @@ test("主机的首个工作区与会话或项目同名时保留标题，切分�
   }
 });
 
-test("工作区是主要的行，会话默认收起，只露出等你处理的", () => {
+test("多个工作区合成一组按钮，单个工作区与项目共用一行，会话只在状态标签下列出", () => {
   const root = run();
   const outline = (rows) => rows.map(({ n }) => [n.level, n.name]);
   const rows = sidebarRows(root, defaults, {});
-  // A project with several workspaces is a heading. One with a single
-  // workspace shares its row.
   assert.deepEqual(outline(rows), [
     ["product", "alpha"],
+    ["folder", "alpha"],
+    ["product", "other"],
+  ]);
+  const [head, berths, single] = rows;
+  assert.deepEqual(
+    berths.n.children.map(({ name, need }) => [name, need]),
+    [
+      ["folder0", 0],
+      ["folder1", 1],
+    ],
+  );
+  assert.equal(berths.berths.active, undefined);
+  assert.equal(head.opens, undefined);
+  assert.equal(single.opens, true);
+  assert.equal(single.home.ref.key, "a:dir2");
+  // Folds saved while the list still held sessions change nothing.
+  const old = { ...defaults, fold: { "s:a:dir": false, "s:a:dir2": false } };
+  assert.deepEqual(outline(sidebarRows(root, old, {})), outline(rows));
+  assert.deepEqual(outline(sidebarRows(root, defaults, {}, tab)), [
+    ["product", "alpha"],
     ["folder", "folder0"],
+    ["agent", "task0"],
     ["folder", "folder1"],
     ["agent", "task1"],
     ["product", "other"],
+    ["agent", "task3"],
   ]);
+  // Arranging and tuning rows one by one needs a row for each.
   assert.deepEqual(
-    rows.map((line) => !!line.opens),
-    [false, true, true, false, true],
-  );
-  assert.equal(rows[3].signal, true);
-  assert.equal(rows[4].home.ref.key, "a:dir2");
-  assert.equal(rows[4].folded, true);
-  // Unfolding lists them all, and none of them is an exception any more.
-  const all = sidebarRows(root, unfolded, {});
-  assert.deepEqual(
-    all.filter(({ n }) => n.a).map(({ n, signal }) => [n.name, signal]),
-    [
-      ["task0", false],
-      ["task1", false],
-      ["task3", false],
-    ],
+    outline(sidebarRows(root, defaults, {}, { whole: true })).map(
+      ([, name]) => name,
+    ),
+    ["alpha", "folder0", "folder1", "other"],
   );
   // A heading can be folded away, and going to a session inside opens it.
   const key = root.children[0].key;
@@ -545,7 +552,11 @@ test("工作区是主要的行，会话默认收起，只露出等你处理的",
   const inside = { agentKey: "a:one" };
   assert.equal(sidebarRows(root, closed, inside)[0].current, true);
   const opened = sidebarRows(root, closed, inside, { opened: new Set([key]) });
-  assert.equal(opened.find((line) => line.current).n.name, "folder0");
+  assert.equal(opened[1].berths.active, "w:a:dir");
+  assert.equal(
+    opened.some((line) => line.current),
+    false,
+  );
 });
 
 test("没有会话的项目收成一行，当前项目仍可见，展开后位置不变", () => {
@@ -817,8 +828,8 @@ test("隐藏当前项目后可通过完整数据找到并单独恢复，其他�
   const partial = visibleRoot(root, restored);
   assert.equal(partial.children.length, 1);
   assert.equal(
-    sidebarRows(partial, restored, selection).find((line) => line.current).n.a
-      .ref.key,
+    sidebarRows(partial, restored, selection, tab).find((line) => line.current)
+      .n.a.ref.key,
     "b:one",
   );
   assert.equal(visibleRoot(root, showAllProjects(restored)), root);
@@ -860,7 +871,7 @@ test("没有项目名时统一放在未分组，工作区名称和首条提问�
       directory: "/notes/diary",
     };
     const root = build(hosts, [workspace], [agent], defaults);
-    const rows = sidebarRows(root, unfolded, { agentKey: agent.ref.key });
+    const rows = sidebarRows(root, defaults, { agentKey: agent.ref.key }, tab);
     assert.deepEqual(
       rows.map(({ n }) => n.name),
       ["未分组", agent.title],
@@ -892,10 +903,17 @@ test("没有项目的工作区归在无项目，与尚未同步的工作区分�
     root.children.map((node) => node.name),
     ["无项目"],
   );
-  // Nobody named this workspace, so its session keeps its own row.
+  // Nobody named this workspace, so its session's title tells it apart.
+  assert.equal(berthName(workspace, tasks(root)), "task0");
+  assert.equal(berthName(workspace, []), "folder0");
+  assert.equal(berthName(ws[0], tasks(root)), "folder0");
+  const second = { ...workspace, ref: ref("a", "spare") };
+  const pair = build(hosts, [workspace, second], [agents[0]], defaults);
   assert.deepEqual(
-    sidebarRows(root, defaults, {}).map(({ n }) => n.name),
-    ["无项目", "task0"],
+    sidebarRows(pair, defaults, {})[1]
+      .n.children.map(({ name }) => name)
+      .sort(),
+    ["folder0", "task0"],
   );
 });
 
@@ -907,7 +925,7 @@ test("工作区延迟到达时保留当前会话，恢复后只出现在真实�
   };
   for (const workspaces of [[], [ws[0]]]) {
     const root = build(hosts, workspaces, [agent], defaults);
-    const rows = sidebarRows(root, unfolded, selected);
+    const rows = sidebarRows(root, defaults, selected, tab);
     assert.equal(root.total, 1);
     assert.equal(root.children.length, 1);
     assert.equal(rows[1].current, true);
@@ -924,12 +942,15 @@ test("会话先后同步时先标记匹配的工作区所属项目，再切换�
   const selection = { agentKey: "a:new", workspaceKey: "a:dir2" };
   const marked = (rows) =>
     rows.filter((line) => line.current).map(({ n }) => n.a?.ref.key ?? n.name);
-  assert.deepEqual(marked(sidebarRows(run(), unfolded, selection)), ["other"]);
+  assert.deepEqual(marked(sidebarRows(run(), defaults, selection, tab)), [
+    "other",
+  ]);
   const incoming = { ...agents[3], ref: ref("a", "new"), title: "新会话" };
   const updated = sidebarRows(
     run({}, [...agents, incoming]),
-    unfolded,
+    defaults,
     selection,
+    tab,
   );
   assert.deepEqual(marked(updated), ["a:new"]);
   // Even if a stale workspace belongs to the first project, the exact agent wins.
@@ -967,13 +988,18 @@ test("进入概览或跨项目切换时列表不变，只移动当前标记，�
   const both = expandProject(opened, second.key);
   assert.equal(expandProject(both, first.key), both);
   assert.deepEqual([...opened], [first.key]);
-  const overview = sidebarRows(root, unfolded, {}, { opened });
+  const overview = sidebarRows(root, defaults, {}, { ...tab, opened });
   assert.equal(
     overview.some((line) => line.current),
     false,
   );
   for (const agentKey of ["a:two", "b:one", "a:one"]) {
-    const next = sidebarRows(root, unfolded, { agentKey }, { opened: both });
+    const next = sidebarRows(
+      root,
+      defaults,
+      { agentKey },
+      { ...tab, opened: both },
+    );
     assert.deepEqual(
       next.map((line) => line.n.name),
       ["alpha", "folder0", "task0", "folder1", "task1", "other", "task3"],
@@ -983,9 +1009,9 @@ test("进入概览或跨项目切换时列表不变，只移动当前标记，�
       [agentKey],
     );
   }
-  const hidden = setProjectVisible(unfolded, first, false);
+  const hidden = setProjectVisible(defaults, first, false);
   assert.deepEqual(
-    sidebarRows(visibleRoot(root, hidden), hidden, {}, { opened }).map(
+    sidebarRows(visibleRoot(root, hidden), hidden, {}, tab).map(
       (line) => line.n.name,
     ),
     ["other", "task3"],
@@ -1088,13 +1114,8 @@ test("同主机重名工作区仅在侧栏附短 ID，跨主机同名保留原�
   }));
   const root = build(hosts, folders, [], defaults);
   const project = root.children[0];
-  const rows = sidebarRows(
-    root,
-    defaults,
-    {},
-    { opened: new Set([project.key]) },
-  ).filter(({ n }) => n.level === "folder");
-  const byRef = new Map(rows.map(({ n }) => [n.w.ref.key, n.name]));
+  const { children } = sidebarRows(root, defaults, {})[1].n;
+  const byRef = new Map(children.map((n) => [n.w.ref.key, n.name]));
   assert.equal(byRef.get("a:dir"), "alpha · #dir");
   assert.equal(byRef.get("a:dir2"), "alpha · #dir2");
   assert.equal(byRef.get("b:dir"), "alpha");

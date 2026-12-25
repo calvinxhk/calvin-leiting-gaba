@@ -110,7 +110,7 @@ for (const [width, height] of [
   });
 
 test("同一项目的工作区可以拖动，放到最后时排在末尾", async (step) => {
-  const { page, aside, errors, grip, handles, drag, saved } = await open(
+  const { page, aside, errors, drag, saved } = await open(
     step,
     chromium,
     1280,
@@ -120,21 +120,22 @@ test("同一项目的工作区可以拖动，放到最后时排在末尾", async
   );
   const rows = () =>
     aside
-      .getByRole("button", { name: /^工作区 / })
+      .getByRole("group", { name: "工作区 · 设计系统", exact: true })
+      .getByRole("button", { name: /^(当前)?工作区 / })
       .evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute("aria-label")),
       );
   const before = await rows();
-  const all = await handles(aside);
-  const at = all.findIndex((name) => before[0].startsWith("工作区 " + name));
-  assert.ok(at > 0, String(all));
-  const second = all[at + 1];
-  assert.ok(before[1].startsWith("工作区 " + second), String(before));
-  const drop = await drag(grip(aside, all[at]), grip(aside, second), 14);
+  assert.equal(before.length, 3);
+  const drop = await drag(
+    button(aside, before[0]),
+    button(aside, before[2]),
+    12,
+  );
   await drop();
   await page.waitForTimeout(200);
   const after = await rows();
-  assert.deepEqual(after.slice(0, 2), [before[1], before[0]]);
+  assert.deepEqual(after, [before[1], before[2], before[0]]);
   assert.equal((await saved()).sort.folder, "自定义");
   assert.equal(await page.locator("#target").count(), 0);
   assert.deepEqual(errors, []);
