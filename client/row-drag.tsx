@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  FlatList,
   Platform,
   View,
   type PointerEvent,
@@ -9,8 +8,10 @@ import {
 import { Icon, tooltip } from "./icons";
 import { useColors, useSizes, keyboardFocus } from "./ui";
 import { ProjectMark } from "./project-icon";
-import type { SidebarLine } from "./sidebar";
+import { MachineTile } from "./machine-tile";
+import type { Machine } from "./hosts";
 import type { NodeRow } from "./model";
+import { levels } from "./model";
 import { insertionSlot, type DragGroup, type Header } from "./project-order";
 
 type Drag = {
@@ -41,14 +42,39 @@ function measure(
   }
 }
 
-// One gesture moves a row among its own siblings: a project in the list, or
-// a session inside its workspace. `groups` maps each draggable row to them.
+// What a drag needs of the list it scrolls.
+type Scroller = {
+  scrollToOffset(target: { offset: number; animated: boolean }): void;
+};
+
+// On web, moves the sheet around rows that have no list of their own. A native
+// sheet takes the touch over by itself.
+function panSheet(view: View | null, distance: number) {
+  type Box = {
+    parentElement: Box | null;
+    scrollHeight: number;
+    clientHeight: number;
+    scrollTop: number;
+  };
+  if (Platform.OS !== "web") return;
+  let node = (view as unknown as Box | null)?.parentElement;
+  while (node) {
+    const before = node.scrollTop;
+    if (node.scrollHeight > node.clientHeight) node.scrollTop -= distance;
+    if (node.scrollTop !== before) return;
+    node = node.parentElement;
+  }
+}
+
+// One gesture moves a row among its own siblings: a host, a project in its
+// zone, a workspace or a session. `groups` maps each draggable row to them.
+// Rows in a sheet that scrolls itself leave `list` empty.
 export function useRowDrag(
   groups: ReadonlyMap<string, DragGroup>,
   disabled: boolean,
   commit: (group: DragGroup, source: string, slot: number) => void,
 ) {
-  const list = useRef<FlatList<SidebarLine>>(null);
+  const list = useRef<Scroller>(null);
   const viewport = useRef<View>(null);
   const headers = useRef(new Map<string, { view: View; index: number }>());
   const scroll = useRef(0);
@@ -64,14 +90,14 @@ export function useRowDrag(
   // The rows a gesture would move among, if they are still the ones on screen.
   function current(source: string, previous?: DragGroup) {
     const group = groups.get(source);
-    if (!group || group.keys.length < 2) return;
+    if (!group || group.ids.length < 2) return;
     if (
       previous &&
       previous !== group &&
       (previous.id !== group.id ||
         previous.store !== group.store ||
-        previous.keys.length !== group.keys.length ||
-        previous.keys.some((key, i) => key !== group.keys[i]))
+        previous.ids.length !== group.ids.length ||
+        previous.ids.some((id, i) => id !== group.ids[i]))
     )
       return;
     return group;
@@ -98,8 +124,8 @@ export function useRowDrag(
 
   function measureHeaders(state: Drag) {
     const offset = scroll.current;
-    headers.current.forEach(({ view, index }, key) => {
-      if (state.group.keys[index] !== key) return;
+    headers.current.forEach(({ view, index }, id) => {
+      if (state.group.ids[index] !== id) return;
       measure(view, (_, top, width, rowHeight) => {
         if (rowHeight && width)
           state.centers.set(index, {
@@ -206,9 +232,10 @@ export function useRowDrag(
     hint,
     lifted,
     disabled,
-    register: (key: string, index: number, view: View | null) => {
-      if (view) headers.current.set(key, { view, index });
-      else headers.current.delete(key);
+    has: (id: string) => groups.has(id),
+    register: (id: string, index: number, view: View | null) => {
+      if (view) headers.current.set(id, { view, index });
+      else headers.current.delete(id);
     },
     contentHeight: (value: number) => {
       height.current = value;
@@ -224,9 +251,10 @@ export function useRowDrag(
     // The mark does not hand its touch to the browser, so a swipe that starts
     // on it moves the list from here instead.
     pan(distance: number) {
+      if (!list.current) return panSheet(viewport.current, distance);
       const offset = Math.max(0, scroll.current - distance);
       scroll.current = offset;
-      list.current?.scrollToOffset({ offset, animated: false });
+      list.current.scrollToOffset({ offset, animated: false });
     },
     abandon(source: string) {
       if (drag.current?.source === source) cancel();
@@ -237,7 +265,7 @@ export function useRowDrag(
         commit(
           group,
           source,
-          group.keys.indexOf(source) + (direction > 0 ? 2 : -1),
+          group.ids.indexOf(source) + (direction > 0 ? 2 : -1),
         );
     },
   };
@@ -472,12 +500,82 @@ function DragHandle({
   );
 }
 
+// Where the row would land.
+export function DropLine({ style }: { style: ViewStyle }) {
+  const colors = useColors();
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        zIndex: 1,
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: colors.accent,
+        ...style,
+      }}
+    />
+  );
+}
+
+// A host's tile doubles as its drag handle, as a project's mark does.
+export function HostGrip({
+  machine,
+  drag,
+  press,
+}: {
+  machine: Machine;
+  drag: RowDrag;
+  press: () => void;
+}) {
+  const colors = useColors();
+  const sizes = useSizes();
+  const size = sizes.finger ? 32 : 26;
+  return (
+    <DragHandle
+      id={machine.serverId}
+      label={"拖拽排序 " + machine.label}
+      hint="拖动或按上下键调整主机顺序，手指需先按住"
+      drag={drag}
+      press={press}
+      style={{
+        width: sizes.finger ? sizes.hit : size + 8,
+        minHeight: sizes.hit,
+        alignSelf: "stretch",
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      {(grip) =>
+        grip ? (
+          <View
+            style={{
+              width: size,
+              height: size,
+              borderRadius: Math.round(size * 0.28),
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: colors.surface2,
+            }}
+          >
+            <Icon name="grip" color={colors.foregroundMuted} />
+          </View>
+        ) : (
+          <MachineTile machine={machine} size={size} strong={false} />
+        )
+      }
+    </DragHandle>
+  );
+}
+
 // The project's mark doubles as its drag handle.
 export function ProjectGrip({
+  id,
   project,
   drag,
   press,
 }: {
+  id: string;
   project: NodeRow;
   drag: RowDrag;
   press: () => void;
@@ -485,7 +583,7 @@ export function ProjectGrip({
   const sizes = useSizes();
   return (
     <DragHandle
-      id={project.key}
+      id={id}
       label={"拖拽排序 " + project.name}
       hint="拖动或按上下键调整项目顺序，手指需先按住"
       drag={drag}
@@ -503,15 +601,17 @@ export function ProjectGrip({
   );
 }
 
-// A session's status lamp doubles as its handle. The handle lies over the
-// lamp, so the row keeps its layout, and turns into a grip under the pointer
-// or keyboard focus. A press without movement opens the session.
-export function SessionGrip({
-  session,
+// The lamp of a session and the icon of a workspace double as their handles.
+// The handle lies over it, so the row keeps its layout, and turns into a grip
+// under the pointer or keyboard focus. A press without movement opens the row.
+export function RowGrip({
+  id,
+  node,
   drag,
   press,
 }: {
-  session: NodeRow;
+  id: string;
+  node: NodeRow;
   drag: RowDrag;
   press: () => void;
 }) {
@@ -538,9 +638,9 @@ export function SessionGrip({
       };
   return (
     <DragHandle
-      id={session.key}
-      label={"拖拽排序 " + session.name}
-      hint="拖动或按上下键调整会话顺序，手指需先按住"
+      id={id}
+      label={"拖拽排序 " + node.name}
+      hint={"拖动或按上下键调整" + levels[node.level] + "顺序，手指需先按住"}
       drag={drag}
       press={press}
       style={{ position: "absolute", top: 0, bottom: 0, ...place }}

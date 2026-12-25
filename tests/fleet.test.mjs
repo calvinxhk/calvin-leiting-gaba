@@ -56,7 +56,11 @@ const {
   projectless,
   scratchHosts,
   insertionSlot,
+  groupEnd,
+  lineId,
+  reorderHost,
   reorderProject,
+  reorderRows,
   guessIcon,
   toneNames,
   zonePaint,
@@ -384,12 +388,11 @@ test("按主机分组：主机领头，同名项目在各主机下只含本机�
       [lab, 1],
     ].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])),
   );
-  const groups = dragGroups(undefined, lines);
-  assert.equal(groups.has(alpha.key), false);
+  const groups = dragGroups(lines);
   for (const line of lines.filter((line) => line.n.a))
     assert.ok(
       groups
-        .get(line.n.key)
+        .get(lineId(line))
         ?.keys.every((key) => JSON.parse(key.slice(2))[0] === line.section) ??
         true,
     );
@@ -439,7 +442,7 @@ test("跨多个项目上下拖放，首次排序保留不可见和离线项目�
     ...all,
     children: all.children.filter((item) => item.key !== b && item.key !== d),
   };
-  const saved = reorderProject(config, all, visible, a, 3);
+  const saved = reorderProject(config, all, keys(visible), a, 3);
   assert.deepEqual(saved.manual.root, [c, b, e, d, a]);
   assert.equal(saved.sort.product, "自定义");
   assert.equal(saved.sort.agent, config.sort.agent);
@@ -453,17 +456,13 @@ test("跨多个项目上下拖放，首次排序保留不可见和离线项目�
     ...visible,
     children: [2, 4, 0].map((i) => all.children[i]),
   };
-  assert.deepEqual(reorderProject(ordered, sorted, scoped, a, 0).manual.root, [
-    a,
-    b,
-    "离线",
-    c,
-    d,
-    e,
-  ]);
-  assert.equal(reorderProject(ordered, sorted, scoped, a, 3), ordered);
-  assert.equal(reorderProject(ordered, sorted, scoped, d, 2), ordered);
-  assert.equal(reorderProject(ordered, sorted, scoped, e, 1), ordered);
+  assert.deepEqual(
+    reorderProject(ordered, sorted, keys(scoped), a, 0).manual.root,
+    [a, b, "离线", c, d, e],
+  );
+  assert.equal(reorderProject(ordered, sorted, keys(scoped), a, 3), ordered);
+  assert.equal(reorderProject(ordered, sorted, keys(scoped), d, 2), ordered);
+  assert.equal(reorderProject(ordered, sorted, keys(scoped), e, 1), ordered);
   assert.equal(
     insertionSlot(
       [
@@ -476,6 +475,135 @@ test("跨多个项目上下拖放，首次排序保留不可见和离线项目�
   );
   assert.equal(insertionSlot([{ index: 0, center: 20 }], 500), 1);
   assert.equal(insertionSlot([], 100), undefined);
+});
+
+test("按主机分组时项目只在本机内排序，各台主机互不影响，离线与重新切换后仍保留", () => {
+  const names = ["A", "B", "C"];
+  const spaces = [dev, lab].flatMap((host) =>
+    names.map((name, i) => workspace(host, String(i), name)),
+  );
+  const people = spaces.map((space, i) => ({
+    ...agents[0],
+    ref: ref(space.ref.hostId, "s" + i),
+    workspace: space.ref,
+  }));
+  const view = (config, machines = hosts) => {
+    const root = tree(machines, spaces, people, config);
+    const lines = hostSidebarRows(root, config, {}, machines);
+    const order = (host) =>
+      lines
+        .filter((l) => l.section === host && l.n.level === "product")
+        .map((l) => l.n.name)
+        .join("");
+    return { root, lines, order };
+  };
+  const drag = (config, host, name, slot) => {
+    const { root, lines } = view(config);
+    const line = lines.find((l) => l.section === host && l.n.name === name);
+    const { keys, section, ids, level } = dragGroups(lines).get(lineId(line));
+    assert.equal(level, "product");
+    assert.ok(ids.every((id) => id.startsWith(host + "|")));
+    return reorderProject(config, root, keys, line.n.key, slot, section);
+  };
+  const first = drag(config, dev, "C", 0);
+  assert.equal(view(first).order(dev), "CAB");
+  assert.equal(view(first).order(lab), "ABC");
+  const second = drag(first, lab, "A", 3);
+  assert.equal(view(second).order(dev), "CAB");
+  assert.equal(view(second).order(lab), "BCA");
+  // The list across hosts keeps an order of its own.
+  assert.deepEqual(
+    view(second).root.children.map(({ name }) => name),
+    names,
+  );
+  assert.equal(drag(second, lab, "A", 3), second);
+  // Going back to names and dragging again starts from what is on screen.
+  const named = { ...second, sort: { ...second.sort, product: "名称倒序" } };
+  assert.equal(view(named).order(dev), "CBA");
+  const third = drag(named, dev, "A", 0);
+  assert.equal(view(third).order(dev), "ACB");
+  assert.equal(view(third).order(lab), "CBA");
+});
+
+test("同一项目的工作区可以拖动，插入线落在最后一个工作区的会话之后", () => {
+  const spaces = ["一", "二", "三"].map((title, i) => ({
+    ...workspace(dev, String(i), "A"),
+    title,
+  }));
+  const people = spaces.map((space, i) => ({
+    ...agents[0],
+    ref: ref(dev, "s" + i),
+    workspace: space.ref,
+  }));
+  const open = {
+    ...config,
+    fold: Object.fromEntries(spaces.map((w) => ["s:" + w.ref.key, false])),
+  };
+  const rows = (config) =>
+    hostSidebarRows(tree(hosts, spaces, people, config), config, {}, hosts);
+  const lines = rows(open);
+  const folders = lines.filter((l) => l.n.level === "folder");
+  const group = dragGroups(lines).get(lineId(folders[0]));
+  assert.equal(group.level, "folder");
+  assert.equal(group.keys.length, 3);
+  const end = lines.find((l) => lineId(l) === groupEnd(lines, group));
+  assert.equal(end.n.a.workspace.key, folders[2].n.w.ref.key);
+  const next = reorderRows(
+    open,
+    "folder",
+    group.store,
+    group.keys,
+    group.keys[0],
+    3,
+  );
+  assert.equal(next.sort.folder, "自定义");
+  assert.deepEqual(
+    rows(next)
+      .filter((l) => l.n.level === "folder")
+      .map((l) => l.n.key),
+    [group.keys[1], group.keys[2], group.keys[0]],
+  );
+});
+
+test("主机可以手动排序，拖过置顶分界时同步置顶状态，新主机排在后面", () => {
+  const list = (config, input = machines) =>
+    hostDirectory(input, config.hostProfiles, config.manual.hosts);
+  const ids = (config, input) => list(config, input).map((m) => m.serverId);
+  const [a, b, c] = ids(config);
+  const next = reorderHost(config, list(config), a, 3);
+  assert.deepEqual(ids(next), [b, c, a]);
+  assert.deepEqual(next.hostProfiles, config.hostProfiles);
+  assert.equal(reorderHost(next, list(next), a, 3), next);
+  // A host that is gone for now returns to its place.
+  assert.deepEqual(
+    ids(
+      reorderHost(
+        next,
+        list(
+          next,
+          machines.filter((m) => m.serverId !== c),
+        ),
+        a,
+        0,
+      ),
+    ),
+    [a, c, b],
+  );
+  assert.equal(
+    ids(next, [
+      { ...machines[0], serverId: "new", label: "0" },
+      ...machines,
+    ])[3],
+    "new",
+  );
+  const pinned = setHostProfile(next, c, { alias: "", note: "", pinned: true });
+  assert.deepEqual(ids(pinned), [c, b, a]);
+  const above = reorderHost(pinned, list(pinned), a, 0);
+  assert.deepEqual(ids(above), [a, c, b]);
+  assert.equal(above.hostProfiles[a].pinned, true);
+  const below = reorderHost(above, list(above), a, 3);
+  assert.deepEqual(ids(below), [c, b, a]);
+  assert.equal(below.hostProfiles[a], undefined);
 });
 
 test("拖动只按已测量的同组行定位，乱序、跳行和中心线边界保持原有顺序", () => {

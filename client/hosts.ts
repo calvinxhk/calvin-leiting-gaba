@@ -58,12 +58,19 @@ export function setHostProfile(
   return { ...config, hostProfiles };
 }
 
+// Where the order of the hosts themselves is kept in `Config.manual`.
+export const hostListKey = "hosts";
+
 // A server ID identifies one daemon, not necessarily a physical machine.
 // A new daemon with the same name must never take over a saved selection.
 export function hostDirectory(
   hosts: readonly Host[],
   profiles: Config["hostProfiles"] = {},
+  // Hosts in the order the user dragged them to. Later ones follow by name.
+  order: readonly string[] = [],
 ): Machine[] {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const place = (id: string) => rank.get(id) ?? order.length;
   const tones = assignTones(hosts, (id) => profiles[id]?.color);
   const machines = Array.from(
     new Map(hosts.map((host) => [host.serverId, host])).values(),
@@ -89,6 +96,7 @@ export function hostDirectory(
     .sort(
       (left, right) =>
         Number(right.pinned) - Number(left.pinned) ||
+        place(left.serverId) - place(right.serverId) ||
         compareNames(left.label, right.label) ||
         left.serverId.localeCompare(right.serverId),
     );

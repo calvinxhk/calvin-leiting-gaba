@@ -1,14 +1,17 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
 import {
   connectionNames,
   hostCounts,
+  hostListKey,
   setHostProfile,
   type Machine,
 } from "./hosts";
 import { Icon, Tool, tooltip } from "./icons";
 import { visibleRoot, type Config, type NodeRow } from "./model";
+import { reorderHost, type DragGroup } from "./project-order";
+import { DropLine, HostGrip, useRowDrag } from "./row-drag";
 import {
   Button,
   Input,
@@ -248,12 +251,27 @@ export function HostPicker({
   const colors = useColors();
   const sizes = useSizes();
   const [editing, edit] = useState("");
-  const Body = sizes.finger ? View : ScrollView;
   const counts = hostCounts(all, config);
   const visible = visibleRoot(all, config);
   const online = hosts.filter((host) => host.status === "online").length;
   const scopes = config.hostScopes;
   const everything = !scopes.length;
+  const groups = useMemo(() => {
+    const ids = hosts.map((host) => host.serverId);
+    const group: DragGroup = {
+      id: hostListKey,
+      store: hostListKey,
+      level: "host",
+      ids,
+      keys: ids,
+      names: hosts.map((host) => host.label),
+    };
+    return new Map(ids.length > 1 ? ids.map((id) => [id, group]) : []);
+  }, [hosts]);
+  const drag = useRowDrag(groups, saving || !!editing, (_, source, slot) => {
+    const next = reorderHost(config, hosts, source, slot);
+    if (next !== config) void save(next);
+  });
   // Every host again is a final choice, like before, and ends the picker.
   async function showAll() {
     if (everything || (await save({ ...config, hostScopes: [] }))) close();
@@ -270,6 +288,179 @@ export function HostPicker({
       hostScopes: next.filter((item) => known.has(item)),
     });
   }
+  const rows = (
+    <>
+      <ActionRow
+        label="查看全部主机"
+        selected={everything}
+        disabled={saving}
+        on={() => void showAll()}
+      >
+        <Icon name="host" role="symbol" color={colors.accentText} />
+        <T flex bold>
+          全部主机
+        </T>
+        <T size={sizes.secondary} muted>
+          {visible.children.length} 项目 · {visible.total} 会话
+        </T>
+        {everything && <Icon name="check" color={colors.accentText} />}
+      </ActionRow>
+      {hosts.map((machine, index) => {
+        const { serverId, status, label, original, alias, pinned, note } =
+          machine;
+        const selected = scopes.includes(serverId);
+        const live = status === "online";
+        // A ticked host that went offline can still be unticked.
+        const locked = saving || (!live && !selected);
+        const choose = () => {
+          if (!locked) toggle(serverId);
+        };
+        const count = counts.get(serverId);
+        const extra = [note, alias && alias !== original && original]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <View
+            key={serverId}
+            style={{
+              opacity: drag.hint?.source === serverId ? 0.55 : 1,
+              borderBottomWidth: 1,
+              borderColor: colors.border,
+              paddingVertical: 4,
+            }}
+          >
+            {drag.hint?.slot === index && (
+              <DropLine style={{ left: 2, right: 2, top: -1 }} />
+            )}
+            {drag.hint?.slot === hosts.length && index === hosts.length - 1 && (
+              <DropLine style={{ left: 2, right: 2, bottom: -1 }} />
+            )}
+            <View
+              ref={(node) => drag.register(serverId, index, node)}
+              collapsable={false}
+              style={{ ...row, gap: 2 }}
+            >
+              {hosts.length > 1 && (
+                <HostGrip machine={machine} drag={drag} press={choose} />
+              )}
+              <ActionRow
+                fill
+                checked={selected}
+                checkRole="checkbox"
+                selected={selected}
+                disabled={locked}
+                label={
+                  (live ? "" : connectionNames[status] + " ") +
+                  [label, original !== label && original, serverId]
+                    .filter(Boolean)
+                    .join(" · ")
+                }
+                on={choose}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={{ ...row, gap: 4 }}>
+                    <Icon
+                      name={selected ? "checked" : "unchecked"}
+                      color={
+                        selected
+                          ? colors.accentText
+                          : live
+                            ? colors.foregroundMuted
+                            : colors.border
+                      }
+                    />
+                    <View
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 4,
+                        marginHorizontal: 2,
+                        backgroundColor: live
+                          ? colors.lampSuccess
+                          : status === "error"
+                            ? colors.lampDanger
+                            : status === "connecting"
+                              ? colors.lampWarning
+                              : colors.border,
+                      }}
+                    />
+                    <T
+                      bold
+                      flex
+                      lines={2}
+                      color={live ? colors.foreground : colors.foregroundMuted}
+                    >
+                      {label}
+                    </T>
+                    {pinned && <Icon name="pin" color={colors.accentText} />}
+                    <T
+                      size={sizes.secondary}
+                      color={
+                        live
+                          ? colors.statusSuccess
+                          : status === "error"
+                            ? colors.statusDanger
+                            : colors.foregroundMuted
+                      }
+                    >
+                      {connectionNames[status]}
+                    </T>
+                  </View>
+                  {!!extra && (
+                    <View style={{ paddingLeft: sizes.action + 4 }}>
+                      <T size={sizes.secondary} muted lines={2}>
+                        {extra}
+                      </T>
+                    </View>
+                  )}
+                  <View
+                    style={{ ...wrap, gap: 4, paddingLeft: sizes.action + 4 }}
+                  >
+                    {currentHostId === serverId && (
+                      <T bold size={sizes.secondary} color={colors.accentText}>
+                        当前所在
+                      </T>
+                    )}
+                    {live && (
+                      <T muted size={sizes.secondary}>
+                        {count?.projects || 0} 项目 · {count?.sessions || 0}{" "}
+                        会话
+                      </T>
+                    )}
+                    {!!count?.need && (
+                      <T size={sizes.secondary} color={colors.statusWarning}>
+                        {count.need} 待处理
+                      </T>
+                    )}
+                  </View>
+                </View>
+              </ActionRow>
+              <Tool
+                icon="edit"
+                label={"编辑主机 " + label}
+                selected={editing === serverId}
+                on={() => edit(editing === serverId ? "" : serverId)}
+              />
+            </View>
+            {editing === serverId && (
+              <EditMachine
+                machine={machine}
+                config={config}
+                saving={saving}
+                save={save}
+                close={() => edit("")}
+              />
+            )}
+          </View>
+        );
+      })}
+      {!hosts.length && (
+        <T muted size={sizes.control}>
+          暂无主机
+        </T>
+      )}
+    </>
+  );
   return (
     <View style={{ flex: sizes.finger ? undefined : 1, gap: 6 }}>
       {!sizes.finger && (
@@ -283,172 +474,33 @@ export function HostPicker({
           <Tool icon="close" label="关闭主机管理" on={close} />
         </View>
       )}
-      <Body
-        {...(sizes.finger
-          ? {}
-          : {
-              style: { flex: 1 },
-              keyboardShouldPersistTaps: "handled" as const,
-            })}
+      <View
+        ref={drag.viewport}
+        collapsable={false}
+        style={{ flex: sizes.finger ? undefined : 1 }}
       >
-        <ActionRow
-          label="查看全部主机"
-          selected={everything}
-          disabled={saving}
-          on={() => void showAll()}
-        >
-          <Icon name="host" role="symbol" color={colors.accentText} />
-          <T flex bold>
-            全部主机
-          </T>
-          <T size={sizes.secondary} muted>
-            {visible.children.length} 项目 · {visible.total} 会话
-          </T>
-          {everything && <Icon name="check" color={colors.accentText} />}
-        </ActionRow>
-        {hosts.map((machine) => {
-          const { serverId, status, label, original, alias, pinned, note } =
-            machine;
-          const selected = scopes.includes(serverId);
-          const live = status === "online";
-          const count = counts.get(serverId);
-          const extra = [note, alias && alias !== original && original]
-            .filter(Boolean)
-            .join(" · ");
-          return (
-            <View
-              key={serverId}
-              style={{
-                borderBottomWidth: 1,
-                borderColor: colors.border,
-                paddingVertical: 4,
-              }}
-            >
-              <View style={{ ...row, gap: 2 }}>
-                <ActionRow
-                  fill
-                  checked={selected}
-                  checkRole="checkbox"
-                  selected={selected}
-                  // A ticked host that went offline can still be unticked.
-                  disabled={saving || (!live && !selected)}
-                  label={
-                    (live ? "" : connectionNames[status] + " ") +
-                    [label, original !== label && original, serverId]
-                      .filter(Boolean)
-                      .join(" · ")
-                  }
-                  on={() => toggle(serverId)}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <View style={{ ...row, gap: 4 }}>
-                      <Icon
-                        name={selected ? "checked" : "unchecked"}
-                        color={
-                          selected
-                            ? colors.accentText
-                            : live
-                              ? colors.foregroundMuted
-                              : colors.border
-                        }
-                      />
-                      <View
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: 4,
-                          marginHorizontal: 2,
-                          backgroundColor: live
-                            ? colors.lampSuccess
-                            : status === "error"
-                              ? colors.lampDanger
-                              : status === "connecting"
-                                ? colors.lampWarning
-                                : colors.border,
-                        }}
-                      />
-                      <T
-                        bold
-                        flex
-                        lines={2}
-                        color={
-                          live ? colors.foreground : colors.foregroundMuted
-                        }
-                      >
-                        {label}
-                      </T>
-                      {pinned && <Icon name="pin" color={colors.accentText} />}
-                      <T
-                        size={sizes.secondary}
-                        color={
-                          live
-                            ? colors.statusSuccess
-                            : status === "error"
-                              ? colors.statusDanger
-                              : colors.foregroundMuted
-                        }
-                      >
-                        {connectionNames[status]}
-                      </T>
-                    </View>
-                    {!!extra && (
-                      <View style={{ paddingLeft: sizes.action + 4 }}>
-                        <T size={sizes.secondary} muted lines={2}>
-                          {extra}
-                        </T>
-                      </View>
-                    )}
-                    <View
-                      style={{ ...wrap, gap: 4, paddingLeft: sizes.action + 4 }}
-                    >
-                      {currentHostId === serverId && (
-                        <T
-                          bold
-                          size={sizes.secondary}
-                          color={colors.accentText}
-                        >
-                          当前所在
-                        </T>
-                      )}
-                      {live && (
-                        <T muted size={sizes.secondary}>
-                          {count?.projects || 0} 项目 · {count?.sessions || 0}{" "}
-                          会话
-                        </T>
-                      )}
-                      {!!count?.need && (
-                        <T size={sizes.secondary} color={colors.statusWarning}>
-                          {count.need} 待处理
-                        </T>
-                      )}
-                    </View>
-                  </View>
-                </ActionRow>
-                <Tool
-                  icon="edit"
-                  label={"编辑主机 " + label}
-                  selected={editing === serverId}
-                  on={() => edit(editing === serverId ? "" : serverId)}
-                />
-              </View>
-              {editing === serverId && (
-                <EditMachine
-                  machine={machine}
-                  config={config}
-                  saving={saving}
-                  save={save}
-                  close={() => edit("")}
-                />
-              )}
-            </View>
-          );
-        })}
-        {!hosts.length && (
-          <T muted size={sizes.control}>
-            暂无主机
-          </T>
+        {sizes.finger ? (
+          rows
+        ) : (
+          <ScrollView
+            ref={(node) => {
+              drag.list.current = node && {
+                scrollToOffset: ({ offset, animated }) =>
+                  node.scrollTo({ y: offset, animated }),
+              };
+            }}
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={16}
+            onScroll={({ nativeEvent }) =>
+              drag.onScroll(nativeEvent.contentOffset.y)
+            }
+            onContentSizeChange={(_, height) => drag.contentHeight(height)}
+          >
+            {rows}
+          </ScrollView>
         )}
-      </Body>
+      </View>
     </View>
   );
 }

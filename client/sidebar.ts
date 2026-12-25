@@ -2,6 +2,7 @@ import {
   branchRow,
   stageCounts,
   folderTitle,
+  hostOrderKey,
   shortWorkspaceId,
   sortChildren,
   tasks,
@@ -390,6 +391,33 @@ function sessionRows(
   return output;
 }
 
+// Where a row can be found again. A project repeats under each host section.
+export const lineId = (line: Pick<SidebarLine, "n" | "section">) =>
+  (line.section ? line.section + "|" : "") + line.n.key;
+
+// The projects each host holds, in the order its zone lists them. A zone the
+// user has arranged keeps its own order. Until then it follows the fleet's.
+export function hostSections(root: NodeRow, config: Config) {
+  const sections = new Map<string, NodeRow[]>();
+  for (const project of root.children)
+    for (const machine of project.children) {
+      if (!machine.h) continue;
+      const id = machine.h.serverId;
+      const projects = sections.get(id) ?? [];
+      projects.push(branchRow(project.key, project.name, "product", [machine]));
+      sections.set(id, projects);
+    }
+  if (config.sort.product === "自定义")
+    for (const [id, projects] of sections) {
+      const saved = config.manual[hostOrderKey(id)];
+      if (!saved) continue;
+      const rank = new Map(saved.map((key, index) => [key, index]));
+      const place = ({ key }: NodeRow) => rank.get(key) ?? saved.length;
+      projects.sort((a, b) => place(a) - place(b));
+    }
+  return sections;
+}
+
 // Hosts lead and each carries the projects it holds. A project on two hosts
 // appears under both, holding only that host's workspaces. Project keys stay
 // the same, so folds, creators and visibility follow the project as before.
@@ -401,15 +429,7 @@ export function hostSidebarRows(
   hosts: readonly Host[],
   options: RowOptions = {},
 ): SidebarLine[] {
-  const sections = new Map<string, NodeRow[]>();
-  for (const project of root.children)
-    for (const machine of project.children) {
-      if (!machine.h) continue;
-      const id = machine.h.serverId;
-      const projects = sections.get(id) ?? [];
-      projects.push(branchRow(project.key, project.name, "product", [machine]));
-      sections.set(id, projects);
-    }
+  const sections = hostSections(root, config);
   if (!sections.size) return [];
   const output: SidebarLine[] = [];
   let index = 0;
@@ -457,7 +477,7 @@ export function hostSidebarRows(
           section: id,
           cap: line.n.level === "product" && !line.marks,
           foot: !line.marks && (!next || next.n.level === "product"),
-          // Drag groups are per host, though the order is saved per project.
+          // Rows only move within their own host.
           group: id + "|" + (line.group ?? line.parent.key),
         });
       });

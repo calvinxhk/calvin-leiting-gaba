@@ -30,7 +30,7 @@ import {
 } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { loneIdleParents, activityGaps, schema, type W, type A } from "./model";
-import { hostDirectory, fleetView } from "./hosts";
+import { hostDirectory, hostListKey, fleetView } from "./hosts";
 const settings = defineSettings({
   id: "product-layout",
   scope: "device",
@@ -320,9 +320,10 @@ export function useData() {
     );
   }, [ws, online]);
   const config = prefs.status === "ready" ? prefs.values : null;
+  const order = config?.manual[hostListKey];
   const directory = useMemo(
-    () => hostDirectory(hosts, config?.hostProfiles),
-    [hosts, config?.hostProfiles],
+    () => hostDirectory(hosts, config?.hostProfiles, order),
+    [hosts, config?.hostProfiles, order],
   );
   const view = useMemo(
     () => config && fleetView(directory, ws, agents, config),

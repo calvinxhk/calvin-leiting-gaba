@@ -29,7 +29,6 @@ const {
   toggleEmptyProjects,
   showAllProjects,
   schema,
-  move,
   classify,
   unreadDock,
   unreadDocks,
@@ -40,7 +39,7 @@ const {
   workspaceCount,
   workspaceGroups,
   sessionLocation,
-  reorderSessions,
+  reorderRows,
   dragGroups,
 } = await import(
   "data:text/javascript;base64," +
@@ -410,18 +409,6 @@ test("全部八条按阶段分完，休眠后再开工、归档和恢复都不�
   check(sessions, { all: 7, running: 5, need: 1, finished: 1 });
   check([...sessions, archived], { all: 8, running: 5, need: 1, finished: 2 });
 });
-test("自定义排序移动时保留离线条目的位置", () => {
-  const root = run(),
-    [a, b] = root.children;
-  const c = move(defaults, root, b, -1);
-  assert.equal(run(c).children[0].key, b.key);
-  const x = { ...c, manual: { root: [b.key, "hidden", a.key] } };
-  assert.deepEqual(move(x, run(x), a, -1).manual.root, [
-    a.key,
-    "hidden",
-    b.key,
-  ]);
-});
 test("50 台主机、1000 个工作区、10000 个会话汇总", () => {
   const fleet = Array.from({ length: 50 }, (_, i) => ({
     ...hosts[0],
@@ -678,7 +665,7 @@ test("拖动会话保存顺序，跨主机和工作区保留其他会话位置�
     mapping: { "a:dir2": "alpha" },
   };
   const lines = sidebarRows(run(config), config, { agentKey: "a:two" });
-  const groups = dragGroups(run(config), lines);
+  const groups = dragGroups(lines);
   const sessions = groups.get(lines[1].n.key);
   assert.equal(sessions.level, "agent");
   assert.deepEqual(sessions.names, ["task3", "task1", "task0"]);
@@ -688,8 +675,9 @@ test("拖动会话保存顺序，跨主机和工作区保留其他会话位置�
     sessions,
   );
   const last = lines[3];
-  const next = reorderSessions(
+  const next = reorderRows(
     config,
+    "agent",
     sessions.store,
     sessions.keys,
     last.n.key,
@@ -707,8 +695,9 @@ test("拖动会话保存顺序，跨主机和工作区保留其他会话位置�
   // Dropping a session on its own place, or a session no longer shown, saves nothing.
   for (const slot of [0, 1])
     assert.equal(
-      reorderSessions(
+      reorderRows(
         config,
+        "agent",
         sessions.store,
         sessions.keys,
         sessions.keys[0],
@@ -717,7 +706,7 @@ test("拖动会话保存顺序，跨主机和工作区保留其他会话位置�
       config,
     );
   assert.equal(
-    reorderSessions(config, sessions.store, sessions.keys, "a:missing", 0),
+    reorderRows(config, "agent", sessions.store, sessions.keys, "a:missing", 0),
     config,
   );
   const fresh = {
@@ -743,8 +732,15 @@ test("拖动会话保存顺序，跨主机和工作区保留其他会话位置�
     next,
   );
   const shown = sidebarRows(offline, next, { agentKey: "a:two" });
-  const pair = dragGroups(offline, shown).get(shown[1].n.key);
-  const swapped = reorderSessions(next, pair.store, pair.keys, pair.keys[1], 0);
+  const pair = dragGroups(shown).get(shown[1].n.key);
+  const swapped = reorderRows(
+    next,
+    "agent",
+    pair.store,
+    pair.keys,
+    pair.keys[1],
+    0,
+  );
   assert.deepEqual(
     sidebarRows(run(swapped), swapped, { agentKey: "a:two" }).map(
       (line) => line.n.name,

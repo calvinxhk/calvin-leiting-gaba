@@ -29,8 +29,9 @@ import { Monograms } from "./project-icon";
 import { useRowDrag } from "./row-drag";
 import {
   dragGroups,
+  groupEnd,
   reorderProject,
-  reorderSessions,
+  reorderRows,
   type DragGroup,
 } from "./project-order";
 import { setProjectVisible, showAllProjects } from "./project-preferences";
@@ -43,8 +44,9 @@ import {
   sessionMatcher,
   sidebarRows,
   hostSidebarRows,
-  splitIdle,
+  lineId,
   type Selection,
+  type SidebarLine,
 } from "./sidebar";
 import type { Focus } from "./stages";
 import { compactStatus, monograms, type IconName } from "./design";
@@ -73,6 +75,8 @@ export type Nav = Selection & {
   agent: (a: A) => void;
   folder: (w: Pick<W, "ref">) => void;
 };
+// On a low panel the tabs and what belongs under them scroll with the lines.
+type Row = SidebarLine | "tabs" | "notes";
 const emptyFocus: Record<Exclude<Focus, "all">, string> = {
   need: "暂无待应答会话",
   running: "暂无执行中会话",
@@ -149,6 +153,9 @@ export function Directory({
   const [unreadOnly, setUnreadOnly] = useState(false);
   const brandRow = useBrandRow();
   const [width, measure] = useState(0);
+  const [panelHeight, measurePanel] = useState(0);
+  const [entranceHeight, measureEntrances] = useState(0);
+  const [tabsHeight, measureTabs] = useState(0);
   const [viewportHeight, measureViewport] = useState(0);
   const [contentHeight, measureContent] = useState(0);
   const tight = width > 0 && width < 272;
@@ -269,6 +276,13 @@ export function Directory({
     hostFirst,
     hosts,
   ]);
+  // A phone on its side, or a small one, has room for little more than the
+  // list. There all but the tabs scrolls away with it, in the same order.
+  const low = panelHeight < (touch ? 420 : 340);
+  const rows = useMemo<Row[]>(
+    () => (low ? ["tabs", "notes", ...lines] : lines),
+    [low, lines],
+  );
   const plates = useMemo(
     () =>
       // The list counts its own header as the first child.
@@ -277,25 +291,15 @@ export function Directory({
       ),
     [lines],
   );
-  // Projects move among the ones in use. The idle ones wait on their shelf.
-  const movable = useMemo(
-    () =>
-      !root || whole || c?.workspaceView === "flat"
-        ? root
-        : { ...root, children: splitIdle(root).active },
-    [root, whole, c?.workspaceView],
-  );
-  // Projects repeat under each host, so only sessions move by hand there.
-  const groups = useMemo(
-    () => dragGroups(hostFirst ? undefined : movable, lines),
-    [movable, lines, hostFirst],
-  );
-  function drop(group: DragGroup, source: string, slot: number) {
-    if (!view || !c || !movable) return;
+  const groups = useMemo(() => dragGroups(lines), [lines]);
+  function drop(group: DragGroup, id: string, slot: number) {
+    if (!view || !c) return;
+    const { level, store, keys, section } = group;
+    const source = keys[group.ids.indexOf(id)];
     const next =
-      group.level === "product"
-        ? reorderProject(c, view.all, movable, source, slot)
-        : reorderSessions(c, group.store, group.keys, source, slot);
+      level === "folder" || level === "agent"
+        ? reorderRows(c, level, store, keys, source, slot)
+        : reorderProject(c, view.all, keys, source, slot, section);
     if (next !== c) void save(next);
   }
   const drag = useRowDrag(
@@ -310,6 +314,11 @@ export function Directory({
       tab === "项目",
     drop,
   );
+  const { hint } = drag;
+  const last =
+    hint && hint.slot === hint.group.ids.length
+      ? groupEnd(lines, hint.group)
+      : undefined;
   // Changing the host starts a new list. Opening and dismissing a settings
   // sheet without changing the scope must keep the current scroll position.
   useLayoutEffect(() => {
@@ -359,7 +368,11 @@ export function Directory({
     (host) => host.status === "online",
   ).length;
   function changeFocus(next: Focus, onlyUnread = false) {
-    drag.list.current?.scrollToOffset({ offset: 0, animated: false });
+    // Results start right below the tabs.
+    drag.list.current?.scrollToOffset({
+      offset: low ? entranceHeight : 0,
+      animated: false,
+    });
     setFocus(next);
     setUnreadOnly(onlyUnread);
   }
@@ -598,9 +611,6 @@ export function Directory({
       )}
     </>
   );
-  // A phone on its side has room for little more than the list, so there the
-  // button and the hosts' nameplates scroll away with it.
-  const shallow = windowHeight < 480;
   const quickCreate = launch && !manual && !edit && (
     <QuickCreate
       name={placeName(launch, root.children)}
@@ -611,6 +621,51 @@ export function Directory({
     />
   );
   const latest = unread.latest;
+  // Neither of these depends on the tab in use, so both stand above the tabs.
+  const entrances = (
+    <View
+      onLayout={(event) => measureEntrances(event.nativeEvent.layout.height)}
+    >
+      {quickCreate}
+      {latest?.a && !manual && !edit && (
+        <View
+          accessibilityLiveRegion="polite"
+          style={{
+            ...row,
+            paddingHorizontal: 4,
+            marginBottom: 8,
+            borderRadius: sizes.radius,
+            backgroundColor: colors.surface1,
+          }}
+        >
+          <ActionRow
+            fill
+            label={
+              "打开最新靠港未读会话 " +
+              latest.name +
+              " · " +
+              hostLabel(hosts, latest.a.ref.hostId)
+            }
+            on={() => nav.agent(latest.a!)}
+          >
+            <Icon name="agent" color={colors.accentText} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T bold tabular color={colors.accentText} size={sizes.secondary}>
+                靠港未读 {unread.count}
+              </T>
+              <T size={sizes.control}>{latest.name}</T>
+            </View>
+            <Icon name="open" color={colors.foregroundMuted} />
+          </ActionRow>
+          <Button
+            small
+            label={filtering ? "全部已靠港" : "只看未读"}
+            on={() => changeFocus("finished", !filtering)}
+          />
+        </View>
+      )}
+    </View>
+  );
   const header = (
     <View
       style={{
@@ -619,54 +674,7 @@ export function Directory({
           (!touch && tab) || hiddenCurrent || manual || edit ? 8 : 0,
       }}
     >
-      {shallow && quickCreate}
       {!touch && controls}
-      {latest?.a &&
-        !manual &&
-        !edit &&
-        !tab &&
-        (focus === "all" || focus === "finished") && (
-          <View
-            accessibilityLiveRegion="polite"
-            style={{
-              ...row,
-              paddingHorizontal: 4,
-              marginBottom: 4,
-              borderRadius: sizes.radius,
-              backgroundColor: colors.surface1,
-            }}
-          >
-            <ActionRow
-              fill
-              label={
-                "打开最新靠港未读会话 " +
-                latest.name +
-                " · " +
-                hostLabel(hosts, latest.a.ref.hostId)
-              }
-              on={() => nav.agent(latest.a!)}
-            >
-              <Icon name="agent" color={colors.accentText} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <T
-                  bold
-                  tabular
-                  color={colors.accentText}
-                  size={sizes.secondary}
-                >
-                  靠港未读 {unread.count}
-                </T>
-                <T size={sizes.control}>{latest.name}</T>
-              </View>
-              <Icon name="open" color={colors.foregroundMuted} />
-            </ActionRow>
-            <Button
-              small
-              label={filtering ? "全部已靠港" : "只看未读"}
-              on={() => changeFocus("finished", !filtering)}
-            />
-          </View>
-        )}
       {focus === "finished" && listed.total > 0 && (
         <View style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
           <T muted tabular size={sizes.secondary} lines={3}>
@@ -695,11 +703,119 @@ export function Directory({
       )}
     </View>
   );
+  const tabs = (
+    <View
+      onLayout={(event) => measureTabs(event.nativeEvent.layout.height)}
+      style={{
+        paddingBottom: 6,
+        // Rows pass under the tabs once they stay at the top.
+        backgroundColor: low ? colors.surface0 : undefined,
+      }}
+    >
+      {(drag.hint || drag.lifted) && (
+        <View
+          style={{
+            ...row,
+            position: "absolute",
+            left: 6,
+            right: 6,
+            top: 0,
+            bottom: 6,
+          }}
+        >
+          <T bold size={sizes.control} color={colors.accentText}>
+            {!drag.hint
+              ? "拖到目标位置后松手"
+              : drag.hint.slot === drag.hint.group.ids.length
+                ? drag.hint.group.level === "product"
+                  ? "放到末尾"
+                  : "放到最后"
+                : "放到「" + drag.hint.group.names[drag.hint.slot] + "」前"}
+          </T>
+        </View>
+      )}
+      <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
+        <StatusTabs
+          root={root}
+          tight={compactStatus(width, root.total, fontScale, sizes)}
+          width={width}
+          value={focus}
+          unread={unread.count}
+          change={(next) =>
+            // Pressing the tab in use only returns to the top.
+            changeFocus(next, next === focus && unreadOnly)
+          }
+        />
+      </View>
+    </View>
+  );
+  const elsewhere = outside && nav.currentHostId && (
+    <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
+      <T flex muted lines={2} size={sizes.secondary}>
+        {agentKey ? "当前会话在 " : "当前工作区在 "}
+        {hostLabel(hosts, nav.currentHostId)}
+      </T>
+      <Button
+        small
+        label="定位当前"
+        disabled={prefs.saving}
+        on={() => {
+          // Bring the current host into view beside the chosen ones.
+          const hostScopes = [...c.hostScopes, nav.currentHostId!];
+          const project = selectedProject(all.children, nav);
+          const next = project ? setProjectVisible(c, project, true) : c;
+          void save({ ...next, hostScopes });
+        }}
+      />
+    </View>
+  );
+  const empty =
+    focus !== "all" ? (
+      <Empty
+        icon={focus === "need" ? "done" : "agent"}
+        title={emptyFocus[focus]}
+      >
+        <Button small label="查看全部" on={() => changeFocus("all")} />
+      </Empty>
+    ) : (
+      <Empty
+        icon={unavailable || !online ? "host" : "product"}
+        title={
+          unavailable
+            ? "所选主机尚未连接"
+            : !online
+              ? "等待主机连接"
+              : hiddenCount
+                ? "已隐藏全部项目"
+                : "当前没有可见工作区"
+        }
+      >
+        {scoped_ && (
+          <Button
+            small
+            label="查看全部主机"
+            disabled={prefs.saving}
+            on={() => void save({ ...c, hostScopes: [] })}
+          />
+        )}
+        {!!hiddenCount && (
+          <Button
+            label="全部显示"
+            small
+            disabled={prefs.saving}
+            on={() => void save(showAllProjects(c))}
+          />
+        )}
+      </Empty>
+    );
   return (
     <Monograms.Provider value={marks}>
       <View
         style={layout}
-        onLayout={(event) => measure(event.nativeEvent.layout.width)}
+        onLayout={({ nativeEvent }) => {
+          measure(nativeEvent.layout.width);
+          measurePanel(nativeEvent.layout.height);
+        }}
       >
         <StationBackdrop
           width={width}
@@ -722,258 +838,180 @@ export function Directory({
             {projectSettings || (tab ? controls : overviewMenu)}
           </TouchSheet>
         )}
-        <View style={{ paddingBottom: 6 }}>
-          {(drag.hint || drag.lifted) && (
+        {/* The arrangement depends on the height, so nothing shows before it
+            is known. Rows would otherwise be built twice. */}
+        {panelHeight > 0 && (
+          <>
+            {!low && entrances}
+            {!low && tabs}
+            {!low && elsewhere}
             <View
               style={{
-                ...row,
-                position: "absolute",
-                left: 6,
-                right: 6,
-                top: 0,
-                bottom: 6,
-              }}
-            >
-              <T bold size={sizes.control} color={colors.accentText}>
-                {!drag.hint
-                  ? "拖到目标位置后松手"
-                  : drag.hint.slot === drag.hint.group.keys.length
-                    ? drag.hint.group.level === "product"
-                      ? "放到末尾"
-                      : "放到最后"
-                    : "放到「" + drag.hint.group.names[drag.hint.slot] + "」前"}
-              </T>
-            </View>
-          )}
-          <View style={{ opacity: drag.hint || drag.lifted ? 0 : 1 }}>
-            <StatusTabs
-              root={root}
-              tight={compactStatus(width, root.total, fontScale, sizes)}
-              width={width}
-              value={focus}
-              unread={unread.count}
-              change={(next) =>
-                // Pressing the tab in use only returns to the top.
-                changeFocus(next, next === focus && unreadOnly)
-              }
-            />
-          </View>
-        </View>
-        {!shallow && quickCreate}
-        {outside && nav.currentHostId && (
-          <View style={{ ...row, paddingHorizontal: 6, paddingBottom: 6 }}>
-            <T flex muted lines={2} size={sizes.secondary}>
-              {agentKey ? "当前会话在 " : "当前工作区在 "}
-              {hostLabel(hosts, nav.currentHostId)}
-            </T>
-            <Button
-              small
-              label="定位当前"
-              disabled={prefs.saving}
-              on={() => {
-                // Bring the current host into view beside the chosen ones.
-                const hostScopes = [...c.hostScopes, nav.currentHostId!];
-                const project = selectedProject(all.children, nav);
-                const next = project ? setProjectVisible(c, project, true) : c;
-                void save({ ...next, hostScopes });
-              }}
-            />
-          </View>
-        )}
-        <View
-          style={{
-            flex: 1,
-            minHeight: 0,
-            // A browser would otherwise let the longest name in the list
-            // widen a sidebar that sizes itself to its content.
-            ...(Platform.OS === "web" && { width: 0, minWidth: "100%" }),
-          }}
-          ref={drag.viewport}
-          onLayout={(event) => measureViewport(event.nativeEvent.layout.height)}
-          collapsable={false}
-        >
-          <FlatList
-            ref={drag.list}
-            initialNumToRender={Math.max(
-              10,
-              Math.ceil(windowHeight / sizes.row),
-            )}
-            onContentSizeChange={(_, height) => {
-              drag.contentHeight(height);
-              measureContent(height);
-            }}
-            onScroll={(event) =>
-              drag.onScroll(event.nativeEvent.contentOffset.y)
-            }
-            scrollEventThrottle={16}
-            scrollEnabled={!drag.lifted}
-            ListFooterComponent={
-              <View style={{ paddingBottom: 12 }}>
-                {drag.hint?.group.id === root.key &&
-                  drag.hint.slot === movable?.children.length && (
-                    <View
-                      style={{
-                        height: 2,
-                        borderRadius: 1,
-                        backgroundColor: colors.accent,
-                      }}
-                    />
-                  )}
-                {hiddenCount > 0 && !narrowed && lines.length > 0 && (
-                  <View
-                    style={{
-                      ...row,
-                      paddingTop: touch ? 3 : 10,
-                      paddingLeft: 2,
-                    }}
-                  >
-                    <Tool
-                      icon="hidden"
-                      label="管理已隐藏项目"
-                      caption={"已隐藏 " + hiddenCount + " 个项目"}
-                      on={manageProjects}
-                    />
-                  </View>
-                )}
-              </View>
-            }
-            // A browser that scrolls to a focused row stops it below the
-            // nameplate instead of under it.
-            style={
-              {
                 flex: 1,
-                scrollPaddingTop:
-                  hostFirst && !shallow ? plateHeight(sizes) + 4 : 0,
-              } as ViewStyle
-            }
-            keyboardShouldPersistTaps="handled"
-            data={lines}
-            stickyHeaderIndices={shallow ? [] : plates}
-            keyExtractor={(l) => (l.section ? l.section + "|" : "") + l.n.key}
-            ListHeaderComponent={header}
-            ListEmptyComponent={
-              focus !== "all" ? (
-                <Empty
-                  icon={focus === "need" ? "done" : "agent"}
-                  title={emptyFocus[focus]}
-                >
-                  <Button
-                    small
-                    label="查看全部"
-                    on={() => changeFocus("all")}
-                  />
-                </Empty>
-              ) : (
-                <Empty
-                  icon={unavailable || !online ? "host" : "product"}
-                  title={
-                    unavailable
-                      ? "所选主机尚未连接"
-                      : !online
-                        ? "等待主机连接"
-                        : hiddenCount
-                          ? "已隐藏全部项目"
-                          : "当前没有可见工作区"
-                  }
-                >
-                  {scoped_ && (
-                    <Button
-                      small
-                      label="查看全部主机"
-                      disabled={prefs.saving}
-                      on={() => void save({ ...c, hostScopes: [] })}
-                    />
-                  )}
-                  {!!hiddenCount && (
-                    <Button
-                      label="全部显示"
-                      small
-                      disabled={prefs.saving}
-                      on={() => void save(showAllProjects(c))}
-                    />
-                  )}
-                </Empty>
-              )
-            }
-            renderItem={({ item, index }) => {
-              const machine =
-                item.section &&
-                hosts.find((host) => host.serverId === item.section);
-              if (machine && item.n.key.startsWith("host:"))
-                return (
-                  <HostPlate
-                    line={item}
-                    machine={machine}
-                    config={c}
-                    current={item.section === nav.currentHostId}
-                    saving={prefs.saving}
-                    save={save}
-                  />
-                );
-              const content =
-                item.marks === "dock" ? (
-                  <Dock
-                    line={item}
-                    open={() =>
-                      void save({
-                        ...c,
-                        fold: { ...c.fold, ["host:" + item.section]: false },
-                      })
-                    }
-                  />
-                ) : item.marks ? (
-                  <IdleShelf
-                    line={item}
-                    config={c}
-                    saving={prefs.saving}
-                    save={save}
-                  />
-                ) : (
-                  <SidebarItem
-                    moveRow={(key, slot) => {
-                      const group = groups.get(key);
-                      if (group) drop(group, key, slot);
-                    }}
-                    line={item}
-                    afterGroup={!!lines[index - 1]?.n.a}
-                    config={c}
-                    nav={nav}
-                    hosts={hosts}
-                    saving={prefs.saving}
-                    save={save}
-                    edit={edit}
-                    manual={manual}
-                    picker={picker}
-                    pick={pick}
-                    target={target}
-                    choose={choose}
-                    create={begin}
-                    drag={drag}
-                    triage={narrowed}
-                    collapse={(key) =>
-                      setOpened((previous) => {
-                        if (!previous.has(key)) return previous;
-                        const next = new Set(previous);
-                        next.delete(key);
-                        return next;
-                      })
-                    }
-                  />
-                );
-              return machine ? (
-                <ZoneRow
-                  machine={machine}
-                  current={item.section === nav.currentHostId}
-                  line={item}
-                >
-                  {content}
-                </ZoneRow>
-              ) : (
-                content
-              );
-            }}
-          />
-        </View>
+                minHeight: 0,
+                // A browser would otherwise let the longest name in the list
+                // widen a sidebar that sizes itself to its content.
+                ...(Platform.OS === "web" && { width: 0, minWidth: "100%" }),
+              }}
+              ref={drag.viewport}
+              onLayout={(event) =>
+                measureViewport(event.nativeEvent.layout.height)
+              }
+              collapsable={false}
+            >
+              <FlatList
+                ref={(node) => {
+                  drag.list.current = node;
+                }}
+                initialNumToRender={Math.max(
+                  10,
+                  Math.ceil(windowHeight / sizes.row),
+                )}
+                onContentSizeChange={(_, height) => {
+                  drag.contentHeight(height);
+                  measureContent(height);
+                }}
+                onScroll={(event) =>
+                  drag.onScroll(event.nativeEvent.contentOffset.y)
+                }
+                scrollEventThrottle={16}
+                scrollEnabled={!drag.lifted}
+                ListFooterComponent={
+                  <View style={{ paddingBottom: 12 }}>
+                    {hiddenCount > 0 && !narrowed && lines.length > 0 && (
+                      <View
+                        style={{
+                          ...row,
+                          paddingTop: touch ? 3 : 10,
+                          paddingLeft: 2,
+                        }}
+                      >
+                        <Tool
+                          icon="hidden"
+                          label="管理已隐藏项目"
+                          caption={"已隐藏 " + hiddenCount + " 个项目"}
+                          on={manageProjects}
+                        />
+                      </View>
+                    )}
+                  </View>
+                }
+                // A browser that scrolls to a focused row stops it below the
+                // nameplate instead of under it.
+                style={
+                  {
+                    flex: 1,
+                    scrollPaddingTop: low
+                      ? tabsHeight
+                      : hostFirst
+                        ? plateHeight(sizes) + 4
+                        : 0,
+                  } as ViewStyle
+                }
+                keyboardShouldPersistTaps="handled"
+                data={rows}
+                // The header above the rows counts as the first child.
+                stickyHeaderIndices={low ? [1] : plates}
+                keyExtractor={(item) =>
+                  typeof item === "string" ? item : lineId(item)
+                }
+                ListHeaderComponent={low ? entrances : header}
+                ListEmptyComponent={low ? undefined : empty}
+                renderItem={({ item, index }) => {
+                  if (item === "tabs") return tabs;
+                  if (item === "notes")
+                    return (
+                      <>
+                        {elsewhere}
+                        {header}
+                        {!lines.length && empty}
+                      </>
+                    );
+                  const above = rows[index - 1];
+                  const machine =
+                    item.section &&
+                    hosts.find((host) => host.serverId === item.section);
+                  if (machine && item.n.key.startsWith("host:"))
+                    return (
+                      <HostPlate
+                        line={item}
+                        machine={machine}
+                        config={c}
+                        current={item.section === nav.currentHostId}
+                        saving={prefs.saving}
+                        save={save}
+                      />
+                    );
+                  const content =
+                    item.marks === "dock" ? (
+                      <Dock
+                        line={item}
+                        open={() =>
+                          void save({
+                            ...c,
+                            fold: {
+                              ...c.fold,
+                              ["host:" + item.section]: false,
+                            },
+                          })
+                        }
+                      />
+                    ) : item.marks ? (
+                      <IdleShelf
+                        line={item}
+                        config={c}
+                        saving={prefs.saving}
+                        save={save}
+                      />
+                    ) : (
+                      <SidebarItem
+                        moveRow={(id, slot) => {
+                          const group = groups.get(id);
+                          if (group) drop(group, id, slot);
+                        }}
+                        last={lineId(item) === last}
+                        line={item}
+                        afterGroup={typeof above === "object" && !!above.n.a}
+                        config={c}
+                        nav={nav}
+                        hosts={hosts}
+                        saving={prefs.saving}
+                        save={save}
+                        edit={edit}
+                        manual={manual}
+                        picker={picker}
+                        pick={pick}
+                        target={target}
+                        choose={choose}
+                        create={begin}
+                        drag={drag}
+                        triage={narrowed}
+                        collapse={(key) =>
+                          setOpened((previous) => {
+                            if (!previous.has(key)) return previous;
+                            const next = new Set(previous);
+                            next.delete(key);
+                            return next;
+                          })
+                        }
+                      />
+                    );
+                  return machine ? (
+                    <ZoneRow
+                      machine={machine}
+                      current={item.section === nav.currentHostId}
+                      line={item}
+                    >
+                      {content}
+                    </ZoneRow>
+                  ) : (
+                    content
+                  );
+                }}
+              />
+            </View>
+          </>
+        )}
       </View>
     </Monograms.Provider>
   );

@@ -552,6 +552,9 @@ export function attentionFirst(a: NodeRow, b: NodeRow) {
   );
 }
 
+// Where a host keeps the order of its own projects in `Config.manual`.
+export const hostOrderKey = (id: string) => "host:" + id;
+
 export function sortChildren(r: NodeRow, c: Config) {
   const arr = r.children;
   if (arr.length < 2) return;
@@ -730,28 +733,6 @@ export function build(hosts: readonly Host[], ws: W[], agents: A[], c: Config) {
   }
   summarize(root, c);
   return root;
-}
-export function move(c: Config, parent: NodeRow, n: NodeRow, delta: number) {
-  const keys = parent.children.map((r) => r.key),
-    i = keys.indexOf(n.key);
-  if (i < 0 || !keys[i + delta]) return c;
-  const previous = c.manual[parent.key] || [];
-  const visible = new Set(keys);
-  const existing = new Set(previous);
-  const all = [...previous, ...keys.filter((k) => !existing.has(k))];
-  const order = all.filter((k) => visible.has(k));
-  const current = c.sort[n.level] === "自定义" ? order : keys;
-  const index = current.indexOf(n.key);
-  current.splice(index + delta, 0, ...current.splice(index, 1));
-  let j = 0;
-  return {
-    ...c,
-    sort: { ...c.sort, [n.level]: "自定义" as const },
-    manual: {
-      ...c.manual,
-      [parent.key]: all.map((k) => (visible.has(k) ? current[j++] : k)),
-    },
-  };
 }
 export function tasks(n: NodeRow): NodeRow[] {
   const sessions: NodeRow[] = [];

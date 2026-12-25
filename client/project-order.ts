@@ -1,5 +1,6 @@
-import { type Config, type NodeRow } from "./model";
-import type { SidebarLine } from "./sidebar";
+import { hostListKey, setHostProfile, type Machine } from "./hosts";
+import { hostOrderKey, type Config, type Level, type NodeRow } from "./model";
+import { hostSections, lineId, type SidebarLine } from "./sidebar";
 
 export type Header = { index: number; center: number };
 
@@ -16,69 +17,111 @@ export function insertionSlot(headers: Iterable<Header>, y: number) {
   return before === Infinity ? last + 1 : before;
 }
 
-// Keep the positions of projects hidden by scope, visibility or offline hosts.
-// The original visible order can differ from the all-host order for activity sorts.
-export function reorderProject(
-  config: Config,
-  all: NodeRow,
-  visible: NodeRow,
-  source: string,
-  slot: number,
-) {
-  const keys = visible.children.map((project) => project.key);
-  const from = keys.indexOf(source);
+// The rows after a drop, or nothing if it changes nothing.
+function moved(shown: string[], source: string, slot: number) {
+  const from = shown.indexOf(source);
   const to = slot > from ? slot - 1 : slot;
-  if (from < 0 || to === from || to < 0 || to >= keys.length) return config;
+  if (from < 0 || to === from || to < 0 || to >= shown.length) return;
+  const keys = [...shown];
   keys.splice(from, 1);
   keys.splice(to, 0, source);
-  const active = new Set(keys);
-  const online = all.children.map((project) => project.key);
-  const previous = config.manual[all.key] ?? [];
+  return keys;
+}
+
+// The saved order with the connected projects in the order shown now. Those
+// on offline hosts keep their slots.
+function mergeOrder(previous: string[], online: string[]) {
   const known = new Set(previous);
   const connected = new Set(online);
-  const order = [...previous, ...online.filter((key) => !known.has(key))];
   let current = 0;
-  const merged = order.map((key) =>
+  return [...previous, ...online.filter((key) => !known.has(key))].map((key) =>
     connected.has(key) ? online[current++] : key,
   );
-  let index = 0;
+}
+
+const projectKeys = (projects: NodeRow[]) => projects.map(({ key }) => key);
+
+// Coming from another sort, every list starts from the order on screen, so a
+// drag moves one project and no list falls back to an older arrangement.
+function adoptOrder(config: Config, root: NodeRow): Config {
+  if (config.sort.product === "自定义") return config;
+  const manual = Object.fromEntries(
+    Object.entries(config.manual).filter(
+      ([key]) => !key.startsWith(hostOrderKey("")),
+    ),
+  );
+  manual[root.key] = mergeOrder(
+    config.manual[root.key] ?? [],
+    projectKeys(root.children),
+  );
   return {
     ...config,
     sort: { ...config.sort, product: "自定义" as const },
+    manual,
+  };
+}
+
+// Moves one project among the `shown` ones, in the fleet's list or in the
+// zone of one host. Projects hidden by scope, visibility or offline hosts
+// keep their positions. The original visible order can differ from the
+// all-host order for activity sorts.
+export function reorderProject(
+  config: Config,
+  root: NodeRow,
+  shown: string[],
+  source: string,
+  slot: number,
+  host?: string,
+) {
+  const keys = moved(shown, source, slot);
+  if (!keys) return config;
+  const active = new Set(keys);
+  const base = adoptOrder(config, root);
+  const store = host === undefined ? root.key : hostOrderKey(host);
+  const online = projectKeys(
+    host === undefined
+      ? root.children
+      : (hostSections(root, base).get(host) ?? []),
+  );
+  let index = 0;
+  return {
+    ...base,
     manual: {
-      ...config.manual,
-      [all.key]: merged.map((key) => (active.has(key) ? keys[index++] : key)),
+      ...base.manual,
+      [store]: mergeOrder(base.manual[store] ?? [], online).map((key) =>
+        active.has(key) ? keys[index++] : key,
+      ),
     },
   };
 }
 
-// Sessions are ordered per project. A drag moves one session among the
-// siblings on screen and leaves every other session of the project, such as
+// Workspaces and sessions are ordered per project. A drag moves one row among
+// the siblings on screen and leaves every other one of the project, such as
 // those in another workspace or on an offline host, where it was.
-export function reorderSessions(
+export function reorderRows(
   config: Config,
+  level: "folder" | "agent",
   store: string,
   shown: string[],
   source: string,
   slot: number,
-) {
-  const keys = [...shown];
-  const from = keys.indexOf(source);
-  const to = slot > from ? slot - 1 : slot;
-  if (from < 0 || to === from || to < 0 || to >= keys.length) return config;
-  keys.splice(from, 1);
-  keys.splice(to, 0, source);
+): Config {
+  const keys = moved(shown, source, slot);
+  if (!keys) return config;
   const visible = new Set(keys);
-  // Coming from creation time, the screen is the only order that counts.
+  // Coming from another sort, the screen is the only order that counts.
   const previous =
-    config.sort.agent === "自定义" ? (config.manual[store] ?? []) : [];
+    config.sort[level] === "自定义" ? (config.manual[store] ?? []) : [];
   const known = new Set(previous);
-  // Sessions without a place are shown first, so they are listed first.
-  const order = [...shown.filter((key) => !known.has(key)), ...previous];
+  const unplaced = shown.filter((key) => !known.has(key));
+  // Sessions without a place are shown first and workspaces last, so they are
+  // listed the same way.
+  const order =
+    level === "agent" ? [...unplaced, ...previous] : [...previous, ...unplaced];
   let index = 0;
   return {
     ...config,
-    sort: { ...config.sort, agent: "自定义" as const },
+    sort: { ...config.sort, [level]: "自定义" as const },
     manual: {
       ...config.manual,
       [store]: order.map((key) => (visible.has(key) ? keys[index++] : key)),
@@ -86,46 +129,99 @@ export function reorderSessions(
   };
 }
 
+// Pinned hosts lead the list. One dropped among them is pinned as well, and
+// one dropped below the others is not, so it stays where it was put.
+export function reorderHost(
+  config: Config,
+  machines: readonly Machine[],
+  source: string,
+  slot: number,
+): Config {
+  const keys = moved(
+    machines.map((machine) => machine.serverId),
+    source,
+    slot,
+  );
+  if (!keys) return config;
+  const machine = machines.find((item) => item.serverId === source)!;
+  const pinnedAt = (index: number) =>
+    machines.find((item) => item.serverId === keys[index])?.pinned;
+  const at = keys.indexOf(source);
+  const pinned =
+    pinnedAt(at + 1) === true ||
+    (pinnedAt(at - 1) === false ? false : machine.pinned);
+  return {
+    ...(pinned === machine.pinned
+      ? config
+      : setHostProfile(config, source, { ...machine, pinned })),
+    manual: {
+      ...config.manual,
+      [hostListKey]: mergeOrder(config.manual[hostListKey] ?? [], keys),
+    },
+  };
+}
+
 export type DragGroup = {
   id: string;
-  // Where the order is saved in `Config.manual`.
+  // Where the order is saved in `Config.manual`. Projects are saved per list.
   store: string;
-  level: "product" | "agent";
+  level: Level;
+  // The host whose zone the rows sit in.
+  section?: string;
+  // The rows on screen, and what each stands for.
+  ids: string[];
   keys: string[];
   names: string[];
 };
 
-// Each draggable row and the siblings it can move among: projects across the
-// list, sessions inside their own workspace or flat project.
-export function dragGroups(root: NodeRow | undefined, lines: SidebarLine[]) {
+// Each draggable row and the siblings it can move among: projects in their
+// list or host zone, workspaces in their project, and sessions in their own
+// workspace or flat project. Idle projects wait on their shelf.
+export function dragGroups(lines: SidebarLine[]) {
   const groups = new Map<string, DragGroup>();
-  if (root && root.children.length > 1) {
-    const projects: DragGroup = {
-      id: root.key,
-      store: root.key,
-      level: "product",
-      keys: root.children.map((project) => project.key),
-      names: root.children.map((project) => project.name),
-    };
-    for (const key of projects.keys) groups.set(key, projects);
-  }
-  const sessions = new Map<string, DragGroup>();
+  const lists = new Map<string, DragGroup>();
   for (const line of lines) {
-    const siblings = line.parent.children;
-    if (!line.n.a || line.signal || siblings.length < 2) continue;
-    const id = line.group ?? line.parent.key;
-    let group = sessions.get(id);
+    const { n, parent, section, signal, marks } = line;
+    const siblings = parent.children;
+    if (
+      n.level === "host" ||
+      marks ||
+      signal ||
+      siblings.length < 2 ||
+      parent.key.startsWith("idle:")
+    )
+      continue;
+    const id = line.group ?? parent.key;
+    let group = lists.get(id);
     if (!group) {
       group = {
         id,
-        store: line.parent.key,
-        level: "agent",
-        keys: siblings.map((session) => session.key),
-        names: siblings.map((session) => session.name),
+        store: parent.key,
+        level: n.level,
+        section,
+        ids: siblings.map((sibling) => lineId({ n: sibling, section })),
+        keys: siblings.map((sibling) => sibling.key),
+        names: siblings.map((sibling) => sibling.name),
       };
-      sessions.set(id, group);
+      lists.set(id, group);
     }
-    groups.set(line.n.key, group);
+    groups.set(lineId(line), group);
   }
   return groups;
+}
+
+const depth = { host: 0, product: 1, folder: 2, agent: 3 };
+
+// The row a group ends on: its last member, or the last of what is listed
+// under that one. Dropping at the end draws its line below this row.
+export function groupEnd(lines: SidebarLine[], group: DragGroup) {
+  let end = lines.findIndex((line) => lineId(line) === group.ids.at(-1));
+  if (end < 0) return;
+  while (
+    lines[end + 1] &&
+    !lines[end + 1].marks &&
+    depth[lines[end + 1].n.level] > depth[group.level]
+  )
+    end++;
+  return lineId(lines[end]);
 }
