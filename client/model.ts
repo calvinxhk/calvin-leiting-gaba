@@ -7,6 +7,7 @@ import { z } from "zod";
 import { predates, type Activity } from "./activity";
 import { serviceLabel } from "../shared/services";
 import {
+  fleetTones,
   machineIconNames,
   toneNames,
   type MachineIcon,
@@ -104,6 +105,9 @@ const layout = z.object({
       }),
     )
     .default({}),
+  // One colour across the fleet by default: a port reads as one place, and
+  // the machine's own name and glyph tell its zones apart.
+  fleetTone: z.enum(fleetTones).catch("violet").default("violet"),
   workspaceView: z.enum(["auto", "flat"]).default("auto"),
   // The sidebar's outer level: hosts with the projects they carry, or
   // projects with their hosts inside. A single host needs no zone.

@@ -8,17 +8,28 @@ import { Icon } from "./icons";
 import { appearances, type Appearance, type Config } from "./model";
 import type { Tab } from "./settings";
 import { Segmented, T, keyboardFocus, row, useColors, useSizes } from "./ui";
+import { Swatches } from "./tone-picker";
+import {
+  fleetTones,
+  fleetToneNames,
+  mixedTone,
+  zonePaint,
+  type FleetTone,
+} from "./zones";
 
 function Line({
   label,
   children,
+  // A row of its own on a phone, for a control that wants the full width.
+  wide = false,
 }: {
   label: string;
   children: React.ReactNode;
+  wide?: boolean;
 }) {
   const sizes = useSizes();
   const { fontScale } = useWindowDimensions();
-  const stacked = sizes.finger && fontScale > 1.1;
+  const stacked = sizes.finger && (wide || fontScale > 1.1);
   return (
     <View style={stacked ? { gap: 4 } : { ...row, gap: 8 }}>
       <View style={stacked ? undefined : { width: sizes.control * 3.4 }}>
@@ -125,6 +136,23 @@ export function ViewMenu({
             value,
             label:
               value === "auto" && sizes.finger ? "跟随" : appearances[value],
+          }))}
+        />
+      </Line>
+      <Line label="配色" wide>
+        <Swatches<FleetTone>
+          label="每台主机的颜色"
+          value={config.fleetTone}
+          choose={(fleetTone) => save({ ...config, fleetTone })}
+          options={fleetTones.map((tone) => ({
+            value: tone,
+            name: fleetToneNames[tone],
+            fill:
+              tone === mixedTone
+                ? (["violet", "olive", "cocoa"] as const).map(
+                    (each) => zonePaint(each, colors.dark).solid,
+                  )
+                : [zonePaint(tone, colors.dark).solid],
           }))}
         />
       </Line>

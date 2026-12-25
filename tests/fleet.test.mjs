@@ -62,6 +62,7 @@ const {
   reorderProject,
   reorderRows,
   guessIcon,
+  fleetTones,
   toneNames,
   zonePaint,
   orbitPalette,
@@ -176,6 +177,38 @@ test("主机颜色按 Paseo 的顺序分配，自选优先且不重复，机型�
     ["测试机", "host"],
   ])
     assert.equal(guessIcon(name), icon);
+});
+
+test("全舰队默认同一个主题色，改成每台一色才各自上色，自选色一直留着", () => {
+  // Saved settings that never mentioned the fleet colour take the default.
+  assert.equal(config.fleetTone, "violet");
+  assert.deepEqual(fleetTones, ["mixed", ...toneNames]);
+  const tones = (profiles, fleet) =>
+    hostDirectory(machines, profiles, [], fleet).map(({ tone }) => tone);
+  assert.deepEqual(tones({}, config.fleetTone), ["violet", "violet", "violet"]);
+  const picked = setHostProfile(config, lab, {
+    alias: "",
+    note: "",
+    pinned: false,
+    color: "cocoa",
+  });
+  // One colour for the fleet covers a chosen one without forgetting it.
+  assert.deepEqual(tones(picked.hostProfiles, "olive"), [
+    "olive",
+    "olive",
+    "olive",
+  ]);
+  assert.equal(picked.hostProfiles[lab].color, "cocoa");
+  const mixed = { ...picked, fleetTone: "mixed" };
+  assert.equal(
+    hostDirectory(machines, mixed.hostProfiles, [], mixed.fleetTone).find(
+      (host) => host.serverId === lab,
+    ).tone,
+    "cocoa",
+  );
+  assert.deepEqual(schema.parse(JSON.parse(JSON.stringify(mixed))), mixed);
+  // A colour this version does not know falls back to the default.
+  assert.equal(schema.parse({ fleetTone: "neon" }).fleetTone, "violet");
 });
 
 test("主机名牌的文字在深浅两套配色下都不低于 4.5:1", () => {

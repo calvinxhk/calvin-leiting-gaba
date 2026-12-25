@@ -322,8 +322,8 @@ export function useData() {
   const config = prefs.status === "ready" ? prefs.values : null;
   const order = config?.manual[hostListKey];
   const directory = useMemo(
-    () => hostDirectory(hosts, config?.hostProfiles, order),
-    [hosts, config?.hostProfiles, order],
+    () => hostDirectory(hosts, config?.hostProfiles, order, config?.fleetTone),
+    [hosts, config?.hostProfiles, order, config?.fleetTone],
   );
   const view = useMemo(
     () => config && fleetView(directory, ws, agents, config),
