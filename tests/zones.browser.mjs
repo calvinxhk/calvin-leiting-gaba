@@ -180,7 +180,7 @@ for (const [engine, width, height] of [
   [chromium, 1440, 900],
   [webkit, 320, 640],
 ])
-  test(`${engine.name()} ${width}×${height} 主机颜色和机型可以自选并保留`, async (step) => {
+  test(`${engine.name()} ${width}×${height} 全舰队同色，改成每台一色后颜色和机型可自选并保留`, async (step) => {
     const { page, sidebar, errors, config, hit, touch, enter } = await open(
       step,
       engine,
@@ -188,11 +188,54 @@ for (const [engine, width, height] of [
       height,
     );
     await enter();
+    // The colour of the floor each machine's rows stand on.
+    const floor = (name) =>
+      button(sidebar, name)
+        .first()
+        .evaluate(
+          (node) =>
+            getComputedStyle(node.parentElement.parentElement).backgroundColor,
+        );
+    assert.equal(await floor(laptop), await floor(mini));
     const panel = touch ? page.getByRole("dialog") : sidebar;
+    // One colour for the fleet leaves no colour to pick per machine.
     await hit(button(sidebar, /^切换和管理主机/));
     await hit(button(panel, /^编辑主机 工作室/));
     const tone = panel.getByRole("radio", { name: "松青", exact: true });
     const glyph = panel.getByRole("radio", { name: "服务器", exact: true });
+    await glyph.waitFor();
+    assert.equal(await tone.count(), 0);
+    // Cancelling the edit goes back to the list of hosts, which closes here.
+    await hit(button(panel, "取消"));
+    await hit(button(panel, touch ? /^关闭切换主机/ : /^关闭主机管理/));
+
+    // The whole fleet's colour is set once, in the view settings.
+    await hit(button(sidebar, "视图设置"));
+    const colours = (touch ? page.getByRole("dialog") : sidebar).getByRole(
+      "radiogroup",
+      { name: "每台主机的颜色" },
+    );
+    const chosen = colours.getByRole("radio", { name: "陶土", exact: true });
+    await hit(chosen);
+    assert.equal(await chosen.getAttribute("aria-checked"), "true");
+    await page.waitForFunction(
+      () =>
+        JSON.parse(localStorage.getItem("calvin-demo") || "{}").fleetTone ===
+        "cocoa",
+    );
+    const each = colours.getByRole("radio", { name: "每台一色", exact: true });
+    await hit(each);
+    await page.waitForFunction(
+      () =>
+        JSON.parse(localStorage.getItem("calvin-demo") || "{}").fleetTone ===
+        "mixed",
+    );
+    if (touch) await hit(button(page, /^关闭视图设置/));
+    assert.notEqual(await floor(laptop), await floor(mini));
+
+    // Each machine can be painted again, and keeps what it was given.
+    await hit(button(sidebar, /^切换和管理主机/));
+    await hit(button(panel, /^编辑主机 工作室/));
     for (const radio of [tone, glyph]) {
       await radio.scrollIntoViewIfNeeded();
       const box = await radio.boundingBox();

@@ -16,6 +16,8 @@ import {
 import {
   assignTones,
   guessIcon,
+  mixedTone,
+  type FleetTone,
   type MachineIcon,
   type ZoneTone,
 } from "./zones";
@@ -68,10 +70,12 @@ export function hostDirectory(
   profiles: Config["hostProfiles"] = {},
   // Hosts in the order the user dragged them to. Later ones follow by name.
   order: readonly string[] = [],
+  // One colour for every machine, or a colour each.
+  fleet: FleetTone = mixedTone,
 ): Machine[] {
   const rank = new Map(order.map((id, index) => [id, index]));
   const place = (id: string) => rank.get(id) ?? order.length;
-  const tones = assignTones(hosts, (id) => profiles[id]?.color);
+  const tones = assignTones(hosts, (id) => profiles[id]?.color, fleet);
   const machines = Array.from(
     new Map(hosts.map((host) => [host.serverId, host])).values(),
     (host) => {

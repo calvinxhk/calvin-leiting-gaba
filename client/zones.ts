@@ -16,6 +16,18 @@ export const zoneTones = {
 export type ZoneTone = keyof typeof zoneTones;
 export const toneNames = Object.keys(zoneTones) as ZoneTone[];
 
+// The fleet either wears one colour throughout, or a colour per machine.
+export const mixedTone = "mixed";
+export type FleetTone = ZoneTone | typeof mixedTone;
+export const fleetTones = [mixedTone, ...toneNames] as [
+  FleetTone,
+  ...FleetTone[],
+];
+export const fleetToneNames: Record<FleetTone, string> = {
+  mixed: "每台一色",
+  ...Object.fromEntries(toneNames.map((tone) => [tone, zoneTones[tone].name])),
+} as Record<FleetTone, string>;
+
 export const machineIcons = {
   laptop: "笔记本",
   box: "迷你主机",
@@ -34,12 +46,18 @@ export function guessIcon(name: string): MachineIcon {
 }
 
 // Colours go out in Paseo's own host order, so a machine added later never
-// repaints the ones before it. Chosen colours are set aside first.
+// repaints the ones before it. Chosen colours are set aside first. One colour
+// for the whole fleet overrides both, and keeps the saved choices for later.
 export function assignTones(
   hosts: readonly Pick<Host, "serverId">[],
   chosen: (id: string) => ZoneTone | undefined,
+  fleet: FleetTone = mixedTone,
 ) {
   const result = new Map<string, ZoneTone>();
+  if (fleet !== mixedTone) {
+    for (const { serverId } of hosts) result.set(serverId, fleet);
+    return result;
+  }
   for (const { serverId } of hosts) {
     const tone = chosen(serverId);
     if (tone) result.set(serverId, tone);

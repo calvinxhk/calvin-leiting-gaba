@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { ActionRow } from "./action-row";
 import {
   connectionNames,
@@ -8,25 +8,17 @@ import {
   setHostProfile,
   type Machine,
 } from "./hosts";
-import { Icon, Tool, tooltip } from "./icons";
+import { Icon, Tool } from "./icons";
 import { visibleRoot, type Config, type NodeRow } from "./model";
 import { reorderHost, type DragGroup } from "./project-order";
 import { DropLine, HostGrip, useRowDrag } from "./row-drag";
-import {
-  Button,
-  Input,
-  Panel,
-  row,
-  T,
-  useColors,
-  useSheetColors,
-  wrap,
-  useSizes,
-} from "./ui";
+import { Button, Input, Panel, row, T, useColors, wrap, useSizes } from "./ui";
+import { Swatches } from "./tone-picker";
 import {
   guessIcon,
   machineIconNames,
   machineIcons,
+  mixedTone,
   toneNames,
   zonePaint,
   zoneTones,
@@ -114,6 +106,7 @@ function EditMachine({
       <ZonePicker
         tone={color ?? machine.tone}
         icon={glyph ?? guessIcon(alias + " " + machine.original)}
+        own={config.fleetTone === mixedTone}
         paint={paint}
         draw={draw}
       />
@@ -139,97 +132,47 @@ function EditMachine({
   );
 }
 
-// How the host's zone looks in the sidebar: its colour and its machine.
+// How the host's zone looks in the sidebar: its machine, and its colour
+// while the fleet wears a colour per machine.
 function ZonePicker({
   tone,
   icon,
+  own,
   paint,
   draw,
 }: {
   tone: ZoneTone;
   icon: MachineIcon;
+  // Only a mixed fleet gives each machine a colour of its own.
+  own: boolean;
   paint: (tone: ZoneTone) => void;
   draw: (icon: MachineIcon) => void;
 }) {
-  const colors = useSheetColors();
-  const sizes = useSizes();
-  // React Native Web presses a radio on Enter but keeps Space for buttons.
-  const keys = (choose: () => void) =>
-    Platform.OS === "web"
-      ? {
-          onKeyDown(event: { key: string; preventDefault(): void }) {
-            if (event.key !== " ") return;
-            event.preventDefault();
-            choose();
-          },
-        }
-      : {};
-  const chip = (selected: boolean, background: string) =>
-    ({
-      width: sizes.hit - 6,
-      height: sizes.hit - 6,
-      borderRadius: 9,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: background,
-      borderWidth: 2,
-      borderColor: selected ? colors.foreground : "transparent",
-    }) as const;
-  const target = {
-    width: sizes.hit,
-    height: sizes.hit,
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
-  } as const;
+  const colors = useColors();
   return (
     <View style={{ gap: 2 }}>
-      <View
-        accessibilityRole="radiogroup"
-        accessibilityLabel="主机颜色"
-        style={{ ...wrap, gap: 0 }}
-      >
-        {toneNames.map((name) => (
-          <Pressable
-            key={name}
-            ref={tooltip(zoneTones[name].name)}
-            accessibilityRole="radio"
-            accessibilityLabel={zoneTones[name].name}
-            accessibilityState={{ checked: tone === name }}
-            aria-checked={tone === name}
-            onPress={() => paint(name)}
-            {...keys(() => paint(name))}
-            style={target}
-          >
-            <View style={chip(tone === name, zonePaint(name, false).solid)}>
-              {tone === name && <Icon name="check" color="#FFFFFF" />}
-            </View>
-          </Pressable>
-        ))}
-      </View>
-      <View
-        accessibilityRole="radiogroup"
-        accessibilityLabel="主机机型"
-        style={{ ...wrap, gap: 0 }}
-      >
-        {machineIconNames.map((name) => (
-          <Pressable
-            key={name}
-            ref={tooltip(machineIcons[name])}
-            accessibilityRole="radio"
-            accessibilityLabel={machineIcons[name]}
-            accessibilityState={{ checked: icon === name }}
-            aria-checked={icon === name}
-            onPress={() => draw(name)}
-            {...keys(() => draw(name))}
-            style={target}
-          >
-            <View style={chip(icon === name, colors.surface2)}>
-              <Icon name={name} role="symbol" color={colors.foreground} />
-            </View>
-          </Pressable>
-        ))}
-      </View>
+      {own && (
+        <Swatches
+          label="主机颜色"
+          value={tone}
+          choose={paint}
+          options={toneNames.map((name) => ({
+            value: name,
+            name: zoneTones[name].name,
+            fill: [zonePaint(name, colors.dark).solid],
+          }))}
+        />
+      )}
+      <Swatches
+        label="主机机型"
+        value={icon}
+        choose={draw}
+        options={machineIconNames.map((name) => ({
+          value: name,
+          name: machineIcons[name],
+          icon: name,
+        }))}
+      />
     </View>
   );
 }
