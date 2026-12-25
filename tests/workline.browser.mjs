@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright";
-import { openOne, seed } from "./open-projects.mjs";
+import { flat, seed } from "./open-projects.mjs";
 
 // Offline sample only. The workline tab, header button, keys and themes run
 // against the bundled fixture, never a paired host.
@@ -29,10 +29,7 @@ test("工作线标签页：顶栏按钮和快捷键都能打开，读数、航�
   page.setDefaultTimeout(4000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await seed(page, {
-    groupBy: "project",
-    fold: openOne("mini", "folder4"),
-  });
+  await seed(page, flat("设计系统"));
   await page.goto(preview);
   await button(page, "侧边栏").click();
   await button(page, "星港 · 工作线").click();
@@ -61,7 +58,7 @@ test("工作线标签页：顶栏按钮和快捷键都能打开，读数、航�
   await page.keyboard.press("ControlOrMeta+Shift+L");
   assert.equal(await tab.count(), 0);
   await button(page, "侧边栏").click();
-  await button(page.locator("aside"), "会话 导出进度").click();
+  await button(page.locator("aside"), /^会话 导出进度/).click();
   await page.keyboard.press("ControlOrMeta+Shift+L");
   await hero.waitFor();
 

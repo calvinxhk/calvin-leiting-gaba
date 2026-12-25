@@ -39,8 +39,8 @@ export type SidebarLine = {
   store?: string;
   // Pressing the row opens its workspace. A button at the end lists sessions.
   opens?: boolean;
-  // A session shown while its siblings are folded, because it needs an answer.
-  signal?: boolean;
+  // The workspaces in `n`, side by side in one row, and the one on screen.
+  berths?: { active?: string };
   // A row that stands for several projects: the idle ones of a list, or all
   // that a folded host holds.
   marks?: "idle" | "dock";
@@ -110,7 +110,12 @@ export function projectWorkspaces(project: NodeRow): W[] {
 
 // Presentation groups can combine several native workspaces. Split them by
 // their actual refs for selection, ordering, and creating a session.
-function branches(project: NodeRow, sessions: NodeRow[], config: Config) {
+function branches(
+  project: NodeRow,
+  sessions: NodeRow[],
+  config: Config,
+  named: (workspace: W, sessions: NodeRow[]) => string,
+) {
   const members = new Map<string, NodeRow[]>();
   for (const session of sessions) {
     const key = session.w!.ref.key;
@@ -121,7 +126,7 @@ function branches(project: NodeRow, sessions: NodeRow[], config: Config) {
   const labels = new Map<string, number>();
   const rows = projectWorkspaces(project).map((workspace) => {
     const list = members.get(workspace.ref.key) ?? [];
-    const name = folderTitle(workspace);
+    const name = named(workspace, list);
     const row = branchRow("w:" + workspace.ref.key, name, "folder", list);
     row.w = workspace;
     row.collection = config.collections[workspace.ref.key];
@@ -203,14 +208,22 @@ export type RowOptions = {
   whole?: boolean;
 };
 
-const sessionsKey = (workspace: W) => "s:" + workspace.ref.key;
+// Where a status tab remembers that a workspace's sessions are folded.
+const sessionsKey = (workspace: W) => "t:s:" + workspace.ref.key;
 
-// Work happens in workspaces, so those are the rows. Sessions are the tabs
-// Paseo opens beside the list: they stay folded under their workspace, apart
-// from the ones waiting for the user. A project with one workspace shares
-// its row, and one with several becomes a heading. A status tab keeps the
-// same three levels, but is opened to see its sessions, so they start
-// unfolded and all tabs share the folds made in them.
+// A session started from scratch has a workspace nobody named. Where sessions
+// are not listed, its own title is what tells it apart.
+export function berthName(workspace: W, sessions: NodeRow[]) {
+  return workspace.project === null && sessions.length
+    ? sessions[0].name
+    : folderTitle(workspace);
+}
+
+// Work happens in workspaces, so those are what the list opens. Sessions are
+// the tabs Paseo shows beside it and are not repeated here. A project with one
+// workspace shares its row, and one with several heads a group of buttons. A
+// status tab is opened to see its sessions, so there each workspace has a row
+// with the matching ones under it, and all tabs share the folds made in them.
 export function sidebarRows(
   root: NodeRow,
   config: Config,
@@ -240,19 +253,12 @@ export function sidebarRows(
       children: NodeRow[],
       nested: boolean,
     ) {
-      const store = (narrowed ? "t:" : "") + sessionsKey(workspace);
-      // A session started from scratch has a workspace nobody named, so its
-      // own title is what tells it apart.
+      const store = sessionsKey(workspace);
       const folded =
+        !narrowed ||
         !children.length ||
-        (narrowed
-          ? !opened?.has(line.n.key) && (config.fold[store] ?? false)
-          : (config.fold[store] ?? workspace.project !== null));
-      const shown = !folded
-        ? children
-        : narrowed
-          ? []
-          : children.filter(({ need }) => need > 0);
+        (!opened?.has(line.n.key) && (config.fold[store] ?? false));
+      const shown = folded ? [] : children;
       const active = selected && "w:" + workspace.ref.key === activeWorkspace;
       const session = active
         ? shown.find(({ a }) => a?.ref.key === selection.agentKey)
@@ -275,7 +281,6 @@ export function sidebarRows(
           showHost: false,
           nested,
           group: line.n.key,
-          signal: folded,
         }),
       );
     }
@@ -301,7 +306,24 @@ export function sidebarRows(
       showHost: false,
     });
     if (folded) return;
-    const list = branches(project, container.children, config);
+    const list = branches(
+      project,
+      container.children,
+      config,
+      narrowed ? folderTitle : berthName,
+    );
+    if (!narrowed && !whole) {
+      output.push({
+        n: { ...list, level: "folder" },
+        parent: list,
+        index: 0,
+        folded: false,
+        current: false,
+        showHost: project.children.length > 1,
+        berths: { active: selected ? activeWorkspace : undefined },
+      });
+      return;
+    }
     list.children.forEach((workspace, workspaceIndex) =>
       appendWorkspace(
         {

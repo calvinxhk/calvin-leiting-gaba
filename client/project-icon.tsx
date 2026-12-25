@@ -27,7 +27,7 @@ const PaseoProjectIcon = (
 
 const urgent: State[] = ["error", "input", "permission", "running"];
 
-// The state worth a dot on a project's icon: what waits for the user, then
+// The state worth a dot on a project's icon or a workspace's button: what waits for the user, then
 // what is under way, then a result nobody has read. The rest is no news.
 export function projectSignal(project: NodeRow): State | undefined {
   const state = urgent.find((name) => project.counts[name] > 0);

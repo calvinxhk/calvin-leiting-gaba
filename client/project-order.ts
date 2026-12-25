@@ -2,15 +2,25 @@ import { hostListKey, setHostProfile, type Machine } from "./hosts";
 import { hostOrderKey, type Config, type Level, type NodeRow } from "./model";
 import { hostSections, lineId, type SidebarLine } from "./sidebar";
 
-export type Header = { index: number; center: number };
+export type Header = {
+  index: number;
+  center: number;
+  // Buttons that flow over several lines are also told apart along the line.
+  middle?: number;
+  half?: number;
+};
 
 // Measurements arrive out of order and may skip unmounted rows. Find the
 // first matching sibling without copying and sorting on each pointer move.
-export function insertionSlot(headers: Iterable<Header>, y: number) {
+export function insertionSlot(headers: Iterable<Header>, y: number, x = 0) {
   let before = Infinity;
   let last = -1;
-  for (const { index, center } of headers) {
-    if (y < center) before = Math.min(before, index);
+  for (const { index, center, middle, half = 0 } of headers) {
+    const ahead =
+      middle === undefined
+        ? y < center
+        : y < center - half || (y <= center + half && x < middle);
+    if (ahead) before = Math.min(before, index);
     last = Math.max(last, index);
   }
   if (last < 0) return;
@@ -172,6 +182,8 @@ export type DragGroup = {
   ids: string[];
   keys: string[];
   names: string[];
+  // Side by side, over as many lines as they need.
+  flow?: boolean;
 };
 
 // Each draggable row and the siblings it can move among: projects in their
@@ -181,12 +193,27 @@ export function dragGroups(lines: SidebarLine[]) {
   const groups = new Map<string, DragGroup>();
   const lists = new Map<string, DragGroup>();
   for (const line of lines) {
-    const { n, parent, section, signal, marks } = line;
+    const { n, parent, section, marks, berths } = line;
+    if (berths) {
+      if (n.children.length < 2) continue;
+      const ids = n.children.map((child) => lineId({ n: child, section }));
+      const group: DragGroup = {
+        id: lineId(line),
+        store: n.key,
+        level: "folder",
+        section,
+        ids,
+        keys: n.children.map((child) => child.key),
+        names: n.children.map((child) => child.name),
+        flow: true,
+      };
+      for (const id of ids) groups.set(id, group);
+      continue;
+    }
     const siblings = parent.children;
     if (
       n.level === "host" ||
       marks ||
-      signal ||
       siblings.length < 2 ||
       parent.key.startsWith("idle:")
     )

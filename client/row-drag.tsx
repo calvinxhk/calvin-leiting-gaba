@@ -18,6 +18,7 @@ type Drag = {
   source: string;
   group: DragGroup;
   start: number;
+  startX: number;
   y: number;
   x: number;
   bounds?: { left: number; top: number; width: number; height: number };
@@ -126,11 +127,15 @@ export function useRowDrag(
     const offset = scroll.current;
     headers.current.forEach(({ view, index }, id) => {
       if (state.group.ids[index] !== id) return;
-      measure(view, (_, top, width, rowHeight) => {
+      measure(view, (left, top, width, rowHeight) => {
         if (rowHeight && width)
           state.centers.set(index, {
             index,
             center: top + rowHeight / 2 + offset,
+            ...(state.group.flow && {
+              middle: left + width / 2,
+              half: rowHeight / 2,
+            }),
           });
       });
     });
@@ -144,6 +149,7 @@ export function useRowDrag(
       source,
       group,
       start: y,
+      startX: x,
       x,
       y,
       centers: new Map(),
@@ -154,11 +160,12 @@ export function useRowDrag(
     });
     measureHeaders(state);
   }
+  // Rows only move up and down, buttons in a group along their line as well.
+  const travelled = (state: Drag) =>
+    Math.abs(state.y - state.start) >= 4 ||
+    (!!state.group.flow && Math.abs(state.x - state.startX) >= 4);
   function update(state: Drag) {
-    if (
-      !state.bounds ||
-      (state.slot === undefined && Math.abs(state.y - state.start) < 4)
-    )
+    if (!state.bounds || (state.slot === undefined && !travelled(state)))
       return;
     const { left, top, width, height: size } = state.bounds;
     const y = state.y - top;
@@ -176,6 +183,7 @@ export function useRowDrag(
     const slot = insertionSlot(
       state.centers.values(),
       state.y + scroll.current,
+      state.x,
     );
     if (slot !== undefined && slot !== state.slot) {
       state.slot = slot;
@@ -222,9 +230,7 @@ export function useRowDrag(
       const group = current(state.source, state.group);
       if (group) commit(group, state.source, state.slot);
     }
-    return (
-      !!state && (state.slot !== undefined || Math.abs(y - state.start) >= 4)
-    );
+    return !!state && (state.slot !== undefined || travelled(state));
   }
   return {
     list,
@@ -291,21 +297,30 @@ export type RowDrag = ReturnType<typeof useRowDrag>;
 
 // A mouse drags at once, a finger holds first, and a press without movement
 // does what pressing the row would.
-function DragHandle({
+export function DragHandle({
   id,
   label,
   hint,
   drag,
   press,
   style,
+  button = false,
+  selected,
+  menu,
   children,
 }: {
   id: string;
   label: string;
   hint: string;
   drag: RowDrag;
-  press: () => void;
+  // A button passes on its click, which tells a double-click from two.
+  press: (event: { nativeEvent?: unknown }) => void;
   style: ViewStyle;
+  // The handle is a button in its own right rather than part of a row.
+  button?: boolean;
+  selected?: boolean;
+  // A right click, or a finger that held the handle and let go in place.
+  menu?: () => void;
   children: (grip: boolean) => ReactNode;
 }) {
   const colors = useColors();
@@ -320,6 +335,10 @@ function DragHandle({
   const holding = useRef(false);
   const swipe = useRef<number>(undefined);
   const element = useRef<View | null>(null);
+  const wanted = useRef(menu);
+  wanted.current = menu;
+  // A gesture that was not a press, whose click must do nothing.
+  const spent = useRef(false);
   const active = drag.hint?.source === id || drag.lifted === id;
   function release() {
     if (hold.current) clearTimeout(hold.current.timer);
@@ -352,21 +371,29 @@ function DragHandle({
     const block = (event: WebEvent) => {
       if (holding.current) event.preventDefault();
     };
-    const menu = (event: WebEvent) => {
-      if (holding.current || hold.current) event.preventDefault();
+    const context = (event: WebEvent) => {
+      const finger = holding.current || hold.current;
+      const open = wanted.current;
+      if (finger || open) event.preventDefault();
+      if (!finger) open?.();
     };
+    // The handle has already acted on the touch. The click a browser sends
+    // after it could land on whatever has moved under the finger.
+    const settle = (event: WebEvent) => event.preventDefault();
     node.addEventListener("touchmove", block, { passive: false });
-    node.addEventListener("contextmenu", menu);
+    node.addEventListener("touchend", settle, { passive: false });
+    node.addEventListener("contextmenu", context);
     return () => {
       node.removeEventListener("touchmove", block);
-      node.removeEventListener("contextmenu", menu);
+      node.removeEventListener("touchend", settle);
+      node.removeEventListener("contextmenu", context);
     };
   }, []);
   const web = {
     onPointerDown: (event: PointerEvent) => {
       const { pointerType, button, pointerId, pageX, pageY } =
         event.nativeEvent;
-      if (drag.disabled) return;
+      if (drag.disabled && !button) return;
       const node = event.currentTarget;
       const capture = () => {
         try {
@@ -381,6 +408,7 @@ function DragHandle({
       };
       if (pointerType === "mouse") {
         if (button !== 0) return;
+        spent.current = true;
         capture();
         drag.start(id, pageX, pageY);
       } else {
@@ -403,14 +431,27 @@ function DragHandle({
     },
     onPointerUp: ({ nativeEvent }: PointerEvent) => {
       const waiting = !!hold.current;
+      const held = holding.current;
       const swiped = swipe.current !== undefined;
       swipe.current = undefined;
       release();
-      if (swiped) return;
-      if (!drag.finish(nativeEvent.pageX, nativeEvent.pageY) || waiting)
-        if (nativeEvent.pointerType === "mouse" || waiting) press();
+      if (swiped || nativeEvent.button > 0) return;
+      if (drag.finish(nativeEvent.pageX, nativeEvent.pageY) && !waiting) return;
+      if (nativeEvent.pointerType === "mouse") {
+        if (button) spent.current = false;
+        else press({});
+      }
+      // After the touch itself has ended, while the handle is still there.
+      else if (waiting) setTimeout(() => press({}), 0);
+      else if (held && menu) setTimeout(menu, 0);
+    },
+    onClick: (event: { nativeEvent?: unknown }) => {
+      const ignored = spent.current;
+      spent.current = false;
+      if (button && !ignored) press(event);
     },
     onPointerCancel: () => {
+      spent.current = false;
       swipe.current = undefined;
       release();
       drag.cancel();
@@ -430,7 +471,7 @@ function DragHandle({
       if (event.key === "Escape") drag.cancel();
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        press();
+        press({});
       }
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
       event.preventDefault();
@@ -442,7 +483,7 @@ function DragHandle({
       {...(Platform.OS === "web"
         ? web
         : {
-            onStartShouldSetResponder: () => !drag.disabled,
+            onStartShouldSetResponder: () => button || !drag.disabled,
             onResponderGrant: (event) =>
               arm(event.nativeEvent.pageX, event.nativeEvent.pageY),
             onResponderMove: ({ nativeEvent }) => {
@@ -452,9 +493,11 @@ function DragHandle({
             },
             onResponderRelease: ({ nativeEvent }) => {
               const waiting = !!hold.current;
+              const held = holding.current;
               release();
-              drag.finish(nativeEvent.pageX, nativeEvent.pageY);
-              if (waiting) press();
+              const dragged = drag.finish(nativeEvent.pageX, nativeEvent.pageY);
+              if (waiting) press({});
+              else if (held && !dragged) menu?.();
             },
             onResponderTerminate: () => {
               release();
@@ -463,18 +506,23 @@ function DragHandle({
             // Until the hold completes, the list may take the touch to scroll.
             onResponderTerminationRequest: () => !holding.current,
           })}
-      tabIndex={drag.disabled ? -1 : 0}
+      tabIndex={drag.disabled && !button ? -1 : 0}
       accessible
-      accessibilityRole="adjustable"
+      accessibilityRole={button ? "button" : "adjustable"}
+      accessibilityState={{ selected }}
       accessibilityLabel={label}
       accessibilityHint={hint}
       accessibilityActions={[
+        ...(button ? [{ name: "activate" }] : []),
+        ...(menu ? [{ name: "longpress", label: "打开菜单" }] : []),
         { name: "increment", label: "下移" },
         { name: "decrement", label: "上移" },
       ]}
-      onAccessibilityAction={(event) =>
-        drag.step(id, event.nativeEvent.actionName === "increment" ? 1 : -1)
-      }
+      onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+        if (actionName === "activate") press({});
+        else if (actionName === "longpress") menu?.();
+        else drag.step(id, actionName === "increment" ? 1 : -1);
+      }}
       ref={(node) => {
         element.current = node;
         tooltip(label)(node);
@@ -490,7 +538,7 @@ function DragHandle({
               touchAction: "none",
               userSelect: "none",
               WebkitTouchCallout: "none",
-              cursor: active ? "grabbing" : "grab",
+              cursor: active ? "grabbing" : button ? "pointer" : "grab",
             } as unknown as ViewStyle)
           : {}),
       }}
