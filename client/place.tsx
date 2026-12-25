@@ -26,7 +26,7 @@ import {
   useColors,
   useSizes,
 } from "./ui";
-import { MachineTile } from "./zone";
+import { MachineTile } from "./machine-tile";
 import { zonePaint } from "./zones";
 
 // The nameplate of the place a draft is bound for, as its host wears it. With

@@ -14,7 +14,6 @@ import type { Nav } from "./list";
 import {
   folderTitle,
   hostLabel,
-  move,
   title,
   sessionLocation,
   type Config,
@@ -30,9 +29,9 @@ import {
   sessionTitleLimit,
   titleLimit,
 } from "./rename";
-import { ProjectGrip, SessionGrip, type RowDrag } from "./row-drag";
+import { DropLine, ProjectGrip, RowGrip, type RowDrag } from "./row-drag";
 import { SessionActions, actionSlot } from "./session";
-import { projectWorkspaces, type SidebarLine } from "./sidebar";
+import { lineId, projectWorkspaces, type SidebarLine } from "./sidebar";
 import {
   Button,
   Panel,
@@ -66,6 +65,7 @@ export function SidebarItem({
   collapse,
   triage,
   moveRow,
+  last,
 }: {
   line: SidebarLine;
   // The row above is a session, so this one starts a new group.
@@ -86,14 +86,15 @@ export function SidebarItem({
   collapse: (key: string) => void;
   // A status tab narrows the list to sessions of one kind.
   triage: boolean;
-  // Moves a project or session to before the sibling at `slot`.
-  moveRow: (key: string, slot: number) => void;
+  // Moves a row to before the sibling at `slot`.
+  moveRow: (id: string, slot: number) => void;
+  // The dragged row would land below this one, after all its siblings.
+  last: boolean;
 }) {
   const { n, parent, index, folded, current, showHost, nested, home, opens } =
     line;
   const store = line.store ?? n.key;
   const group = line.group ?? parent.key;
-  const siblings = parent.children.length;
   const colors = useColors();
   const sheet = useSheetColors();
   const sizes = useSizes();
@@ -103,12 +104,8 @@ export function SidebarItem({
   const agent = n.a;
   const project = n.level === "product";
   const plain = !manual && !edit;
-  // Under host sections a project repeats per host, so it keeps its place.
-  const grip =
-    (project ? !line.section && n.total > 0 : !!agent && !line.signal) &&
-    siblings > 1 &&
-    plain &&
-    !triage;
+  const id = lineId(line);
+  const grip = plain && !triage && drag.has(id);
   const workspace = n.level === "folder" ? n.w : undefined;
   const expandable =
     !agent &&
@@ -116,10 +113,9 @@ export function SidebarItem({
     (n.total > 0 ||
       (project && c.workspaceView === "auto" && workspaceCount(n) > 1));
   // One menu is open at a time. A project repeats under each host section.
-  const menuKey = (line.section ? line.section + "|" : "") + n.key;
-  const menuOpen = picker === menuKey;
+  const menuOpen = picker === id;
   const closeMenu = () => pick("");
-  const toggleMenu = () => pick(menuOpen ? "" : menuKey);
+  const toggleMenu = () => pick(menuOpen ? "" : id);
   // A project row can merge same-named projects from several hosts. Paseo
   // edits each one separately, on the host that owns it.
   const openSettings = nav.projectSettings;
@@ -293,7 +289,11 @@ export function SidebarItem({
   // A mouse reveals the row's buttons on approach. A finger keeps the one it
   // needs most, so nothing depends on hovering.
   const revealed = sizes.finger || hover || inside || menuOpen;
-  const lifted = drag.hint?.source === n.key || drag.lifted === n.key;
+  const reach = {
+    left: drag.hint?.group.level === "product" ? 2 : touch ? 10 : 4,
+    right: 2,
+  };
+  const lifted = drag.hint?.source === id || drag.lifted === id;
   return (
     <View>
       {touch &&
@@ -315,27 +315,15 @@ export function SidebarItem({
             }}
           />
         )}
-      {drag.hint?.group.id === group &&
-        (drag.hint.slot === index ||
-          (!project &&
-            drag.hint.slot === siblings &&
-            index === siblings - 1)) && (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              zIndex: 1,
-              left: project ? 2 : sizes.finger ? 10 : 4,
-              right: 2,
-              ...(drag.hint.slot === index ? { top: 1 } : { bottom: -1 }),
-              height: 2,
-              borderRadius: 1,
-              backgroundColor: colors.accent,
-            }}
-          />
-        )}
+      {drag.hint?.group.id === group && drag.hint.slot === index && (
+        // Between two cards of a zone the line lies in the gap.
+        <DropLine
+          style={{ ...reach, top: project && line.section && index ? -5 : 1 }}
+        />
+      )}
+      {last && <DropLine style={{ ...reach, bottom: line.foot ? -6 : -1 }} />}
       <View
-        ref={grip ? (node) => drag.register(n.key, index, node) : undefined}
+        ref={grip ? (node) => drag.register(id, index, node) : undefined}
         collapsable={false}
         onPointerEnter={(event) =>
           over(event.nativeEvent.pointerType === "mouse")
@@ -384,16 +372,18 @@ export function SidebarItem({
             {(covered, details) => (
               <>
                 {entry(covered, details)}
-                {grip && <SessionGrip session={n} drag={drag} press={action} />}
+                {grip && (
+                  <RowGrip id={id} node={n} drag={drag} press={action} />
+                )}
               </>
             )}
           </SessionActions>
         ) : (
           <View style={{ ...row, gap: 0 }}>
-            {grip ? (
-              <ProjectGrip project={n} drag={drag} press={action} />
-            ) : (
-              project && (
+            {project &&
+              (grip ? (
+                <ProjectGrip id={id} project={n} drag={drag} press={action} />
+              ) : (
                 <View
                   style={{
                     width: touch ? sizes.hit : sizes.avatar + 8,
@@ -403,9 +393,11 @@ export function SidebarItem({
                 >
                   <ProjectMark project={n} />
                 </View>
-              )
-            )}
+              ))}
             {entry()}
+            {grip && workspace && (
+              <RowGrip id={id} node={n} drag={drag} press={action} />
+            )}
             {edit ? (
               <Button
                 small
@@ -414,7 +406,7 @@ export function SidebarItem({
                 selected={target === n.key}
                 on={() => choose(target === n.key ? "" : n.key)}
               />
-            ) : manual ? (
+            ) : manual && drag.has(id) ? (
               <View style={{ ...row, gap: 0 }}>
                 {[-1, 1].map((i) => (
                   <Tool
@@ -422,11 +414,7 @@ export function SidebarItem({
                     icon={i === 1 ? "lower" : "up"}
                     label={(i === 1 ? "下移" : "上移") + n.name}
                     disabled={!parent.children[index + i] || saving}
-                    on={() =>
-                      project || agent
-                        ? moveRow(n.key, index + (i > 0 ? 2 : -1))
-                        : save(move(c, parent, n, i))
-                    }
+                    on={() => moveRow(id, index + (i > 0 ? 2 : -1))}
                   />
                 ))}
               </View>

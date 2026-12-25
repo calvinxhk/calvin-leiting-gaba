@@ -1108,7 +1108,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   });
   await desk.goto(preview);
   await button(desk, "侧边栏").click();
-  assert.deepEqual((await handles(desk)).slice(1, 4), workspace);
+  assert.deepEqual((await handles(desk)).slice(2, 5), workspace);
   const from = await center(desk, "发布前检查");
   const below = await center(desk, "体验优化");
   await desk.mouse.move(from.x, from.y);
@@ -1117,7 +1117,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   await desk.locator("aside").getByText("放到最后", { exact: true }).waitFor();
   await desk.mouse.up();
   await desk.waitForTimeout(300);
-  assert.deepEqual((await handles(desk)).slice(1, 4), [
+  assert.deepEqual((await handles(desk)).slice(2, 5), [
     "任务回放",
     "体验优化",
     "发布前检查",
@@ -1125,7 +1125,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   assert.equal(await desk.locator("#target").count(), 0);
   // Status changes from the host leave the order alone.
   await button(desk, "模拟进度").click();
-  assert.deepEqual((await handles(desk)).slice(1, 4), [
+  assert.deepEqual((await handles(desk)).slice(2, 5), [
     "任务回放",
     "体验优化",
     "发布前检查",
@@ -1149,7 +1149,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
   });
   await phone.goto(preview);
   await tap(phone, "侧边栏");
-  assert.deepEqual((await handles(phone)).slice(1, 4), workspace);
+  assert.deepEqual((await handles(phone)).slice(2, 5), workspace);
   const start = await center(phone, "发布前检查");
   const end = await center(phone, "体验优化");
   const touch = (type, points) =>
@@ -1160,7 +1160,7 @@ test("会话按创建时间排列，拖动状态灯可调整顺序，手指先�
     await touch("touchMove", [{ x: start.x, y }]);
   await touch("touchEnd", []);
   await phone.waitForTimeout(300);
-  assert.deepEqual((await handles(phone)).slice(1, 4), [
+  assert.deepEqual((await handles(phone)).slice(2, 5), [
     "任务回放",
     "体验优化",
     "发布前检查",

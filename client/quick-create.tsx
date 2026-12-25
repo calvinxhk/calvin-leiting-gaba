@@ -5,7 +5,7 @@ import { Icon, tooltip } from "./icons";
 import { LaunchSky } from "./orbit";
 import { placeLabel, type PlaceName } from "./places";
 import { keyboardFocus, row, T, useSizes } from "./ui";
-import { MachineTile } from "./zone";
+import { MachineTile } from "./machine-tile";
 
 // The launch deck keeps its own blue in both appearances, so the main action
 // looks the same by night and by day. White reads at 4.9:1 or more on it.
