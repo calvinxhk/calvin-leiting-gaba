@@ -1,0 +1,368 @@
+.chat {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  background: var(--ground);
+  overflow: hidden;
+}
+.chatHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 14px 22px 14px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.chatHead h2,
+.meta span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.meta {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  gap: 9px;
+  margin-top: 4px;
+}
+.meta .stage {
+  gap: 4px;
+  flex: none;
+}
+.meta svg {
+  width: 15px;
+}
+.notice {
+  flex: none;
+  border-radius: 0;
+  text-align: center;
+  color: var(--warn);
+  background: var(--warnBg);
+  padding: 6px 10px;
+}
+.notice:has(button) {
+  padding: 0;
+}
+.transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  padding: 0 30px;
+}
+.column {
+  max-width: 780px;
+  margin-inline: auto;
+}
+.transcript > .column {
+  padding: 20px 0 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.page {
+  display: flex;
+  gap: 5px;
+  margin: auto;
+}
+article {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+article header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+article header img {
+  border-radius: 7px;
+}
+article time {
+  font-size: 12px;
+  color: var(--faint);
+}
+.user {
+  align-items: flex-end;
+}
+.user header {
+  flex-direction: row-reverse;
+}
+.user > .rich {
+  background: var(--selected);
+  border-radius: 18px 6px 18px 18px;
+  padding: 11px 16px;
+  max-width: 90%;
+  color: var(--ink);
+}
+.rich {
+  line-height: 1.77;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.rich p + p,
+.rich h3,
+.rich .codeBox,
+.rich ul,
+.rich ol,
+.rich blockquote {
+  margin: 12px 0;
+}
+.rich > :first-child {
+  margin-top: 0;
+}
+.rich > :last-child {
+  margin-bottom: 0;
+}
+.rich .textAction {
+  display: flex;
+  padding-inline: 0;
+}
+.rich ul,
+.rich ol {
+  padding-left: 1.6em;
+}
+.rich li + li {
+  margin-top: 5px;
+}
+.rich hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.rich blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 14px;
+  color: var(--muted);
+}
+.rich code {
+  background: var(--tint);
+  border-radius: 6px;
+  font:
+    14px/1.7 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  padding: 3px 5px;
+}
+.codeBox {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.codeBox > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: var(--tint);
+  padding: 0 6px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.codeBox pre {
+  white-space: pre;
+  word-break: normal;
+  font:
+    13px/1.72 ui-monospace,
+    monospace;
+  overflow: auto;
+  max-height: 50vh;
+  margin: 0;
+  padding: 14px;
+}
+.event {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.event.tool {
+  border-block: 1px solid var(--line);
+  padding: 11px 0;
+}
+.event.error {
+  color: var(--bad);
+}
+.event svg {
+  position: relative;
+  top: 2px;
+}
+.composeArea {
+  position: relative;
+  padding: 9px 26px max(21px, env(safe-area-inset-bottom));
+  flex: none;
+}
+.composeArea .problem {
+  margin: 0 0 6px;
+}
+.compose {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  padding: 8px;
+  border-radius: 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 16px #0d28400a;
+}
+.compose textarea,
+.compose textarea:focus {
+  padding: 10px 5px 10px 9px;
+  resize: none;
+  max-height: min(27vh, 170px);
+  overflow: auto;
+  align-self: center;
+}
+.compose .primary {
+  border-radius: 15px;
+}
+.compose .primary:disabled {
+  background: var(--tint);
+  color: var(--faint);
+  opacity: 1;
+}
+.receipt,
+.jump {
+  position: absolute;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 4px 18px var(--shadow);
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 30px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.jump {
+  right: max(14px, calc((100% - 780px) / 2));
+  left: auto;
+  transform: none;
+}
+.receipt {
+  color: var(--muted);
+  padding: 8px 12px;
+  pointer-events: none;
+}
+.permits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 28vh;
+  overflow: auto;
+  margin-bottom: 7px;
+}
+.permission {
+  background: var(--warnBg);
+  color: var(--warn);
+  width: 100%;
+  font-size: 14px;
+  min-height: 50px;
+  flex: none;
+  gap: 10px;
+  padding: 0 16px;
+}
+.permission span {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.permission strong {
+  flex: none;
+  font-size: 13px;
+}
+@media (max-width: 840px) {
+  .chatHead {
+    padding: 10px 7px 9px 1px;
+    gap: 3px;
+  }
+  .chatHead h2 {
+    font-size: 16px;
+  }
+  .meta {
+    font-size: 12px;
+  }
+  .transcript {
+    padding: 0 18px;
+  }
+  .transcript > .column {
+    gap: 18px;
+  }
+  .composeArea {
+    padding: 6px 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .compose {
+    padding: 6px;
+  }
+  .user > .rich {
+    max-width: 94%;
+  }
+}
+@media (max-width: 355px) {
+  .transcript {
+    padding: 0 14px;
+  }
+  .meta {
+    gap: 5px;
+  }
+  .permission {
+    padding: 0 10px;
+  }
+}
+@media (max-height: 440px) {
+  .chatHead {
+    padding: 2px 5px 2px 0;
+  }
+  .chatHead .grow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .meta {
+    margin: 0;
+  }
+  .meta span:last-child {
+    display: none;
+  }
+  .transcript > .column {
+    gap: 12px;
+    padding: 10px 0;
+  }
+  .composeArea {
+    padding: 2px 9px 4px;
+  }
+  .compose {
+    padding: 3px 5px;
+    border-radius: 17px;
+  }
+  .permission {
+    min-height: 44px;
+  }
+  .permits {
+    max-height: 48px;
+    margin-bottom: 3px;
+  }
+  .composeArea .problem {
+    padding-block: 5px;
+  }
+}
+@media (max-height: 285px) {
+  .permits:has(+ .compose:focus-within) {
+    display: none;
+  }
+}

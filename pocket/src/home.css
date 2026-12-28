@@ -1,0 +1,583 @@
+.onboard {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(460px, 1fr);
+  overflow: auto;
+  background: var(--panel);
+}
+.sky {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(25px, 5vw, 78px);
+  background:
+    linear-gradient(180deg, var(--backdrop) 0, transparent 37%, transparent 54%, var(--backdrop) 98%),
+    var(--sky) center/cover;
+}
+.brand {
+  gap: 12px;
+}
+.brand > .icon {
+  margin-left: -11px;
+}
+.intro {
+  margin-top: auto;
+  padding-top: 100px;
+  text-wrap: balance;
+}
+.intro h1 {
+  font-size: clamp(26px, 3.2vw, 58px);
+  letter-spacing: 0.02em;
+}
+.intro p {
+  margin-top: 12px;
+  font-size: 17px;
+  opacity: 0.88;
+}
+.pairing {
+  display: flex;
+  overflow: auto;
+  padding: clamp(26px, 4vw, 68px);
+}
+.pairing form {
+  width: min(100%, 410px);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+}
+.pairing .sub {
+  margin: 12px 0 25px;
+  font-size: 15px;
+  line-height: 1.75;
+}
+.scanbuttons {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.scanbuttons > .secondary:first-child {
+  flex: 1;
+}
+.scanbuttons > .icon {
+  width: 48px;
+  flex-basis: 48px;
+  height: 48px;
+}
+.scanbuttons svg {
+  width: 20px;
+}
+.pairing .options {
+  align-self: flex-start;
+  gap: 4px;
+  padding: 0;
+  margin: 4px 0 4px;
+}
+.textAction[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.connect {
+  margin-top: 12px;
+  min-height: 51px;
+}
+.privacy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  margin: 13px 0 0;
+}
+.preview {
+  margin: 10px auto -6px;
+}
+.endpoint {
+  margin-top: 6px;
+}
+.pairing .group {
+  margin-bottom: 14px;
+}
+.viewfinder {
+  position: relative;
+  aspect-ratio: 1.62;
+  background: #060b13;
+  overflow: hidden;
+  border-radius: 17px;
+}
+.viewfinder video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.viewfinder div {
+  height: 78%;
+  aspect-ratio: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  border-radius: 14px;
+  box-shadow: 0 0 0 80vmax #01061260;
+}
+.viewfinder .icon {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  color: white;
+}
+.scanner {
+  margin-bottom: 18px;
+}
+.scanner .sub {
+  margin: 5px 0 0;
+  text-align: center;
+}
+
+.app {
+  display: flex;
+  height: 100%;
+}
+.hub {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: clamp(365px, 32vw, 480px);
+  height: 100%;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.top {
+  padding: 12px 17px 11px 21px;
+  background:
+    linear-gradient(90deg, var(--backdrop) 1%, transparent 64%),
+    linear-gradient(180deg, var(--wash), var(--wash)),
+    var(--banner) 80% 50% / cover;
+}
+.header,
+.headline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.header {
+  margin-right: -7px;
+}
+.header .inline {
+  gap: 0;
+}
+.header .icon {
+  color: var(--ink);
+}
+.header .demo {
+  font-size: 12px;
+  color: var(--accent);
+  gap: 2px;
+  white-space: nowrap;
+  padding: 0 5px;
+}
+.headline {
+  justify-content: space-between;
+  margin-top: 22px;
+}
+.headline h1 {
+  font-size: 25px;
+  letter-spacing: 0.025em;
+}
+.new {
+  border-radius: 14px;
+  box-shadow: 0 3px 8px #17265729;
+  min-height: 44px;
+  padding-inline: 14px;
+  font-size: 14px;
+}
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  margin: -1px 0 -5px;
+  color: var(--muted);
+}
+.scope select {
+  background: none;
+  appearance: none;
+  border: none;
+  padding: 0 20px 0 22px;
+  margin: 0;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.scope select:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.scope svg {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+}
+.scope svg:last-child {
+  left: auto;
+  right: 0;
+}
+.scope option {
+  background: var(--panel);
+  color: var(--ink);
+}
+.controls {
+  padding: 15px 14px 0 17px;
+  border-bottom: 1px solid var(--line);
+}
+.find {
+  gap: 5px;
+  margin-right: -5px;
+}
+.find .inputIcon {
+  min-height: 44px;
+  border-radius: 14px;
+}
+.find .inputIcon input {
+  min-height: 42px;
+}
+.find .inputIcon input::placeholder {
+  font-size: 14px;
+}
+.tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  justify-content: space-between;
+  margin: 7px -4px 0;
+}
+.tabs button {
+  position: relative;
+  min-height: 45px;
+  font-size: 14px;
+  gap: 5px;
+  padding: 0 5px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 500;
+}
+.tabs span {
+  font: 600 12px/1.45 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.tabs [aria-pressed="true"],
+.tabs [aria-pressed="true"] span {
+  color: var(--accent);
+  font-weight: 650;
+}
+.tabs [aria-pressed="true"]:after {
+  content: "";
+  height: 3px;
+  position: absolute;
+  bottom: -1px;
+  left: 3px;
+  right: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.tabs .attention:not([aria-pressed="true"]) span {
+  color: var(--warn);
+}
+.directory {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 6px 9px max(16px, env(safe-area-inset-bottom));
+}
+.entry {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 12px;
+  padding: 15px 11px;
+  text-align: left;
+  border-radius: 14px;
+}
+.entry[aria-current="true"] {
+  background: var(--selected);
+}
+.badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.stage.running {
+  color: var(--run);
+}
+.badge.running {
+  background: var(--runBg);
+}
+.stage.done {
+  color: var(--done);
+}
+.badge.done {
+  background: var(--doneBg);
+}
+.stage.attention {
+  color: var(--warn);
+}
+.badge.attention {
+  background: var(--warnBg);
+}
+.stage svg,
+.badge svg {
+  stroke-width: 2.2;
+}
+.rowTop,
+.rowBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.rowTop strong,
+.rowBottom span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rowTop strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.rowTop time,
+.rowBottom .stage {
+  flex: none;
+  font-size: 12px;
+  text-align: right;
+}
+.rowTop time {
+  color: var(--faint);
+  font-weight: 400;
+}
+.rowBottom {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 5px;
+  font-weight: 400;
+}
+.connection {
+  width: 100%;
+  color: var(--bad);
+  background: var(--badBg);
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 9px 12px;
+  margin: 6px auto;
+  font-size: 14px;
+}
+.connection svg {
+  margin-left: auto;
+}
+.welcome {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  flex: 1;
+  padding: 30px;
+  background:
+    linear-gradient(180deg, transparent 49%, var(--backdrop)) center top/100% min(56%, 37vw) no-repeat,
+    var(--banner) 83% top/auto min(56%, 37vw) no-repeat,
+    var(--backdrop);
+}
+.welcome > div {
+  align-self: end;
+  margin: 0 auto max(8vh, 10%);
+  padding: 24px;
+}
+.welcome h2 {
+  margin-top: 12px;
+  font-size: 23px;
+}
+.welcome p {
+  margin: 10px auto 24px;
+  color: var(--muted);
+}
+.welcome .secondary {
+  padding: 0 26px;
+}
+.welcome > div > svg {
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .entry:not([aria-current="true"]):hover {
+    background: var(--control);
+  }
+}
+@media (min-width: 841px) {
+  .top {
+    background: linear-gradient(145deg, var(--selected), var(--panel) 88%);
+  }
+  .welcome > div {
+    max-width: 440px;
+  }
+}
+@media (max-width: 840px) {
+  .hub {
+    width: 100%;
+    border: 0;
+  }
+  .viewing .hub,
+  .welcome {
+    display: none;
+  }
+  .entry {
+    padding: 15px 12px;
+  }
+  .onboard {
+    display: block;
+  }
+  .sky {
+    padding: 18px max(21px, 5vw);
+    height: clamp(132px, 25vh, 265px);
+    background:
+      linear-gradient(90deg, var(--backdrop), transparent 68%),
+      var(--banner) 80% center/cover;
+  }
+  .intro {
+    padding: 0;
+  }
+  .intro h1 {
+    font-size: clamp(19px, 5vw, 26px);
+  }
+  .intro p {
+    display: none;
+  }
+  .pairing {
+    padding: 26px max(22px, 5vw) max(24px, env(safe-area-inset-bottom));
+    overflow: visible;
+  }
+  .pairing h1 {
+    font-size: 23px;
+  }
+  .pairing .sub {
+    margin: 8px 0 18px;
+    font-size: 14px;
+  }
+  .scanbuttons {
+    margin-bottom: 19px;
+  }
+}
+@media (max-width: 375px) {
+  .header .logo > span {
+    display: none;
+  }
+  .top {
+    padding: 9px 12px 8px 15px;
+  }
+  .header {
+    gap: 3px;
+  }
+  .controls {
+    padding: 12px 10px 0;
+  }
+  .directory {
+    padding-inline: 5px;
+  }
+  .entry {
+    gap: 9px;
+    padding-inline: 10px;
+  }
+  .tabs button {
+    font-size: 13px;
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .rowTop strong {
+    font-size: 14px;
+  }
+  .headline {
+    margin-top: 13px;
+  }
+  .new {
+    padding: 0 12px;
+  }
+  .pairing {
+    padding: 19px 18px;
+  }
+  .badge {
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (max-height: 600px) {
+  .top {
+    padding-block: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .top .headline {
+    margin-top: 0;
+    gap: 10px;
+  }
+  .headline h1,
+  .header .logo > span {
+    display: none;
+  }
+  .controls {
+    padding-top: 6px;
+  }
+  .tabs {
+    margin-top: 0;
+  }
+  .sky {
+    height: 90px;
+    padding-block: 10px;
+  }
+  .intro {
+    display: none;
+  }
+}
+@media (max-height: 600px) and (max-width: 600px), (max-height: 600px) and (min-width: 841px) {
+  .top {
+    display: block;
+  }
+  .header .logo > span {
+    display: block;
+  }
+  .top .headline {
+    margin-top: 0;
+  }
+}
+@media (max-height: 600px) and (max-width: 375px) {
+  .header .logo > span {
+    display: none;
+  }
+}
+@media (max-height: 400px) {
+  .hub {
+    overflow: auto;
+  }
+  .directory {
+    flex: none;
+    overflow: visible;
+  }
+  .controls {
+    padding-top: 4px;
+  }
+  .top .headline {
+    gap: 4px;
+  }
+  .sky {
+    height: 67px;
+  }
+  .pairing {
+    padding-top: 16px;
+  }
+  .pairing form {
+    width: min(100%, 530px);
+  }
+}
