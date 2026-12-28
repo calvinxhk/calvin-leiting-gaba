@@ -17,6 +17,7 @@
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true
   },
+  "exclude": ["node_modules", "pocket"],
   "include": [
     "**/*.ts",
     "**/*.tsx"

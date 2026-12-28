@@ -1,0 +1,88 @@
+@import "./base.css";
+@import "./home.css";
+@import "./chat.css";
+
+/* WebView 74 has no flex gap, aspect-ratio, clamp() or min()/max(). */
+@supports not (width: min(1px, 2px)) {
+  .sky {
+    height: 23vh;
+    min-height: 96px;
+    padding: 18px 21px;
+  }
+  .pairing {
+    padding: 22px 20px;
+  }
+  .pairing form {
+    width: 100%;
+    max-width: 440px;
+  }
+  .intro h1 {
+    font-size: 19px;
+  }
+  .transcript .column > * + * {
+    margin-top: 18px;
+  }
+  .group > * + *,
+  .approval > .group,
+  .field > * + * {
+    margin-top: 12px;
+  }
+  .header .demo,
+  .inline > * + *,
+  .scanbuttons > * + *,
+  .actions > * + *,
+  .entry > * + *,
+  .inputIcon > * + *,
+  .check > * + *,
+  .logo > strong,
+  .answer > * + *,
+  .permission > * + *,
+  article header > * + * {
+    margin-left: 9px;
+  }
+  .logo > span {
+    margin-left: 6px;
+  }
+  .tabs span {
+    margin-left: 4px;
+  }
+  .header .inline > * + * {
+    margin-left: 0;
+  }
+  .entry,
+  .permission {
+    justify-content: space-between;
+  }
+  .chatHead .meta .stage {
+    margin-right: 6px;
+  }
+  .directory {
+    padding: 6px 9px 17px;
+  }
+  .composeArea {
+    padding: 6px 10px 9px;
+  }
+  .compose textarea {
+    max-height: 27vh;
+  }
+  .jump {
+    right: 14px;
+  }
+  .sheetBody {
+    padding: 16px;
+  }
+  .toast {
+    width: 90%;
+  }
+  .rich {
+    word-break: break-word;
+  }
+}
+@supports not (aspect-ratio: 1) {
+  .viewfinder {
+    height: 205px;
+  }
+  .viewfinder div {
+    width: 160px;
+  }
+}
