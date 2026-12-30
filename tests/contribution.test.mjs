@@ -73,7 +73,7 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
       workspaces: {
         async list() {
           return {
-            entries: [{ id: "w1" }, { id: "w2", archivedAt: "2026-12-01" }],
+            entries: [{ id: "w1" }, { id: "w2", archivingAt: "2026-12-01" }],
             subscription: {
               subscribe(next) {
                 observer = next;
@@ -298,6 +298,20 @@ test("侧栏沿用相同标识和插件名称，主区域只注册塔台，顶�
   observer.update({
     type: "workspace_update",
     payload: { kind: "remove", id: "w1" },
+  });
+  assert.deepEqual([...buttons.keys()], ["workline:w3"]);
+  observer.update({
+    type: "workspace_update",
+    payload: {
+      kind: "upsert",
+      workspace: { id: "w3", archivingAt: "2026-12-01T00:00:00Z" },
+    },
+  });
+  assert.equal(buttons.size, 0);
+  // If the host cancels the archive it republishes the active workspace.
+  observer.update({
+    type: "workspace_update",
+    payload: { kind: "upsert", workspace: { id: "w3", archivingAt: null } },
   });
   assert.deepEqual([...buttons.keys()], ["workline:w3"]);
   observer.snapshot({ entries: [{ id: "w4" }] });

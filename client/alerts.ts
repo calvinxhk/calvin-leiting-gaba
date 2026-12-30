@@ -9,6 +9,7 @@ import {
   type Cue,
 } from "../shared/attention";
 import { inScope } from "./hosts";
+import { accessDenied } from "./access";
 import { clips } from "./voice-media";
 
 let installation: Promise<string> | undefined;
@@ -93,8 +94,16 @@ export function installAlerts(client: PluginClientContext) {
     const run = ++generation;
     retry = undefined;
     stop?.();
-    const reconnect = () => {
-      if (stopped || run !== generation || retry !== undefined) return;
+    const reconnect = (error?: unknown) => {
+      if (stopped || run !== generation) return;
+      // A collaborator can see the UI without being allowed to receive
+      // host-wide events. Wait for a new installation / login in that case.
+      if (accessDenied(error)) {
+        generation++;
+        clearTimeout(retry);
+        return;
+      }
+      if (retry !== undefined) return;
       retry = setTimeout(listen, delay);
       delay = Math.min(delay * 2, 30_000);
     };
@@ -118,13 +127,13 @@ export function installAlerts(client: PluginClientContext) {
                 hint(phrases[cue] + "语音未播放，可在视图设置里试听。");
             });
         },
-        { onClosed: reconnect },
+        { onClosed: ({ error }) => reconnect(error) },
       );
       void stop.ready.then(() => {
         if (run === generation) delay = 2000;
       }, reconnect);
-    } catch {
-      reconnect();
+    } catch (error) {
+      reconnect(error);
     }
   }
   listen();

@@ -10,13 +10,13 @@ export function OrbitColors({
   host,
   children,
 }: {
-  host: PluginTheme["colors"];
+  host: PluginTheme;
   children: ReactNode;
 }) {
   const appearance = useAppearance();
   const palette = useMemo(
-    () => orbitPalette(host, appearance),
-    [host, appearance],
+    () => orbitPalette(host.colors, appearance, host.appearance),
+    [host.colors, host.appearance, appearance],
   );
   return <Colors.Provider value={palette}>{children}</Colors.Provider>;
 }

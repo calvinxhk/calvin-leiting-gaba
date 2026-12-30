@@ -14,8 +14,9 @@ import { Button, Input, T, row, useColors, useSizes } from "./ui";
 
 // Inline form under the row it renames. The new title is saved on the host,
 // so it also shows in Paseo's own lists and on other devices.
-function RenameForm({
+export function RenameForm({
   heading,
+  detail,
   placeholder,
   current,
   shown,
@@ -25,6 +26,7 @@ function RenameForm({
   close,
 }: {
   heading: string;
+  detail?: string;
   placeholder: string;
   current: string;
   // The name the row currently shows, used when no title has been set.
@@ -75,6 +77,11 @@ function RenameForm({
       <T bold size={sizes.control}>
         {heading}
       </T>
+      {!!detail && (
+        <T muted size={sizes.secondary} lines={0}>
+          {detail}
+        </T>
+      )}
       <Input
         focus
         placeholder={placeholder}
@@ -152,9 +159,7 @@ export function RenameSession({
       current={current}
       shown={current}
       limit={sessionTitleLimit}
-      rename={(value) =>
-        renameSession(agent.ref, agent.workspace.id, value, getPaseoClient)
-      }
+      rename={(value) => renameSession(agent.ref, value, getPaseoClient)}
       close={close}
     />
   );

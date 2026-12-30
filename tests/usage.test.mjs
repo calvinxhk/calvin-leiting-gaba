@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as flush } from "node:timers/promises";
 import { build } from "esbuild";
+import { UsageReportEntrySchema } from "@getpaseo/protocol/messages";
 
 const { outputFiles } = await build({
   stdin: {
@@ -812,4 +813,328 @@ test("登录过期、被拒绝和超时只显示状态，不把主机诊断或�
   );
   assert.equal(problem("Usage fetch timed out"), "读取超时");
   assert.equal(problem("Unexpected response. Try again."), "不可用");
+});
+
+const report = (id, usedPct, props = {}) =>
+  UsageReportEntrySchema.parse({
+    id: "codex:" + id,
+    sourceId: "codex",
+    sourceLabel: "Codex",
+    account: { label: "团队" },
+    fetchedAt: new Date(now).toISOString(),
+    report: {
+      status: "available",
+      planLabel: "Business",
+      windows: [{ ...claude().windows[0], usedPct }],
+    },
+    ...props,
+  });
+
+test("0.23 按报告区分同名同周期的不同席位，同一席位跨主机取最新读数，返回顺序不影响定位", async () => {
+  const calls = [];
+  const a = report("seat-a.team", 90);
+  const b = report("seat-b.team", 14);
+  const fresh = report("seat-a.team", 92, {
+    fetchedAt: new Date(now + 1000).toISOString(),
+  });
+  const reports = new Map([
+    ["mac", [a, b]],
+    ["pc", [b, fresh]],
+  ]);
+  const store = createQuotaStore((host) => ({
+    usage: {
+      async list(options) {
+        calls.push([host, options]);
+        return { reports: reports.get(host) };
+      },
+    },
+    providers: {
+      async listUsage() {
+        assert.fail("不应调用旧接口");
+      },
+    },
+  }));
+  const stop = store.subscribe(["mac", "pc"], () => {});
+  try {
+    await flush();
+    const accounts = quotaAccounts(store.read());
+    assert.deepEqual(
+      accounts.map((a) => [a.name, a.windows[0].used, a.hosts]),
+      [
+        ["Codex (团队 · 账号 2)", 14, ["mac", "pc"]],
+        ["Codex (团队 · 账号 1)", 92, ["mac", "pc"]],
+      ],
+    );
+    assert.notEqual(accounts[0].key, accounts[1].key);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(([, o]) => !o?.forceRefresh && !o?.agentId));
+    reports.set("mac", [b, a]);
+    store.refresh();
+    await flush();
+    assert.equal(calls.length, 4);
+    assert.ok(calls.slice(2).every(([, o]) => o.forceRefresh));
+    assert.deepEqual(
+      quotaAccounts(store.read()).map((a) => [a.key, a.name]),
+      accounts.map((a) => [a.key, a.name]),
+    );
+    // Same reset time on two hosts is not identity.
+    reports.set("mac", [a]);
+    reports.set("pc", [b]);
+    store.refresh();
+    await flush();
+    assert.deepEqual(
+      quotaAccounts(store.read()).map((a) => a.hosts),
+      [["pc"], ["mac"]],
+    );
+  } finally {
+    stop();
+  }
+});
+
+test("0.23 胶囊和弹层共享会话查询，切换账号、读不到或权限被拒绝时不冒用其他账户", async () => {
+  const calls = [];
+  const pending = [];
+  const store = createQuotaStore((hostId) => ({
+    usage: {
+      list(options) {
+        calls.push([hostId, options]);
+        const next = Promise.withResolvers();
+        pending.push(next);
+        return next.promise;
+      },
+    },
+    providers: {
+      async listUsage() {
+        calls.push("legacy");
+        return { providers: [claude()] };
+      },
+    },
+  }));
+  const view = (scope) => store.session("mac", "a", "codex", scope);
+  const pill = view("old");
+  const pop = view("old");
+  const stop = pill.subscribe(() => {});
+  const close = pop.subscribe(() => {});
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1].agentId, "a");
+  const next = view("new");
+  const release = next.subscribe(() => {});
+  try {
+    pending[1].resolve({ reports: [report("new", 93)] });
+    pending[0].resolve({ reports: [report("old", 9)] });
+    await flush();
+    assert.equal(quotaAccounts(pill.read())[0].windows[0].used, 9);
+    assert.equal(quotaAccounts(next.read())[0].windows[0].used, 93);
+    assert.equal(pop.read(), pill.read());
+    assert.equal(store.read().size, 0);
+    next.refresh();
+    assert.equal(calls[2][1].forceRefresh, true);
+    assert.equal(calls[2][1].agentId, "a");
+    pending[2].reject(
+      Object.assign(Error("forbidden"), { code: "access_denied" }),
+    );
+    await flush();
+    assert.deepEqual(quotaAccounts(next.read()), []);
+    assert.equal(next.read().get("mac").blocked, "denied");
+    next.refresh();
+    pending[3].resolve({ reports: [] });
+    await flush();
+    assert.deepEqual(quotaAccounts(next.read()), []);
+    assert.equal(calls.length, 4);
+  } finally {
+    stop();
+    close();
+    release();
+  }
+  assert.equal(pill.read().size, 0);
+  assert.equal(next.read().size, 0);
+});
+
+test("0.23 结构化状态区分过期、拒绝、无额度与手动刷新，不显示诊断和旧读数", async () => {
+  const problems = [
+    {
+      status: "unavailable",
+      problem: { kind: "expired", expiresAt: new Date(now).toISOString() },
+    },
+    { status: "unavailable", problem: { kind: "rejected", status: 401 } },
+    {
+      status: "unavailable",
+      problem: { kind: "no_quota", detail: "private detail" },
+    },
+    { status: "not_fetched" },
+    { status: "error", error: "private diagnostics" },
+  ];
+  const store = createQuotaStore(() => ({
+    usage: {
+      async list() {
+        return {
+          reports: problems.map((problem, index) =>
+            report("seat-" + index, 0, {
+              account: { label: "账号 " + index },
+              report: problem,
+              lastSuccessful: {
+                fetchedAt: new Date(now).toISOString(),
+                report: report("old", 0).report,
+              },
+            }),
+          ),
+        };
+      },
+    },
+  }));
+  const stop = store.subscribe(["host"], () => {});
+  try {
+    await flush();
+    const accounts = quotaAccounts(store.read());
+    assert.deepEqual(
+      accounts.map((account) => account.problem),
+      ["登录已过期", "登录被拒绝", "暂无读数", "需手动刷新", "读取失败"],
+    );
+    assert.ok(!JSON.stringify(accounts).includes("private"));
+    assert.equal(headline(accounts), undefined);
+  } finally {
+    stop();
+  }
+});
+
+test("旧版客户端只在提供方套餐唯一时提示读数", async () => {
+  const store = createQuotaStore(() => ({
+    providers: {
+      async listUsage() {
+        return {
+          providers: [
+            claude(),
+            claude(),
+            { ...claude(), providerId: "codex", displayName: "Codex" },
+          ],
+        };
+      },
+    },
+  }));
+  const first = store.session("host", "a", "Claude");
+  const other = store.session("host", "b", "Codex");
+  const stop = first.subscribe(() => {});
+  const close = other.subscribe(() => {});
+  try {
+    await flush();
+    assert.equal(headline(quotaAccounts(first.read())), undefined);
+    assert.equal(
+      headline(quotaAccounts(other.read())).account.provider,
+      "codex",
+    );
+  } finally {
+    stop();
+    close();
+  }
+});
+
+test("会话变更用量范围时清除上一账号的上下文和费用，即使新账号尚无 token 读数", () => {
+  const prior = usageOf(
+    {
+      totalCostUsd: 23,
+      inputTokens: 33,
+      contextWindowUsedTokens: 30,
+      contextWindowMaxTokens: 100,
+    },
+    undefined,
+    "first",
+  );
+  const next = usageOf({ outputTokens: 1 }, prior, "second");
+  assert.equal(next.scopeKey, "second");
+  assert.equal(next.output, 1);
+  assert.equal(next.input, undefined);
+  assert.equal(next.cost, undefined);
+  assert.equal(contextLoad(next), undefined);
+  const empty = usageOf(null, next, "second");
+  assert.equal(empty.scopeKey, "second");
+  assert.equal(empty.output, undefined);
+  assert.equal(usageOf(null, empty, "second"), empty);
+  assert.equal(usageOf(null, empty), undefined);
+});
+
+test("0.23 客户端的旧主机报告保留登录状态，跳过未配置提供方，不与有报告 ID 的账号合并", async () => {
+  const legacy = report("legacy", 50, { id: "codex" });
+  const inactive = (detail) =>
+    report("inactive", 0, {
+      id: "claude",
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      account: {},
+      report: { status: "unavailable", problem: { kind: "no_quota", detail } },
+    });
+  const store = createQuotaStore((host) => ({
+    usage: {
+      async list() {
+        return {
+          reports:
+            host === "new"
+              ? [report("seat", 10)]
+              : [legacy, inactive(""), inactive("login expired")],
+        };
+      },
+    },
+  }));
+  const stop = store.subscribe(["new", "old"], () => {});
+  try {
+    await flush();
+    const accounts = quotaAccounts(store.read());
+    assert.equal(accounts.length, 3);
+    assert.equal(accounts.at(-1).problem, "登录已过期");
+    assert.ok(accounts.every((a) => a.hosts.length === 1));
+  } finally {
+    stop();
+  }
+});
+
+test("0.23 推迟刷新时不推荐旧的可用快照，提供方别名可区分没有邮箱的账号", async () => {
+  const deferred = report("old", 1, {
+    account: {},
+    providerInstances: [{ id: "codex-work", label: "Codex (工作)" }],
+    refreshDeferred: {
+      reason: "private diagnostics",
+      retryAt: new Date(now + hour).toISOString(),
+    },
+  });
+  const store = createQuotaStore(() => ({
+    usage: { list: async () => ({ reports: [deferred] }) },
+  }));
+  const stop = store.subscribe(["mac"], () => {});
+  try {
+    await flush();
+    const [item] = quotaAccounts(store.read());
+    assert.equal(item.name, "Codex (工作)");
+    assert.equal(item.problem, "刷新已推迟");
+    assert.deepEqual(item.windows, []);
+    assert.ok(!JSON.stringify(store.read().get("mac")).includes("private"));
+  } finally {
+    stop();
+  }
+});
+
+test("会话读数不受支持时不改查整台主机，也不会每两分钟重复请求", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  let requests = 0;
+  const store = createQuotaStore(() => ({
+    usage: {
+      list: async () => {
+        requests++;
+        throw Object.assign(Error("old host"), {
+          name: "HostFeatureUnsupportedError",
+        });
+      },
+    },
+  }));
+  const view = store.session("mac", "a", "codex");
+  const stop = view.subscribe(() => {});
+  try {
+    await flush();
+    assert.equal(view.read().get("mac").blocked, "unsupported");
+    step.mock.timers.tick(300_000);
+    assert.equal(requests, 1);
+    view.refresh();
+    await flush();
+    assert.equal(requests, 2);
+  } finally {
+    stop();
+  }
 });

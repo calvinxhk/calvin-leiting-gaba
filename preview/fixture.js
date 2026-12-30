@@ -767,6 +767,10 @@ const quotas = {
 };
 const quotaCase = new URLSearchParams(globalThis.location?.search).get("quota");
 const metered = quotaCase !== "0";
+const renameCase = new URLSearchParams(globalThis.location?.search).get(
+  "rename",
+);
+let retryMini = renameCase === "retry";
 const stale = {
   ...plans.codex,
   planLabel: "旧周期",
@@ -876,6 +880,31 @@ function samplePlans(id) {
   return quotas[id] ?? [];
 }
 
+// Two Codex seats have the same plan and weekly reset. The work seat is
+// also signed in on the mini. Other sessions have no matching login.
+function sampleSeats(hostId, { agentId, forceRefresh } = {}) {
+  const seat = (id, label, used) => ({
+    id: "codex:" + id + ".demo",
+    sourceId: "codex",
+    sourceLabel: "Codex",
+    account: { label },
+    fetchedAt: new Date().toISOString(),
+    report: {
+      status: "available",
+      planLabel: "Business",
+      windows: [quotaWindow("weekly", "Weekly", used, 52 * hour, 604800)],
+    },
+  });
+  const work = seat("work", "工作账号", forceRefresh ? 91 : 90);
+  const personal = seat("personal", "个人账号", 10);
+  if (hostId === "mini" && !agentId) return [work];
+  if (hostId !== "laptop") return [];
+  if (!agentId) return [work, personal];
+  if (agentId === "small-2") return [work];
+  if (agentId === "small-0") return [personal];
+  return [];
+}
+
 // Keep demo mutations in memory and match the host as well as the session ID.
 export function getPaseoClient(hostId) {
   const snapshot = async () => ({
@@ -937,35 +966,37 @@ export function getPaseoClient(hostId) {
         if (children === "unknown") throw Error("offline");
         return { entries: children === "terminal" ? [{}] : [] };
       },
-      // Stands in for the host's own CLI, which renames sessions and projects.
-      async create({ command, args }) {
+    },
+    projects: {
+      async rename(id, customName) {
+        if (renameCase === "denied") throw Error("没有项目改名权限");
+        if (retryMini && hostId === "mini") {
+          retryMini = false;
+          throw Error("主机临时断开");
+        }
         if (
-          !hosts.some(
-            (host) => host.serverId === hostId && host.status === "online",
+          !ws.some(
+            (item) => item.project?.hostId === hostId && item.project.id === id,
           )
         )
-          throw Error("主机已离线");
-        // An older host has no such command.
-        if (command === "paseo" && hostId !== "linux")
-          setTimeout(() => {
-            const [kind, , id] = args;
-            if (kind === "agent")
-              agents = agents.map((item) =>
-                item.ref.hostId === hostId && item.ref.id === id
-                  ? { ...item, title: args[3].slice("--name=".length) }
-                  : item,
-              );
-            else
-              ws = ws.map((item) =>
-                item.project?.hostId === hostId && item.project.id === id
-                  ? { ...item, projectDisplayName: args[4] }
-                  : item,
-              );
-            emit();
-          }, 80);
-        return { async kill() {} };
+          throw Error("项目不存在");
+        ws = ws.map((item) =>
+          item.project?.hostId === hostId && item.project.id === id
+            ? { ...item, projectDisplayName: customName }
+            : item,
+        );
+        emit();
+        return { customName };
       },
     },
+    usage:
+      quotaCase === "seats"
+        ? {
+            async list(options) {
+              return { reports: sampleSeats(hostId, options) };
+            },
+          }
+        : undefined,
     providers: {
       snapshot,
       waitForReady: snapshot,
@@ -1088,6 +1119,23 @@ export function getPaseoClient(hostId) {
               )
             )
               return { archivedAt: null, error: "目标主机或工作区不可用" };
+            if (workspace.project === null)
+              return {
+                archivedAt: null,
+                error: null,
+                warnings: [
+                  {
+                    code: "agents.running",
+                    params: { count: 1 },
+                    message: "1 agent is running.",
+                  },
+                  {
+                    code: "directory.not_empty",
+                    params: { entries: 3 },
+                    message: "Non-empty directory.",
+                  },
+                ],
+              };
             ws = ws.filter((item) => item.ref.key !== workspace.ref.key);
             agents = agents.filter(
               (agent) => agent.workspace.key !== workspace.ref.key,
@@ -1181,6 +1229,15 @@ export function getPaseoClient(hostId) {
       ref(id) {
         const key = ref("agent", hostId, id).key;
         return {
+          async update({ title }) {
+            if (renameCase === "denied") throw Error("没有会话改名权限");
+            if (!agents.some((item) => item.ref.key === key))
+              throw Error("会话不存在");
+            agents = agents.map((item) =>
+              item.ref.key === key ? { ...item, title } : item,
+            );
+            emit();
+          },
           backgroundWork: {
             async list() {
               return sampleJobs.get(key) ?? [];

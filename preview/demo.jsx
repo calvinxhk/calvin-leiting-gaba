@@ -190,7 +190,7 @@ function Demo() {
       workspace: ref("workspace", "mini", "folder4"),
     }),
     [opened, open] = useState(""),
-    [Popover, popover] = useState(null),
+    [overlay, popover] = useState(null),
     [width, resize] = useState(window.innerWidth);
   React.useEffect(() => {
     const follow = (event) => open(event.detail);
@@ -270,7 +270,7 @@ function Demo() {
         ? colors
         : day;
   const props = {
-    theme: { colors: hostColors },
+    theme: { colors: hostColors, appearance: dark ? "dark" : "light" },
     layout: { compact, platform: "web" },
     host: { id: "mini", label: "Mac mini" },
   };
@@ -282,7 +282,7 @@ function Demo() {
           {...props}
           currentScreen={Screen ? { screenId: id, params } : null}
           openScreen={(p) => go(p.screenId, p.params)}
-          openPopover={(Content) => popover(() => Content)}
+          openPopover={(Content) => popover({ Content })}
         />
       ))}
     </div>
@@ -311,14 +311,15 @@ function Demo() {
           key={item.id}
           {...pill}
           openScreen={(p) => go(p.screenId, p.params)}
-          openPopover={(Content) =>
-            popover(() => (more) => <Content {...more} {...pill} />)
-          }
+          openPopover={(Content) => popover({ Content, composer: true })}
         />
       ))}
     </div>
   );
+  // Paseo re-renders an open popover with the current theme and layout.
+  const Popover = overlay?.Content;
   const nav = (target) => {
+    popover(null);
     open(JSON.stringify(target));
     const kind = target.kind || (target.agentId ? "agent" : "workspace");
     const selected = target.key
@@ -411,7 +412,7 @@ function Demo() {
             />
             {native(rows.footer)}
             {composer}
-            {Popover && (
+            {Popover && (!overlay.composer || pill) && (
               <div
                 id="popover"
                 style={{
@@ -433,7 +434,7 @@ function Demo() {
                 }}
               >
                 <Popover
-                  {...props}
+                  {...(overlay.composer ? pill : props)}
                   close={() => popover(null)}
                   openScreen={(p) => go(p.screenId, p.params)}
                 />

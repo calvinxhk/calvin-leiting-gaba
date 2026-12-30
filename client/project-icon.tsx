@@ -1,4 +1,4 @@
-import React, { createContext, useContext, type ComponentType } from "react";
+import React, { createContext, useContext } from "react";
 import { View } from "react-native";
 import * as HostUI from "@getpaseo/plugin/client/ui";
 import { initial, projectTone } from "./design";
@@ -15,15 +15,7 @@ export const Monograms = createContext<Map<string, string> | null>(null);
 // Paseo's own project icon: the one set in the project's settings, else the
 // one found in its repository, else a letter. It arrived in Paseo 0.21, after
 // the oldest version this plugin runs on.
-const PaseoProjectIcon = (
-  HostUI as unknown as {
-    ProjectIcon?: ComponentType<{
-      project: { hostId: string; id: string; key: string };
-      size?: number;
-      displayName?: string;
-    }>;
-  }
-).ProjectIcon;
+const PaseoProjectIcon = HostUI.ProjectIcon;
 
 const urgent: State[] = ["error", "input", "permission", "running"];
 

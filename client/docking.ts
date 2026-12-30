@@ -1,6 +1,6 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
 import type { Activity } from "./activity";
-import { delegated, type Work } from "../shared/docking";
+import { delegated } from "../shared/docking";
 
 type Directory = ReturnType<typeof getPaseoClient>["agents"];
 type Agent = Awaited<ReturnType<Directory["list"]>>["entries"][number]["agent"];
@@ -76,7 +76,7 @@ export function remoteTurns(
         )
           return;
         if (turn.id && event.turnId && event.turnId !== turn.id) return;
-        if (event.type !== "turn_completed" || (event as Work).nextTurnPending)
+        if (event.type !== "turn_completed" || event.nextTurnPending)
           return remove(id);
         turn.id ??= event.turnId;
         finish(id, turn, turn.id || read(id)?.updatedAt || "docked");
@@ -104,7 +104,7 @@ export function remoteTurns(
       agent.archivedAt ||
       agent.status === "closed" ||
       agent.status === "error" ||
-      (agent as Work).nextTurnPending
+      agent.nextTurnPending
     )
       return remove(id);
     if (agent.status === "running" || agent.activeTurn) {

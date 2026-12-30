@@ -191,17 +191,32 @@ export function useUsage() {
   );
 }
 
-// What every online host reports about its providers' quotas.
-export function useQuota() {
+// A session query stays on its host, independent of the tower's filters.
+export function useQuota(session?: {
+  hostId: string;
+  agentId: string;
+  provider?: string;
+  scopeKey?: string;
+}) {
   const online = useOnline();
-  const subscribe = useCallback(
-    (notify: () => void) => quota.subscribe(JSON.parse(online), notify),
-    [online],
+  const { hostId, agentId, provider, scopeKey } = session ?? {};
+  const view = useMemo(
+    () =>
+      hostId && agentId
+        ? quota.session(hostId, agentId, provider ?? "", scopeKey)
+        : undefined,
+    [hostId, agentId, provider, scopeKey],
   );
-  return {
-    hosts: useSyncExternalStore(subscribe, quota.read, quota.read),
-    refresh: quota.refresh,
-  };
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const ids: string[] = JSON.parse(online);
+      if (!view) return quota.subscribe(ids, notify);
+      return hostId && ids.includes(hostId) ? view.subscribe(notify) : () => {};
+    },
+    [online, view, hostId],
+  );
+  const { read, refresh } = view ?? quota;
+  return { hosts: useSyncExternalStore(subscribe, read, read), refresh };
 }
 
 // The panels choose their colours before the rest of the data arrives.

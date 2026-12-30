@@ -1,12 +1,7 @@
+import type { getPaseoClient, ProjectRef } from "@getpaseo/plugin/client";
 import type { A, Config, W } from "./model";
 
-type ClientForHost = (hostId: string) => {
-  workspaces: {
-    ref(id: string): {
-      setTitle(title: string | null): Promise<{ title: string | null }>;
-    };
-  };
-};
+type ClientForHost = typeof getPaseoClient;
 
 export const titleLimit = 80;
 
@@ -29,75 +24,20 @@ export async function renameWorkspace(
   return result.title;
 }
 
-type HostCommands = (hostId: string) => {
-  terminals: {
-    create(options: {
-      workspaceId: string;
-      name: string;
-      command: string;
-      args: string[];
-    }): Promise<{ kill(): Promise<void> }>;
-  };
-  agents: {
-    ref(id: string): {
-      refresh(): Promise<{ agent: { title?: string | null } } | null>;
-    };
-  };
-  workspaces: {
-    ref(id: string): {
-      refresh(): Promise<{ projectDisplayName?: string | null } | null>;
-    };
-  };
-};
-
 export const sessionTitleLimit = 200;
-const patience = 10_000;
-const step = 200;
 
-// The plugin API can rename a workspace, but not a session or a project.
-// Paseo puts its own CLI on the PATH of every terminal, so a short-lived one
-// on the owning host does it, remote hosts included. The arguments never pass
-// through a shell, and only the host's own answer counts as success.
-async function runOnHost(
-  client: ReturnType<HostCommands>,
-  workspaceId: string,
-  args: string[],
-  done: () => Promise<boolean>,
-) {
-  const terminal = await client.terminals.create({
-    workspaceId,
-    name: "重命名",
-    command: "paseo",
-    args,
-  });
-  const deadline = Date.now() + patience;
-  let applied = false;
-  while (!applied && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, step));
-    applied = await done().catch(() => false);
-  }
-  if (applied) return;
-  // It closes by itself once the command ends. This one is stuck.
-  await terminal.kill().catch(() => {});
-  throw Error("主机没有确认新名称");
-}
-
+// Use the signed-in client's permissions on the target host. Never retry a
+// rejected rename through a terminal, which may run under a different account.
 export async function renameSession(
   ref: A["ref"],
-  workspaceId: string,
   title: string,
-  clientForHost: HostCommands,
+  clientForHost: ClientForHost,
 ) {
   const next = cleanTitle(title, sessionTitleLimit);
   if (!next) throw Error("名称不能为空");
-  const client = clientForHost(ref.hostId);
-  await runOnHost(
-    client,
-    workspaceId,
-    ["agent", "update", ref.id, "--name=" + next],
-    async () =>
-      (await client.agents.ref(ref.id).refresh())?.agent.title === next,
-  );
+  const agent = clientForHost(ref.hostId).agents.ref(ref.id);
+  if (!agent.update) throw Error("会话改名需要 Paseo 客户端 0.23 或以上版本");
+  await agent.update({ title: next });
   return next;
 }
 
@@ -105,32 +45,28 @@ export async function renameSession(
 // workspaces grouped by hand. Each host renames its own project, and hand-made
 // groups live in this device's settings.
 export function projectRename(workspaces: readonly W[], config: Config) {
-  const grouped = workspaces.filter((w) => config.mapping[w.ref.key]?.trim());
-  const projects = new Map<string, { projectId: string; ref: W["ref"] }>();
+  const grouped: W[] = [];
+  const projects = new Map<string, ProjectRef>();
   for (const w of workspaces) {
-    if (grouped.includes(w) || w.pending || !w.project?.id) continue;
-    projects.set(JSON.stringify([w.ref.hostId, w.project.id]), {
-      projectId: w.project.id,
-      ref: w.ref,
-    });
+    if (config.mapping[w.ref.key]?.trim()) grouped.push(w);
+    else if (!w.pending && w.project?.id && w.project.hostId === w.ref.hostId)
+      projects.set(w.project.key, w.project);
   }
   return { grouped, projects: [...projects.values()] };
 }
 
 export async function renameProject(
-  { projectId, ref }: { projectId: string; ref: W["ref"] },
+  ref: ProjectRef,
   title: string,
-  clientForHost: HostCommands,
+  clientForHost: ClientForHost,
 ) {
-  const client = clientForHost(ref.hostId);
-  await runOnHost(
-    client,
-    ref.id,
-    ["project", "rename", projectId, "--", title],
-    async () =>
-      (await client.workspaces.ref(ref.id).refresh())?.projectDisplayName ===
-      title,
-  );
+  const next = cleanTitle(title);
+  if (!next) throw Error("名称不能为空");
+  const { projects } = clientForHost(ref.hostId);
+  if (!projects?.rename)
+    throw Error("项目改名需要 Paseo 客户端 0.23 或以上版本");
+  const { customName } = await projects.rename(ref.id, next);
+  if (customName !== next) throw Error("主机没有确认新名称");
 }
 
 // Order, folds, visibility and creators are saved under the project's name.

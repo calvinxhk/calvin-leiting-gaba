@@ -41,7 +41,7 @@ export default function contribute(client: PluginClientContext) {
       if (p.layout.compact) p.dismiss();
     };
     return (
-      <OrbitColors host={p.theme.colors}>
+      <OrbitColors host={p.theme}>
         <Metrics.Provider value={metrics(p.layout)}>
           <Directory
             overview={openOverview}
@@ -142,7 +142,7 @@ export default function contribute(client: PluginClientContext) {
       id: "space",
       title: overviewName,
       Component: (p) => (
-        <OrbitColors host={p.theme.colors}>
+        <OrbitColors host={p.theme}>
           <Metrics.Provider value={metrics(p.layout)}>
             <Space
               nav={screenNav(p)}

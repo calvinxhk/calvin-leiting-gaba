@@ -170,18 +170,40 @@ export function SidebarItem({
     : workspace
       ? folderTitle(workspace)
       : n.name;
+  const targets =
+    project && !scratch && (editing || menuOpen)
+      ? projectRename(projectWorkspaces(n), c)
+      : undefined;
   async function rename(next: string) {
-    if (agent)
-      return renameSession(agent.ref, agent.workspace.id, next, getPaseoClient);
+    if (agent) return renameSession(agent.ref, next, getPaseoClient);
     if (workspace) return renameWorkspace(workspace.ref, next, getPaseoClient);
-    const { grouped, projects } = projectRename(projectWorkspaces(n), c);
-    const unfolded = { ...c, fold: { ...c.fold, [store]: folded } };
-    // The new name is a new row, so its settings have to be there first.
-    if (!(await save(carryProject(unfolded, n.name, next, grouped))))
-      throw Error("设置没有保存");
-    await Promise.all(
+    if (!targets || (!targets.projects.length && !targets.grouped.length))
+      throw Error("项目不可用");
+    const { grouped, projects } = targets;
+    const results = await Promise.allSettled(
       projects.map((item) => renameProject(item, next, getPaseoClient)),
     );
+    const failures = results.filter((r) => r.status === "rejected");
+    if (failures.length && failures.length === projects.length)
+      throw failures[0].reason;
+    // Only copy settings for confirmed changes. Keep manual groups under
+    // their old name until every affected host accepts the rename.
+    const unfolded = { ...c, fold: { ...c.fold, [store]: folded } };
+    const local = carryProject(
+      unfolded,
+      n.name,
+      next,
+      failures.length ? [] : grouped,
+    );
+    if (!(await save(local)))
+      throw Error(
+        projects.length ? "主机已改名，本机设置没有保存" : "设置没有保存",
+      );
+    if (failures.length)
+      throw Error(
+        "部分项目已改名，还有 " + failures.length + " 个项目未能改名",
+      );
+    return next;
   }
   const createHere = () =>
     create(workspace ? { place: { workspace } } : { project: n });
@@ -532,6 +554,19 @@ export function SidebarItem({
             fields={c.fields.folder}
             currentKey={nav.workspaceKey}
             locations={locations}
+            rename={
+              targets && (targets.projects.length || targets.grouped.length)
+                ? {
+                    save: rename,
+                    detail: targets.projects.length
+                      ? "将同步修改 " +
+                        targets.projects.length +
+                        " 个项目的显示名称" +
+                        (targets.grouped.length ? "和本机归组名" : "")
+                      : "只修改本机归组名",
+                  }
+                : undefined
+            }
             settings={(location) => {
               closeMenu();
               openSettings?.(location.ref);

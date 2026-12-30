@@ -309,6 +309,11 @@ test("宿主动态颜色无法计算时沿用原值", () => {
   assert.equal(adjusted.accentText, raw.accent);
   assert.equal(adjusted.selection, raw.surface2);
   assert.equal(adjusted.dark, true);
+  assert.equal(panelPalette(raw, "light").dark, false);
+  assert.equal(orbitPalette(raw, "auto", "light").dark, false);
+  const fixed = orbitPalette(raw, "dark", "light");
+  assert.equal(fixed.dark, true);
+  assert.equal(fixed.sheet.dark, false);
 });
 
 test("星港默认跟随宿主明暗，也可固定浅色或深色，文字在各底色上清晰可读，弹层使用原生对比度", () => {
@@ -697,37 +702,55 @@ test("提供方已显示时省掉模型名里重复的前缀", () => {
   assert.equal(shortModel("claude-", "claude"), "claude-");
 });
 
-test("会话和项目由所在主机的 CLI 改名，名称不经过 shell，主机确认后才算成功", async () => {
+test("会话和项目直接向所在主机改名，不启动终端，拒绝后不重试", async () => {
   const calls = [];
-  let title = "旧名";
-  let project = "旧项目";
   const client = (hostId) => ({
-    terminals: {
-      async create({ workspaceId, command, args }) {
-        calls.push([hostId, workspaceId, command, ...args]);
-        if (args[0] === "agent") title = args[3].slice("--name=".length);
-        else project = args[4];
-        return { async kill() {} };
-      },
+    agents: {
+      ref: (id) => ({
+        async update(patch) {
+          calls.push([hostId, id, patch]);
+          if (hostId === "limited") throw Error("没有权限");
+        },
+      }),
     },
-    agents: { ref: () => ({ refresh: async () => ({ agent: { title } }) }) },
-    workspaces: {
-      ref: () => ({ refresh: async () => ({ projectDisplayName: project }) }),
+    projects: {
+      async rename(id, customName) {
+        calls.push([hostId, id, customName]);
+        if (hostId === "limited") throw Error("没有权限");
+        return { customName };
+      },
     },
   });
   const ref = { hostId: "mini", id: "a1", key: "mini:a1" };
-  const name = '--reset "x" $HOME; rm';
-  assert.equal(await renameSession(ref, "w1", " " + name + "\n", client), name);
-  await renameProject(
-    { projectId: "p1", ref: { ...ref, id: "w1" } },
-    name,
-    client,
+  const project = { hostId: "other", id: "p1", key: "other:p1" };
+  const name = '--reset "x" $HOME';
+  assert.equal(await renameSession(ref, " " + name + "\n", client), name);
+  await renameProject(project, " " + name + "\n", client);
+  await assert.rejects(renameSession(ref, "  ", client), /不能为空/);
+  await assert.rejects(renameProject(project, "  ", client), /不能为空/);
+  const legacy = () => ({ agents: { ref: () => ({}) }, projects: {} });
+  await assert.rejects(renameSession(ref, name, legacy), /客户端 0\.23/);
+  await assert.rejects(renameProject(project, name, legacy), /客户端 0\.23/);
+  await assert.rejects(
+    renameProject(project, name, () => ({
+      projects: { rename: async () => ({ customName: "旧名称" }) },
+    })),
+    /没有确认/,
+  );
+  await assert.rejects(
+    renameSession({ ...ref, hostId: "limited" }, name, client),
+    /没有权限/,
+  );
+  await assert.rejects(
+    renameProject({ ...project, hostId: "limited" }, name, client),
+    /没有权限/,
   );
   assert.deepEqual(calls, [
-    ["mini", "w1", "paseo", "agent", "update", "a1", "--name=" + name],
-    ["mini", "w1", "paseo", "project", "rename", "p1", "--", name],
+    ["mini", "a1", { title: name }],
+    ["other", "p1", name],
+    ["limited", "a1", { title: name }],
+    ["limited", "p1", name],
   ]);
-  await assert.rejects(renameSession(ref, "w1", "  ", client), /不能为空/);
 });
 
 test("项目改名每台主机只发一次，手动归组的只改本机设置，排序折叠显隐跟到新名称", () => {
@@ -759,7 +782,7 @@ test("项目改名每台主机只发一次，手动归组的只改本机设置�
     ["b:2"],
   );
   assert.deepEqual(
-    projects.map((item) => [item.ref.hostId, item.projectId]),
+    projects.map((item) => [item.hostId, item.id]),
     [
       ["a", "p"],
       ["b", "p"],

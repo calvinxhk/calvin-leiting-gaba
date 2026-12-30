@@ -42,8 +42,8 @@ function Frame({
   children: ReactNode;
 }) {
   const palette = useMemo(
-    () => panelPalette(host.theme.colors),
-    [host.theme.colors],
+    () => panelPalette(host.theme.colors, host.theme.appearance),
+    [host.theme.colors, host.theme.appearance],
   );
   return (
     <Colors.Provider value={palette}>
@@ -80,10 +80,15 @@ function Brief({
   close: () => void;
   openScreen: PluginPopoverProps["openScreen"];
 }) {
-  const quota = useQuota();
+  const usage = useUsage();
+  const session = agentId ? usage.get(scope)?.get(agentId) : undefined;
+  const quota = useQuota(
+    agentId
+      ? { hostId: scope, agentId, provider, scopeKey: session?.scopeKey }
+      : undefined,
+  );
   const display = useFuelDisplay(quota.hosts, hostId);
   const reports = scope ? quota.hosts : display.reports;
-  const usage = useUsage();
   const { hosts } = useData();
   const now = useNow(quota.hosts);
   const names = useMemo(
@@ -100,7 +105,7 @@ function Brief({
       display={scope ? undefined : display}
       names={names}
       now={now}
-      session={agentId ? usage.get(scope)?.get(agentId) : undefined}
+      session={session}
       provider={provider}
       emptyText={accounts.length ? "" : emptyReading(display, hosts, scope)}
       refresh={quota.refresh}
@@ -128,6 +133,7 @@ function QuotaPopover(props: PluginPopoverProps) {
 
 function Figure({
   name,
+  fullName,
   period,
   value,
   extra,
@@ -138,6 +144,7 @@ function Figure({
   width: number;
   open: () => void;
   name: string;
+  fullName?: string;
   period?: string;
   value: string;
   extra?: string;
@@ -157,7 +164,7 @@ function Figure({
     units < 10 ? "" : units < 12 ? period?.replace(" 小时", "h") : period;
   const shownValue = units < 13 ? value.split(" / ")[0] : value;
   const label =
-    [name, period, value].filter(Boolean).join(" ") +
+    [fullName ?? name, period, value].filter(Boolean).join(" ") +
     (extra ? " · " + extra : "");
   return (
     <Pressable
@@ -233,6 +240,7 @@ export function FuelRow(props: PluginSidebarItemProps) {
   const used = first?.window.used;
   const available = balanceHeadline(accounts);
   const balance = available?.balance;
+  const account = first?.account ?? available?.account;
   const credits = first && creditPool(first.account);
   const tone = first?.window.tone ?? balance?.tone ?? "warning";
   const open = () => props.openPopover(QuotaPopover);
@@ -269,13 +277,8 @@ export function FuelRow(props: PluginSidebarItemProps) {
               width={width}
               open={open}
               period={first?.window.name}
-              name={
-                first
-                  ? shortProvider(first.account)
-                  : available
-                    ? shortProvider(available.account)
-                    : ""
-              }
+              name={account ? shortProvider(account) : ""}
+              fullName={account?.reportId ? account.name : undefined}
               extra={credits?.value}
               value={
                 first
@@ -315,18 +318,20 @@ function SessionPopover(props: PluginComposerPillPopoverProps) {
 }
 
 // The pill shows how much context the current session still has.
-// A quota hint only describes this session's provider on this host.
+// The daemon resolves the session's actual login, including custom providers.
 export function FuelPill(props: PluginComposerPillItemProps) {
   const provider = useAgent(props.agentId, (agent) => agent.provider);
   const reading = useUsage().get(props.host.id)?.get(props.agentId);
-  const quota = useQuota();
+  const quota = useQuota({
+    hostId: props.host.id,
+    agentId: props.agentId,
+    provider: provider ?? "",
+    scopeKey: reading?.scopeKey,
+  });
   const now = useNow(quota.hosts);
   const accounts = useMemo(
-    () =>
-      quotaAccounts(quota.hosts, props.host.id, now).filter(
-        (account) => account.provider.toLowerCase() === provider?.toLowerCase(),
-      ),
-    [quota.hosts, props.host.id, provider, now],
+    () => quotaAccounts(quota.hosts, props.host.id, now),
+    [quota.hosts, props.host.id, now],
   );
   const load = contextLoad(reading);
   const first = headline(accounts);
@@ -353,7 +358,9 @@ export function FuelPill(props: PluginComposerPillItemProps) {
   if (shown === undefined && !credit) return null;
   const quotaLine =
     first && first.window.used !== undefined
-      ? shortProvider(first.account) +
+      ? (first.account.reportId
+          ? first.account.name
+          : shortProvider(first.account)) +
         " " +
         first.window.name +
         " 剩余 " +

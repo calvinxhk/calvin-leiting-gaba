@@ -102,22 +102,20 @@ function fixture(step, delay = instant) {
     parentAgentId: null,
     title: "private",
   };
-  // Requests stay outstanding while their hook runs, unless a test settles them.
+  // Paseo waits for the hook to return before showing a request. It remains
+  // pending until it is answered, withdrawn or the agent closes.
   const outstanding = new Map();
   const ask = async (id, kind = "question", override = {}) => {
-    outstanding.set(id, (outstanding.get(id) ?? 0) + 1);
-    try {
-      await hooks.get("agent.permission.before")(
-        {
-          agent: { ...agent, ...override },
-          request: { id, kind, input: "private" },
-        },
-        context,
-      );
-    } finally {
-      if (outstanding.get(id) === 1) outstanding.delete(id);
-      else outstanding.set(id, outstanding.get(id) - 1);
-    }
+    outstanding.set(id, true);
+    await hooks.get("agent.permission.before")(
+      {
+        agent: { ...agent, ...override },
+        request: { id, kind, input: "private" },
+      },
+      context,
+    );
+    // Tests with zero delay inspect the emitted notice, not only the hook.
+    if (!delay.request && !delay.child) await settle(0);
   };
   const answer = (id, override = {}) => {
     outstanding.delete(id);
@@ -196,11 +194,12 @@ function fixture(step, delay = instant) {
   };
 }
 
-test("新问题、确认、靠港和失败各发一次通知并播放对应语音，不转发正文，点通知打开会话", async () => {
-  const f = fixture();
+test("新问题、确认、靠港和失败各发一次通知并播放对应语音，不转发正文，点通知打开会话", async (step) => {
+  const f = fixture(step);
   await Promise.all([f.ask("one"), f.ask("one")]);
   await f.ask("two", "tool");
   await f.ask("three", "question", { background: true });
+  await Promise.all(["one", "two", "three"].map((id) => f.answer(id)));
   await Promise.all([f.turn("completed"), f.turn("completed")]);
   await f.turn("completed", "background", { background: true });
   await f.turn("canceled");
@@ -257,6 +256,57 @@ test("聚焦时也能听到语音，静音不影响系统通知，限流和重�
   assert.equal(f.audio.length, 2);
   f.release();
   f.stop();
+});
+
+test("审批钩子立即返回，4 秒内可以直接回答，子会话也不被延时拦住", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step, { request: 4000, child: 20000 });
+  let visible = 0;
+  for (const id of ["parent", "child"]) {
+    void f
+      .ask(id, "tool", { parentAgentId: id === "child" ? "lead" : null })
+      .then(() => visible++);
+  }
+  await flush();
+  assert.equal(visible, 2);
+  assert.equal(f.notifications.length, 0);
+  await f.answer("parent");
+  await f.answer("child");
+  step.mock.timers.tick(20000);
+  await flush();
+  assert.equal(f.notifications.length, 0);
+});
+
+test("延迟核对用插件的后台连接，回答或卸载后忽略晚到的结果", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(step, { request: 4000, child: 20000 });
+  const reads = [];
+  f.api.paseo = {
+    agents: {
+      ref(id) {
+        return {
+          refresh() {
+            const read = Promise.withResolvers();
+            reads.push({ id, ...read });
+            return read.promise;
+          },
+        };
+      },
+    },
+  };
+  for (const id of ["answer", "stop"]) {
+    void f.ask(id);
+    step.mock.timers.tick(4000);
+    await flush();
+    assert.equal(reads.length, 1);
+    const read = reads.shift();
+    assert.equal(read.id, "session");
+    if (id === "answer") await f.answer(id);
+    else f.stop();
+    read.resolve({ agent: { pendingPermissions: [{ id }] } });
+    await flush();
+  }
+  assert.equal(f.notifications.length, 0);
 });
 
 test("待应答先等宽限期再核对：期间答掉、撤销或归档不响，子会话等满 20 秒，读不到状态仍提醒", async (step) => {
@@ -434,6 +484,8 @@ test("沿用旧静音，靠港与待应答的通知和语音可独立关闭，�
   assert.equal(f.notifications.length, 2);
   Object.assign(f.prefs, { voice: true, notify: false, dockVoice: false });
   await f.ask("confirm", "tool");
+  await f.answer("question");
+  await f.answer("confirm");
   await f.turn("completed", "off");
   assert.equal(f.audio.length, 2);
   assert.equal(f.notifications.length, 2);
@@ -1064,4 +1116,42 @@ test("语音订阅启动失败后自动恢复，卸载后不再重试或播放�
   listeners[2].next({ cue: "question" });
   assert.equal(heard.length, 1);
   assert.equal(listeners.length, 3);
+});
+
+test("0.23 明确拒绝语音订阅时停止重连，不处理已撤权连接的晚到消息", async (step) => {
+  step.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const when of ["opening", "closed", "throw"]) {
+    const denied = Object.assign(Error("permission"), {
+      code: "access_denied",
+    });
+    let attempts = 0;
+    let audio = 0;
+    let close, send;
+    const stop = installAlerts({
+      subscribe(_contract, _args, next, { onClosed }) {
+        attempts++;
+        close = onClosed;
+        send = next;
+        if (when === "throw") throw denied;
+        return Object.assign(() => {}, {
+          ready:
+            when === "opening" ? Promise.reject(denied) : Promise.resolve(),
+        });
+      },
+      onNotificationOpen: () => () => {},
+      playAudio: async () => {
+        audio++;
+      },
+    });
+    try {
+      await flush();
+      if (when === "closed") close({ error: denied });
+      await send({ cue: "question" });
+      step.mock.timers.tick(60000);
+      assert.equal(attempts, 1);
+      assert.equal(audio, 0);
+    } finally {
+      stop();
+    }
+  }
 });

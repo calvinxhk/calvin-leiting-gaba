@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   platform: "node",
   format: "esm",
 });
-const { archiveSession, subscribe, isPending } = await import(
+const { archiveSession, archiveWorkspace, subscribe, isPending } = await import(
   "data:text/javascript;base64," +
     Buffer.from(outputFiles[0].text).toString("base64")
 );
@@ -69,4 +69,44 @@ test("主机连接失败后解除锁定，允许重试", async () => {
     ),
     true,
   );
+});
+
+test("工作区归档被阻止时展示所有警告，没有归档时间也不能报成功", async () => {
+  const archive = (result) =>
+    archiveWorkspace(ref, () => ({
+      workspaces: {
+        ref: () => ({
+          archive(...args) {
+            assert.deepEqual(args, []);
+            return Promise.resolve(result);
+          },
+        }),
+      },
+    }));
+  await assert.rejects(
+    archive({
+      archivedAt: null,
+      error: "only a summary",
+      warnings: [
+        {
+          code: "agents.running",
+          params: { count: 2 },
+          message: "Running agents",
+        },
+        {
+          code: "directory.not_empty",
+          params: { entries: 3 },
+          message: "Files",
+        },
+        { message: "还有部署任务", plugin: { id: "demo", name: "示例" } },
+        { code: "unknown", message: "自定义警告" },
+      ],
+    }),
+    /2 个会话.*\n.*3 项.*\n.*示例.*还有部署任务\n.*自定义警告/,
+  );
+  await assert.rejects(
+    archive({ archivedAt: null, error: null }),
+    /未确认归档/,
+  );
+  assert.equal(isPending(ref.key), false);
 });

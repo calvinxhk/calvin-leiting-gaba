@@ -1,5 +1,5 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
-import { countedJobs, hasWork, type Work } from "../shared/docking";
+import { countedJobs, hasWork } from "../shared/docking";
 import {
   inventory,
   resolveJobs,
@@ -68,8 +68,7 @@ export function watchBackground(
   }
 
   function track(agent: Snapshot) {
-    const { id, backgroundWork } = agent;
-    const { waitingOn, nextTurnPending } = agent as Work;
+    const { id, backgroundWork, waitingOn, nextTurnPending } = agent;
     if (
       agent.status !== "idle" ||
       agent.activeTurn ||
@@ -142,7 +141,7 @@ export async function markService(directory: Directory, id: string, job: Job) {
     agent.archivedAt ||
     agent.status !== "idle" ||
     agent.activeTurn ||
-    (agent as Work).nextTurnPending
+    agent.nextTurnPending
   )
     return false;
   const jobs = resolveJobs(

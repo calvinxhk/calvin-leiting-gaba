@@ -303,7 +303,7 @@ export function mediaCard(client: PluginClientContext) {
             bytes={bytes}
             type={info.type}
             name={info.name}
-            dark={panelPalette(colors).dark}
+            dark={panelPalette(colors, theme.appearance).dark}
             fail={() => setError("此格式无法播放")}
           />
         )}
@@ -362,7 +362,7 @@ function MediaPanel({ file, theme }: PluginFilePanelProps) {
           bytes={bytes!}
           type={type}
           name={file.name}
-          dark={panelPalette(theme.colors).dark}
+          dark={panelPalette(theme.colors, theme.appearance).dark}
           fail={() => setError("此格式无法播放")}
         />
       )}

@@ -7,7 +7,7 @@ const preview = new URL("../dist/demo.html", import.meta.url).href;
 const button = (root, name) =>
   root.getByRole("button", { name, exact: typeof name === "string" }).first();
 
-async function open(step, engine, options) {
+async function open(step, engine, options, query = "") {
   const browser = await engine.launch();
   step.after(() => browser.close());
   const page = await browser.newPage({
@@ -18,7 +18,8 @@ async function open(step, engine, options) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await seed(page, flat("设计系统"));
-  await page.goto(preview);
+  await page.context().setOffline(true);
+  await page.goto(preview + query);
   return { page, errors, sidebar: page.locator("aside") };
 }
 
@@ -148,3 +149,83 @@ for (const [width, height] of [
     await dialog.waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
   });
+
+for (const [engine, width, height, mode] of [
+  [chromium, 1440, 900, "denied"],
+  [webkit, 320, 568, "save"],
+  [chromium, 667, 375, "denied"],
+  [webkit, 375, 812, "retry"],
+]) {
+  test(
+    width +
+      "×" +
+      height +
+      " 项目菜单明确同步范围，拒绝后保留输入，部分成功时可重试",
+    async (step) => {
+      const touch = width < 1000;
+      const { page, sidebar, errors } = await open(
+        step,
+        engine,
+        {
+          viewport: { width, height },
+          isMobile: touch,
+          hasTouch: touch,
+        },
+        "?fleet=small&rename=" + mode,
+      );
+      const hit = async (target) => {
+        if (!touch) return target.press("Enter");
+        await target.scrollIntoViewIfNeeded();
+        const box = await target.boundingBox();
+        assert.ok(
+          box.width >= 44 &&
+            box.height >= 44 &&
+            box.x >= 0 &&
+            box.x + box.width <= width + 1 &&
+            box.y >= 0 &&
+            box.y + box.height <= height + 1,
+          JSON.stringify(box),
+        );
+        await target.tap();
+      };
+      await button(page, "侧边栏").click();
+      const root = touch ? page.getByRole("dialog") : sidebar;
+      const menu = button(sidebar, "项目操作 nova-companion");
+      const project = button(sidebar, /^项目 nova-companion /);
+      if (!touch) await project.hover();
+      else if ((await project.getAttribute("aria-expanded")) === "false")
+        await project.tap();
+      await hit(menu);
+      await hit(button(root, "重命名项目 nova-companion"));
+      await root.getByText(/将同步修改 2 个项目/).waitFor();
+      const field = root.getByLabel("项目名称");
+      const settings = () =>
+        page.evaluate(() => localStorage.getItem("calvin-demo"));
+      const previous = await settings();
+      await field.fill("星港工作室");
+      if (touch) await hit(button(root, "保存"));
+      else await field.press("Enter");
+      if (mode === "retry") {
+        await root.getByText(/还有 1 个项目未能改名/).waitFor();
+        await root.getByText(/将同步修改 1 个项目/).waitFor();
+        assert.equal(await field.inputValue(), "星港工作室");
+        await hit(button(root, "保存"));
+      }
+      if (mode === "denied") {
+        await root.getByText(/没有项目改名权限/).waitFor();
+        assert.equal(await field.inputValue(), "星港工作室");
+        assert.equal(await settings(), previous);
+        if (touch) await hit(button(root, "取消"));
+        else await field.press("Escape");
+        await menu.waitFor({ state: "attached" });
+        assert.equal(await button(sidebar, /^项目 星港工作室/).count(), 0);
+      } else {
+        await button(sidebar, /^项目 星港工作室/).waitFor();
+        assert.equal(await menu.count(), 0);
+      }
+      await field.waitFor({ state: "detached" });
+      if (touch) await root.waitFor({ state: "detached" });
+      assert.deepEqual(errors, []);
+    },
+  );
+}
