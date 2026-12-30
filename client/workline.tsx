@@ -45,7 +45,7 @@ import { workline, type Leg, type Workline } from "./workline-model";
 // the Command Center or Mod+Shift+L.
 export function WorklinePanel(props: PluginWorkspacePanelProps) {
   return (
-    <OrbitColors host={props.theme.colors}>
+    <OrbitColors host={props.theme}>
       <Metrics.Provider value={sizesFor(props.layout)}>
         <Body {...props} />
       </Metrics.Provider>

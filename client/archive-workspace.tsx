@@ -79,13 +79,22 @@ export function ArchiveWorkspace({
         <T bold color={colors.statusDanger} size={sizes.control} lines={0}>
           可能删除工作树目录及未提交的改动
         </T>
+      ) : workspace.project === null ? (
+        <T bold color={colors.statusDanger} size={sizes.control} lines={0}>
+          这是 Paseo 托管的无项目工作区，归档可能永久删除目录及其中的文件。
+        </T>
       ) : (
         <T muted size={sizes.control} lines={0}>
           保留磁盘目录
         </T>
       )}
       {!!error && (
-        <T color={colors.statusDanger} size={sizes.secondary} lines={5}>
+        <T
+          color={colors.statusDanger}
+          selectable
+          size={sizes.secondary}
+          lines={0}
+        >
           {error}
         </T>
       )}

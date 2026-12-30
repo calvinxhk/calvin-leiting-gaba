@@ -50,7 +50,9 @@ export function BrandRow(props: PluginSidebarItemProps) {
   // hosts and projects. The tower itself still totals every host.
   const count = view && prefs.status === "ready" ? view.root.need : 0;
   return (
-    <Colors.Provider value={panelPalette(props.theme.colors)}>
+    <Colors.Provider
+      value={panelPalette(props.theme.colors, props.theme.appearance)}
+    >
       <Metrics.Provider value={sizes}>
         <SidebarRow
           icon={HeaderIcon}

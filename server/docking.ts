@@ -3,7 +3,7 @@ import type {
   PluginHookContext,
   PluginServerContext,
 } from "@getpaseo/plugin/server";
-import { countedJobs, hasWork, type Work } from "../shared/docking";
+import { countedJobs, hasWork } from "../shared/docking";
 import { inventory, resolveJobs, serviceKey } from "../shared/services";
 
 type Paseo = PluginHookContext["paseo"];
@@ -54,7 +54,7 @@ export function watchTurns(
         current.background ||
         current.archivedAt ||
         current.activeTurn ||
-        (current as Work).nextTurnPending ||
+        current.nextTurnPending ||
         current.pendingPermissions?.length ||
         current.attentionReason === "permission" ||
         (current.requiresAttention && current.attentionReason === "error");
@@ -67,11 +67,7 @@ export function watchTurns(
       if (hasWork(agent)) {
         // Background jobs and waitingOn can drain without another turn hook.
         const count = countedJobs(agent);
-        if (
-          !count ||
-          ((agent as Work).waitingOn ?? 0) > count ||
-          !ref.backgroundWork
-        )
+        if (!count || (agent.waitingOn ?? 0) > count || !ref.backgroundWork)
           return retry(id, turn);
         const items = await ref.backgroundWork
           .list({ timeout: 5000 })
@@ -157,7 +153,7 @@ export function watchTurns(
   const start = server.addHook(
     "agent.turn.before",
     async ({ agent, turnId }, { paseo }) => {
-      observe(paseo);
+      observe(server.paseo ?? paseo);
       clear(agent.id);
       turns.set(agent.id, { id: turnId, key: turnId ?? randomUUID() });
       if (agent.parentAgentId)
@@ -181,7 +177,7 @@ export function watchTurns(
       // A delegated session reports its finish to the parent that is waiting
       // for it, which often archives it right away. The parent docks instead.
       if (parentAgentId) return;
-      const turn = { eventId, paseo, delay: 2000 };
+      const turn = { eventId, paseo: server.paseo ?? paseo, delay: 2000 };
       pending.set(id, turn);
       await check(id, turn);
     },

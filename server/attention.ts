@@ -30,11 +30,13 @@ export function watchAttention(
   // Several devices can see the very same permission. Mark it synchronously,
   // before delivery, so even a focused (suppressed) notification speaks once.
   const recent = new Map<string, number>();
+  let stopped = false;
   async function announce(
     cue: Cue,
     agentId: string,
     eventId: string,
     hostId?: string,
+    active?: () => boolean,
   ) {
     const key = createHash("sha256")
       .update(JSON.stringify([hostId, agentId, cue, eventId]))
@@ -45,6 +47,7 @@ export function watchAttention(
     recent.set(key, now + 60_000);
 
     const prefs = await settings.read().catch(() => null);
+    if (stopped || (active && !active())) return;
     const values = prefs?.status === "ready" ? prefs.values : undefined;
     const docked = cue === "docked";
     const speak = (docked ? values?.dockVoice : values?.voice) ?? false;
@@ -69,6 +72,8 @@ export function watchAttention(
           )
       : "muted";
     if (
+      stopped ||
+      (active && !active()) ||
       status === "deduplicated" ||
       status === "rate_limited" ||
       !speakers.size
@@ -88,59 +93,63 @@ export function watchAttention(
     await announce(cue, agentId, eventId, hostId);
     return {};
   });
-  // A request is only proof that one was raised. A parent agent, a steer, an
-  // interrupt or another device can settle it within seconds. Speak only if
-  // it is still outstanding after a grace period. A delegated session's
-  // request first goes to its waiting parent, which Paseo gives 20 seconds.
-  const held = new Map<string, () => void>();
-  let stopped = false;
+  // Paseo waits for permission.before before it shows the question. Delay
+  // the cue only, and keep it cancellable while the snapshot is in flight.
+  const held = new Map<string, ReturnType<typeof setTimeout>>();
   const permission = server.addHook(
     "agent.permission.before",
-    async ({ agent, request }, { paseo }) => {
+    async ({ agent, request }, context) => {
       if (agent.background || stopped) return;
-      const key = JSON.stringify([agent.id, request.id]);
+      const agentId = agent.id;
+      const requestId = request.id;
+      const key = JSON.stringify([agentId, requestId]);
       if (held.has(key)) return;
-      const settled = await new Promise<boolean>((done) => {
-        const timer = setTimeout(
-          () => done(false),
-          agent.parentAgentId ? delay.child : delay.request,
-        );
-        held.set(key, () => {
-          clearTimeout(timer);
-          done(true);
-        });
-      });
-      held.delete(key);
-      if (settled || stopped) return;
-      try {
-        const current = (await paseo.agents.ref(agent.id).refresh())?.agent;
-        if (
-          stopped ||
-          !current ||
-          current.background ||
-          current.archivedAt ||
-          current.status === "closed" ||
-          !current.pendingPermissions?.some(({ id }) => id === request.id)
-        )
-          return;
-      } catch {
-        // Missing an outstanding question is worse than one late repeat.
-        if (stopped) return;
-      }
       const cue = requestKind(request) === "question" ? "question" : "confirm";
-      await announce(cue, agent.id, request.id);
+      // Before 0.23 only the hook supplied the plugin's own client.
+      const paseo = server.paseo ?? context.paseo;
+      const active = () => held.get(key) === timer;
+      async function check() {
+        try {
+          const current = (await paseo.agents.ref(agentId).refresh())?.agent;
+          if (
+            !current ||
+            current.background ||
+            current.archivedAt ||
+            current.status === "closed" ||
+            !current.pendingPermissions?.some(({ id }) => id === requestId)
+          )
+            return;
+        } catch {
+          // A transient read failure shouldn't silence an unanswered request.
+        }
+        if (active())
+          await announce(cue, agentId, requestId, undefined, active);
+      }
+      const timer = setTimeout(
+        () => {
+          void check()
+            .catch(() => console.error("星港待应答提醒发送失败"))
+            .finally(() => {
+              if (active()) held.delete(key);
+            });
+        },
+        agent.parentAgentId ? delay.child : delay.request,
+      );
+      held.set(key, timer);
     },
   );
   const resolved = server.addHook(
     "agent.permission.after",
     async ({ agent, requestId }) => {
-      held.get(JSON.stringify([agent.id, requestId]))?.();
+      const key = JSON.stringify([agent.id, requestId]);
+      clearTimeout(held.get(key));
+      held.delete(key);
     },
   );
   const turns = watchTurns(server, announce);
   return () => {
     stopped = true;
-    for (const cancel of held.values()) cancel();
+    for (const timer of held.values()) clearTimeout(timer);
     held.clear();
     permission();
     resolved();

@@ -1,32 +1,8 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 
 type Registration = { remove(): void };
-type Update =
-  | { type: string; payload?: unknown }
-  | { type: "workspace_update"; payload: WorkspaceChange };
-type WorkspaceChange =
-  | { kind: "upsert"; workspace: { id: string; archivedAt?: string | null } }
-  | { kind: "remove"; id: string };
-type Page = {
-  entries: readonly { id: string; archivedAt?: string | null }[];
-};
-type Directory = {
-  list(options: {
-    page: { limit: number };
-    sort: { key: "activity_at"; direction: "desc" }[];
-    subscribe: {};
-  }): Promise<{
-    entries: Page["entries"];
-    subscription?: {
-      subscribe(observer: {
-        snapshot(page: Page): void;
-        update(message: Update): void;
-        error?(error: unknown): void;
-      }): () => void;
-      release(): Promise<void>;
-    };
-  }>;
-};
+type Directory = PluginClientContext["paseo"]["workspaces"];
+type Page = Awaited<ReturnType<Directory["list"]>>;
 
 // Header buttons belong to one workspace each. Keep one on every active
 // workspace of the plugin's host: add it when a workspace appears and take it
@@ -53,7 +29,7 @@ export function workspaceButtons(
   };
   const sync = (entries: Page["entries"]) => {
     const live = new Set(
-      entries.filter((entry) => !entry.archivedAt).map((entry) => entry.id),
+      entries.filter((entry) => !entry.archivingAt).map((entry) => entry.id),
     );
     for (const id of [...buttons.keys()]) if (!live.has(id)) drop(id);
     for (const id of live) put(id);
@@ -73,9 +49,9 @@ export function workspaceButtons(
         snapshot: (page) => sync(page.entries),
         update(message) {
           if (message.type !== "workspace_update") return;
-          const change = message.payload as WorkspaceChange;
+          const change = message.payload;
           if (change.kind === "remove") drop(change.id);
-          else if (change.workspace.archivedAt) drop(change.workspace.id);
+          else if (change.workspace.archivingAt) drop(change.workspace.id);
           else put(change.workspace.id);
         },
       });

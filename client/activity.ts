@@ -420,7 +420,7 @@ function observe(
 
   function meter(agent: Snapshot, into: Map<string, Usage>) {
     const previous = into.get(agent.id);
-    const next = usageOf(agent.lastUsage, previous);
+    const next = usageOf(agent.lastUsage, previous, agent.usageScopeKey);
     if (next === previous) return false;
     if (next) into.set(agent.id, next);
     else into.delete(agent.id);

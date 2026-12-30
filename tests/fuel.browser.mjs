@@ -133,6 +133,7 @@ test("侧栏底部的燃料行和输入框上方的用量胶囊都能打开读�
   // Only this session's own host is listed.
   assert.equal(await popover.getByText("Max 20x").count(), 0);
   await popover.getByText("Team 5x").waitFor();
+  await popover.getByText("提供方余量（仅供参考）").waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -771,3 +772,95 @@ test("侧栏收窄到 210 像素仍保留完整余量，保存失败不会换掉
   await button(side, "Codex 每周 剩余 42% · 38,640 点").waitFor();
   assert.deepEqual(errors, []);
 });
+
+for (const [engine, width, height] of [
+  [chromium, 1440, 900],
+  [webkit, 320, 568],
+  [chromium, 667, 375],
+]) {
+  test(
+    engine.name() +
+      " " +
+      width +
+      " 0.23 多账号按会话读燃料，刷新不串号，塔台保留完整视图",
+    async (step) => {
+      const browser = await engine.launch();
+      step.after(() => browser.close());
+      const touch = width < 1000;
+      const { page, errors } = await open(
+        browser,
+        {
+          viewport: { width, height },
+          hasTouch: touch,
+          isMobile: touch,
+        },
+        "?fleet=small&quota=seats",
+      );
+      const aside = page.locator("aside");
+      const composer = page.locator(".composer");
+      const deck = page.locator("main").getByRole("region", { name: "燃料舱" });
+      const pop = page.locator("#popover");
+      const hit = async (target) =>
+        touch ? target.tap() : target.press("Enter");
+      const seeBoth = async () => {
+        await deck.getByText("工作账号", { exact: true }).waitFor();
+        await deck.getByText("个人账号", { exact: true }).waitFor();
+        assert.equal(
+          await deck.getByText("Business", { exact: true }).count(),
+          2,
+        );
+        assert.doesNotMatch(await deck.innerText(), /codex:|\.demo/);
+      };
+      await seeBoth();
+      await hit(button(page, "侧边栏"));
+      await hit(aside.getByRole("tab", { name: /^航行中/ }));
+      await hit(button(aside, /^会话 看一下 PR/));
+      await button(aside, "Codex (个人账号) 每周 剩余 90%").waitFor();
+      await hit(button(composer, /Codex \(工作账号\) 每周 剩余 10%$/));
+      await pop.getByText("本会话燃料").waitFor();
+      const titleColor = () =>
+        pop
+          .getByText("本会话上下文剩余")
+          .evaluate((node) => getComputedStyle(node).color);
+      const dark = await titleColor();
+      await hit(button(page, "切换主题"));
+      assert.notEqual(await titleColor(), dark);
+      await pop.getByText("工作账号").waitFor();
+      assert.equal(await pop.getByText("个人账号").count(), 0);
+      const refresh = button(pop, "刷新燃料");
+      const tower = button(pop, "在塔台查看燃料舱");
+      for (const target of [refresh, tower]) {
+        await inView(page, target);
+        const box = await target.boundingBox();
+        if (touch)
+          assert.ok(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+      }
+      await hit(refresh);
+      await button(composer, /Codex \(工作账号\) 每周 剩余 9%$/).waitFor();
+      await pop
+        .getByTestId("quota-list")
+        .evaluate((node) => (node.scrollTop = node.scrollHeight));
+      await button(pop, /^每周，剩余 9%/).waitFor();
+      await hit(tower);
+      await pop.waitFor({ state: "detached" });
+      await seeBoth();
+      await hit(button(page, "侧边栏"));
+      await hit(aside.getByRole("tab", { name: /^已靠港/ }));
+      await hit(button(aside, /^会话 课程素材整理/));
+      await button(composer, /Codex \(个人账号\) 每周 剩余 90%$/).waitFor();
+      await hit(button(aside, /^会话 侧栏视觉优化/));
+      await hit(button(composer, /^上下文剩余 .+200k$/));
+      await pop.getByText("本会话暂无燃料读数").waitFor();
+      await pop.getByText("最近一轮").waitFor();
+      assert.equal(await pop.getByText(/工作账号|个人账号/).count(), 0);
+      await hit(button(pop, "在塔台查看燃料舱"));
+      await seeBoth();
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      assert.deepEqual(errors, []);
+    },
+  );
+}

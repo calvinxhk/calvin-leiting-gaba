@@ -1,10 +1,22 @@
 import type { getPaseoClient } from "@getpaseo/plugin/client";
+import { accessDenied } from "./access";
 
 type ClientForHost = typeof getPaseoClient;
-type Report = Awaited<
-  ReturnType<ReturnType<ClientForHost>["providers"]["listUsage"]>
->;
-type Source = Report["providers"][number];
+type Client = ReturnType<ClientForHost>;
+type Entry = Awaited<ReturnType<Client["usage"]["list"]>>["reports"][number];
+type Available = Extract<Entry["report"], { status: "available" }>;
+type Source = {
+  providerId: string;
+  displayName: string;
+  reportId?: string;
+  status: Entry["report"]["status"];
+  fetchedAt?: string | null;
+  windows: Available["windows"];
+  balances?: Available["balances"] | null;
+  planLabel?: string | null;
+  problem?: string;
+  error?: string | null;
+};
 type SourceWindow = Source["windows"][number];
 
 const amount = (value: unknown) =>
@@ -19,6 +31,7 @@ const moment = (value: string | null | undefined) => {
 // What a host knows about a session's latest turn. Tokens and cost arrive when
 // the turn ends. The context reading moves while the reply streams.
 export type Usage = {
+  scopeKey?: string;
   input?: number;
   cached?: number;
   output?: number;
@@ -51,20 +64,26 @@ const percent = (usage: Usage | undefined) => {
 export function usageOf(
   reading: Reading | null | undefined,
   previous?: Usage,
+  scopeKey?: string,
 ): Usage | undefined {
-  if (!reading) return;
+  if (!reading && !scopeKey) return;
+  // A change of login invalidates the previous turn. Track a scope even
+  // without token counts so that the composer refreshes its account.
+  const prior =
+    reading && scopeKey === previous?.scopeKey ? previous : undefined;
   const next: Usage = {
-    input: amount(reading.inputTokens) ?? previous?.input,
-    cached: amount(reading.cachedInputTokens) ?? previous?.cached,
-    output: amount(reading.outputTokens) ?? previous?.output,
-    cost: amount(reading.totalCostUsd) ?? previous?.cost,
-    contextUsed:
-      amount(reading.contextWindowUsedTokens) ?? previous?.contextUsed,
-    contextMax: amount(reading.contextWindowMaxTokens) ?? previous?.contextMax,
+    scopeKey,
+    input: amount(reading?.inputTokens) ?? prior?.input,
+    cached: amount(reading?.cachedInputTokens) ?? prior?.cached,
+    output: amount(reading?.outputTokens) ?? prior?.output,
+    cost: amount(reading?.totalCostUsd) ?? prior?.cost,
+    contextUsed: amount(reading?.contextWindowUsedTokens) ?? prior?.contextUsed,
+    contextMax: amount(reading?.contextWindowMaxTokens) ?? prior?.contextMax,
   };
   if (Object.values(next).every((value) => value === undefined)) return;
   if (
     previous &&
+    previous.scopeKey === scopeKey &&
     previous.input === next.input &&
     previous.cached === next.cached &&
     previous.output === next.output &&
@@ -178,6 +197,7 @@ export type Balance = {
 };
 export type QuotaAccount = {
   key: string;
+  reportId?: string;
   provider: string;
   name: string;
   plan: string;
@@ -313,6 +333,7 @@ export type HostQuota = {
   providers: readonly Source[];
   fetchedAt?: number;
   failed: boolean;
+  blocked?: "denied" | "unsupported";
 };
 
 // null follows all sources, including new ones. An explicit list keeps its
@@ -349,9 +370,8 @@ export function selectedReports(
   return visible;
 }
 
-// Hosts ask the provider on their own clocks, so one account can read a point
-// apart between two of them. A window resets at the same moment wherever it
-// is read, which makes the reset times the account's fingerprint.
+// Legacy reports have no account IDs. Only compare their windows with
+// other legacy reports, allowing a little drift between the hosts' clocks.
 const drift = 120_000;
 type Tank = Pick<QuotaAccount, "windows" | "balances">;
 function sameTank(left: Tank, right: Tank) {
@@ -497,6 +517,7 @@ export function remaining(used?: number) {
 // Legacy host errors can include shell commands and arbitrary response
 // bodies. Only show the state, never forward those messages into the UI.
 function reportProblem(source: Source) {
+  if (source.problem) return source.problem;
   if (source.status !== "error" && source.status !== "unavailable") return;
   const message = source.error?.trim() ?? "";
   if (/login expired|登录(已)?(过期|失效)/i.test(message)) return "登录已过期";
@@ -525,6 +546,7 @@ export function quotaAccounts(
       // An unconfigured provider reports no login and no problem.
       if (
         source.status === "unavailable" &&
+        !source.problem &&
         !source.error &&
         !source.windows.length &&
         !source.balances?.length
@@ -582,11 +604,14 @@ export function quotaAccounts(
             item.plan === plan &&
             item.name === name &&
             item.partial === partial &&
-            sameTank(item, { windows, balances }),
+            (source.reportId || item.reportId
+              ? source.reportId === item.reportId
+              : sameTank(item, { windows, balances })),
         );
       if (!known) {
         accounts.push({
           key: "",
+          reportId: source.reportId,
           provider: source.providerId,
           name,
           plan,
@@ -604,10 +629,19 @@ export function quotaAccounts(
         Object.assign(known, { windows, balances, partial, fetchedAt: read });
     }
   }
+  // Some team logins have the same label and plan. Number just those
+  // seats in a stable order, without putting opaque report IDs on screen.
+  const seats = new Map<string, Set<string>>();
+  for (const { name, reportId } of accounts) {
+    if (!reportId) continue;
+    if (!seats.has(name)) seats.set(name, new Set());
+    seats.get(name)!.add(reportId);
+  }
   const taken = new Map<string, number>();
   for (const account of accounts) {
     const base = JSON.stringify([
       account.provider,
+      account.reportId,
       account.name,
       account.plan,
       !!account.problem,
@@ -616,6 +650,13 @@ export function quotaAccounts(
     const seen = taken.get(base) ?? 0;
     taken.set(base, seen + 1);
     account.key = seen ? base + "#" + seen : base;
+    const ids = seats.get(account.name);
+    if (account.reportId && ids && ids.size > 1) {
+      const seat = [...ids].sort().indexOf(account.reportId) + 1;
+      const { provider, account: label } = accountLabel(account.name);
+      const suffix = [label, "账号 " + seat].filter(Boolean).join(" · ");
+      account.name = provider + " (" + suffix + ")";
+    }
   }
   const tier = (account: QuotaAccount) =>
     account.problem
@@ -741,11 +782,94 @@ export function paceLine(pace: Pace, now: number) {
   return "";
 }
 
-// One quota request per host, repeated while anything is on screen. Header,
-// sidebar and tower are separate React trees and share this store.
-export function createQuotaStore(
+// Discard diagnostic text and lastSuccessful. A failed or manual source
+// must never advertise a previous account's remaining credits.
+function sourceOf(entry: Entry): Source {
+  const { report, sourceId, sourceLabel } = entry;
+  const instance = entry.providerInstances
+    ?.find(({ label }) => label.trim() && label.trim() !== sourceLabel)
+    ?.label.trim();
+  const label =
+    entry.account.label?.trim() ||
+    (instance && (accountLabel(instance).account ?? instance));
+  const source: Source = {
+    providerId: sourceId,
+    displayName: label ? sourceLabel + " (" + label + ")" : sourceLabel,
+    // The SDK synthesizes an ID equal to the source on older hosts.
+    reportId: entry.id === sourceId ? undefined : entry.id,
+    fetchedAt: entry.fetchedAt,
+    status: report.status,
+    windows: [],
+  };
+  switch (report.status) {
+    case "available":
+      source.planLabel = report.planLabel;
+      // During vendor backoff the daemon may return a previous success.
+      if (entry.refreshDeferred) {
+        source.problem = "刷新已推迟";
+        break;
+      }
+      source.windows = report.windows;
+      source.balances = report.balances;
+      break;
+    case "unavailable":
+      // A legacy host's unconfigured providers have an empty detail. The
+      // SDK wraps any old login error in that same no_quota envelope.
+      if (!source.reportId && report.problem.kind === "no_quota") {
+        const error = report.problem.detail.trim();
+        if (error) source.problem = reportProblem({ ...source, error });
+        break;
+      }
+      source.problem = {
+        expired: "登录已过期",
+        rejected: "登录被拒绝",
+        no_quota: "暂无读数",
+      }[report.problem.kind];
+      break;
+    case "not_fetched":
+      source.problem = "需手动刷新";
+      break;
+    case "error":
+      source.problem = source.reportId
+        ? "读取失败"
+        : reportProblem({ ...source, error: report.error });
+  }
+  return source;
+}
+
+type SessionScope = { agentId: string; provider: string };
+
+async function readQuota(
+  client: Client,
+  session: SessionScope | undefined,
+  forceRefresh: boolean,
+): Promise<HostQuota> {
+  if (client.usage?.list) {
+    const { reports } = await client.usage.list({
+      agentId: session?.agentId,
+      forceRefresh,
+    });
+    return { providers: reports.map(sourceOf), failed: false };
+  }
+  // Pre-0.23 clients only. Never broaden a failed session request into a
+  // host query. A provider with more than one plan is ambiguous.
+  const report = await client.providers.listUsage();
+  const providers = session
+    ? report.providers.filter(
+        (p) => p.providerId.toLowerCase() === session.provider.toLowerCase(),
+      )
+    : report.providers;
+  return {
+    providers: session && providers.length !== 1 ? [] : providers,
+    fetchedAt: moment(report.fetchedAt),
+    failed: false,
+  };
+}
+
+function quotaGroup(
   clientForHost: ClientForHost,
-  interval = 120_000,
+  interval: number,
+  session?: SessionScope,
 ) {
   let state: ReadonlyMap<string, HostQuota> = new Map();
   const live = new Map<
@@ -764,22 +888,31 @@ export function createQuotaStore(
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
     }
-    async function load() {
+    async function load(manual = false) {
       const turn = ++round;
       pause();
       try {
-        const report = await clientForHost(hostId).providers.listUsage();
+        const report = await readQuota(clientForHost(hostId), session, manual);
         if (closed || turn !== round) return;
-        set({
-          providers: report.providers,
-          fetchedAt: moment(report.fetchedAt),
-          failed: false,
-        });
-      } catch {
+        set(report);
+      } catch (error) {
         if (closed || turn !== round) return;
-        // An older host has no usage report. A newer one may only be busy,
-        // so keep what it last said.
-        const previous = state.get(hostId);
+        // Drop even account labels after a refusal. Retry on demand or
+        // reconnect, without polling a host that cannot serve this scope.
+        const denied = accessDenied(error);
+        if (
+          denied ||
+          (error instanceof Error &&
+            error.name === "HostFeatureUnsupportedError")
+        ) {
+          set({
+            providers: [],
+            failed: true,
+            blocked: denied ? "denied" : "unsupported",
+          });
+          return;
+        }
+        const previous = session ? undefined : state.get(hostId);
         set({
           providers: previous?.providers ?? [],
           fetchedAt: previous?.fetchedAt,
@@ -805,10 +938,11 @@ export function createQuotaStore(
         closed = true;
         pause();
       },
-      reload: () => void load(),
+      reload: () => void load(true),
     };
   }
   return {
+    idle: () => !live.size,
     read: () => state,
     refresh() {
       for (const watcher of live.values()) watcher.reload();
@@ -838,6 +972,44 @@ export function createQuotaStore(
           next.delete(hostId);
           state = next;
         }
+      };
+    },
+  };
+}
+
+// The sidebar and tower share the fleet. A composer and its popover share
+// only that agent's request, and release it on account change or unmount.
+export function createQuotaStore(
+  clientForHost: ClientForHost,
+  interval = 120_000,
+) {
+  const fleet = quotaGroup(clientForHost, interval);
+  const sessions = new Map<string, ReturnType<typeof quotaGroup>>();
+  const empty: ReadonlyMap<string, HostQuota> = new Map();
+  return {
+    ...fleet,
+    session(
+      hostId: string,
+      agentId: string,
+      provider: string,
+      scopeKey?: string,
+    ) {
+      const key = JSON.stringify([hostId, agentId, provider, scopeKey]);
+      return {
+        read: () => sessions.get(key)?.read() ?? empty,
+        refresh: () => sessions.get(key)?.refresh(),
+        subscribe(notify: () => void) {
+          let view = sessions.get(key);
+          if (!view) {
+            view = quotaGroup(clientForHost, interval, { agentId, provider });
+            sessions.set(key, view);
+          }
+          const stop = view.subscribe([hostId], notify);
+          return () => {
+            stop();
+            if (view.idle() && sessions.get(key) === view) sessions.delete(key);
+          };
+        },
       };
     },
   };

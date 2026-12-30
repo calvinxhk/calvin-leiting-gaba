@@ -45,11 +45,20 @@ function ratio(left: number, right: number) {
   return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
 }
 
-export function panelPalette(colors: Palette) {
+export function panelPalette(
+  colors: Palette,
+  appearance?: PluginTheme["appearance"],
+) {
   const ink = rgb(colors.foreground);
   const paper = rgb(colors.surface0);
   const accent = rgb(colors.accent);
-  const dark = paper ? luminance(paper) < 0.3 : true;
+  // Paseo 0.23 resolves even dynamic host colours. Older clients can
+  // still report plain RGB values, or fall back to the dark palette.
+  const dark = appearance
+    ? appearance === "dark"
+    : paper
+      ? luminance(paper) < 0.3
+      : true;
   // The row in use has to stand out from raised cards as well as the paper.
   const selection =
     paper && accent
@@ -80,8 +89,6 @@ export function panelPalette(colors: Palette) {
   }
   return {
     ...colors,
-    // Unresolvable host colours are treated as dark, the more forgiving case
-    // for the translucent project tints.
     dark,
     selection,
     // Lamps, dots and tinted fills keep the host's own signal colours. Only
@@ -129,8 +136,12 @@ const day = panelPalette({
   statusDanger: "#C2304B",
 });
 
-export function orbitPalette(host: Palette, appearance: Appearance = "auto") {
-  const sheet = panelPalette(host);
+export function orbitPalette(
+  host: Palette,
+  appearance: Appearance = "auto",
+  hostAppearance?: PluginTheme["appearance"],
+) {
+  const sheet = panelPalette(host, hostAppearance);
   const dark = appearance === "auto" ? sheet.dark : appearance === "dark";
   return dark
     ? { ...night, lampSuccess: "#79DCC9", sheet }

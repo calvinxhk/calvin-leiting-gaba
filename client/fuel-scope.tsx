@@ -59,14 +59,18 @@ export function emptyReading(
   const online = hosts.filter(
     (host) => host.status === "online" && (!ids || ids.includes(host.serverId)),
   );
+  if (sessionHost) {
+    const blocked = all.get(sessionHost)?.blocked;
+    if (blocked === "denied") return "没有权限读取本会话燃料";
+    if (blocked === "unsupported") return "这台主机不支持按会话读取燃料";
+  }
   if (selection?.providers?.length !== 0) {
     if (online.some((host) => !all.has(host.serverId))) return "正在读取燃料…";
     if (online.some((host) => all.get(host.serverId)?.failed))
-      return "燃料读取失败";
+      return sessionHost ? "本会话燃料读取失败" : "燃料读取失败";
   }
-  return !sessionHost && display.filtered
-    ? "所选范围暂无读数，可调整显示范围"
-    : "暂无燃料读数";
+  if (sessionHost) return "本会话暂无燃料读数";
+  return display.filtered ? "所选范围暂无读数，可调整显示范围" : "暂无燃料读数";
 }
 
 type Names = ReadonlyMap<string, string>;

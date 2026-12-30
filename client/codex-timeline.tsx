@@ -30,13 +30,7 @@ function BrowserComplete({
   theme,
   layout,
 }: PluginTimelineItemProps<z.infer<typeof browserSchema>>) {
-  // The minimum supported SDK (0.20.2) predates host font size tokens.
-  const {
-    colors,
-    fontSize,
-  }: typeof theme & {
-    fontSize?: { base: number; sm: number };
-  } = theme;
+  const { colors, fontSize } = theme;
   const sizes = sizesFor(layout);
   const size = fontSize?.base ?? sizes.title;
   const lineHeight = Math.ceil(size * 1.5);

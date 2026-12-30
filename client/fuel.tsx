@@ -480,15 +480,11 @@ function Account({
 type FocusPlan = { key: string };
 type Sort = "current" | "left" | "reset";
 
-function usePlans(accounts: QuotaAccount[], provider = "", focus?: FocusPlan) {
+function usePlans(accounts: QuotaAccount[], focus?: FocusPlan) {
   // Each jump from a lead selects its own plan. Ordinary deck visits and the
   // sidebar always start with usable reserves, even after viewing an error.
   const [choice, order] = useState<{ sort: Sort; focus?: FocusPlan }>();
   const target = focus && accounts.find((account) => account.key === focus.key);
-  const current = (account: QuotaAccount) =>
-    target
-      ? account === target
-      : account.provider.toLowerCase() === provider.toLowerCase();
   const mode = choice && choice.focus === focus ? choice.sort : "current";
   const chosen = mode === "current" && target;
   const tanks = accounts.filter(
@@ -497,13 +493,11 @@ function usePlans(accounts: QuotaAccount[], provider = "", focus?: FocusPlan) {
   const rest = accounts.filter(
     (account) => account !== chosen && (account.problem || depleted(account)),
   );
-  const scoped =
-    !!target || (!!provider && tanks.some(current) && !tanks.every(current));
-  const sort = mode === "current" && !scoped ? "left" : mode;
+  const sort = mode === "current" && !target ? "left" : mode;
   if (sort === "reset")
     tanks.sort((a, b) => nextAccountReset(a) - nextAccountReset(b));
   if (sort === "current")
-    tanks.sort((a, b) => Number(current(b)) - Number(current(a)));
+    tanks.sort((a, b) => Number(b === target) - Number(a === target));
   const control = (tanks.length > 1 || (!!target && accounts.length > 1)) && (
     <Segmented
       label="燃料排序"
@@ -511,11 +505,11 @@ function usePlans(accounts: QuotaAccount[], provider = "", focus?: FocusPlan) {
       value={sort}
       change={(next) => order({ sort: next, focus })}
       options={[
-        ...(scoped
+        ...(target
           ? [
               {
                 value: "current" as const,
-                label: target ? "提醒优先" : "当前优先",
+                label: "提醒优先",
               },
             ]
           : []),
@@ -1041,7 +1035,7 @@ export function FuelDeck({
   const ink = useInk();
   const sizes = useSizes();
   const [width, measure] = useState(0);
-  const { tanks, rest, control, byReset } = usePlans(accounts, "", focus);
+  const { tanks, rest, control, byReset } = usePlans(accounts, focus);
   const scope = useFuelControls(display, names);
   const plan = deckPlan(width, tanks.length);
   const cluster = !!tanks.length && (
@@ -1149,6 +1143,7 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
   const prompt = promptTokens(usage, provider);
   const cached = Math.min(prompt, usage.cached ?? 0);
   const metered = usage.input !== undefined || usage.output !== undefined;
+  if (!metered && load === undefined) return null;
   return (
     <Plate alarm={tone === "danger"}>
       <View style={{ ...row, gap: 8 }}>
@@ -1232,8 +1227,8 @@ function SessionCard({ usage, provider }: { usage: Usage; provider: string }) {
   );
 }
 
-// The deck folded into a popover: a session's own reading when there is one,
-// then every plan, then the way to the full deck.
+// The composer shows this session's usage and accounts. The sidebar opens
+// the same panel for all the selected hosts and providers.
 export function FuelBrief({
   accounts,
   display,
@@ -1257,7 +1252,7 @@ export function FuelBrief({
 }) {
   const ink = useInk();
   const sizes = useSizes();
-  const { tanks, rest, control, byReset } = usePlans(accounts, provider);
+  const { tanks, rest, control, byReset } = usePlans(accounts);
   const list = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scope = useFuelControls(display, names, () =>
     list.current?.scrollTo({ y: 0, animated: false }),
@@ -1290,6 +1285,13 @@ export function FuelBrief({
         contentContainerStyle={{ gap: 10, paddingBottom: 2 }}
       >
         {session && <SessionCard usage={session} provider={provider} />}
+        {!display && accounts.length > 0 && (
+          <T bold size={sizes.control} color={ink.soft}>
+            {accounts.every((account) => account.reportId)
+              ? "本会话燃料"
+              : "提供方余量（仅供参考）"}
+          </T>
+        )}
         {display ? (
           <View style={stackControls ? { gap: 6 } : row}>
             <View style={stackControls ? undefined : { flex: 1, minWidth: 0 }}>

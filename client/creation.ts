@@ -223,15 +223,11 @@ export async function createScratchWorkspace(
   requestKey: string,
   clientForHost: ClientForHost,
 ) {
-  type Source = Parameters<
-    ReturnType<ClientForHost>["workspaces"]["create"]
-  >[0]["source"];
   try {
     const workspace = await clientForHost(hostId).workspaces.create({
       idempotencyKey: requestKey,
       title: cleanTitle(title) || scratchTitle(),
-      // The bundled SDK types predate Paseo 0.22.
-      source: { kind: scratchSource } as unknown as Source,
+      source: { kind: scratchSource },
     });
     return workspace.id;
   } catch (reason) {

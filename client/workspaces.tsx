@@ -9,11 +9,14 @@ import {
 } from "./model";
 import { workspaceGroups, type WorkspaceItem } from "./workspace-info";
 import { Icon, Tool, tooltip } from "./icons";
+import { RenameForm } from "./rename-workspace";
+import { titleLimit } from "./rename";
 import { activity } from "./time";
 import type { ProjectLocation } from "./creation";
 import {
   MenuDivider,
   MenuFrame,
+  MenuItem,
   WorkspaceMenu,
   NewWorkspaceItems,
   ProjectSettingsItems,
@@ -156,6 +159,7 @@ export function ProjectMenu({
   fields,
   currentKey,
   locations,
+  rename,
   settings,
   open,
   create,
@@ -167,11 +171,26 @@ export function ProjectMenu({
   fields: string[];
   currentKey?: string;
   locations: ProjectLocation[];
+  rename?: { save: (value: string) => Promise<string | null>; detail: string };
   settings: (location: ProjectLocation) => void;
   open: (workspace: W) => void;
   create: (location: ProjectLocation) => void;
   close: () => void;
 }) {
+  const [editing, edit] = useState(false);
+  if (editing && rename)
+    return (
+      <RenameForm
+        heading="重命名项目"
+        detail={rename.detail}
+        placeholder="项目名称"
+        current={project.name}
+        shown={project.name}
+        limit={titleLimit}
+        rename={rename.save}
+        close={close}
+      />
+    );
   const machine = (hostId: string) => hostLabel(hosts, hostId);
   const items = workspaceGroups(project).flatMap((group) => group.items);
   const projectSettings = (
@@ -182,6 +201,14 @@ export function ProjectMenu({
         machine={machine}
         open={create}
       />
+      {rename && (
+        <MenuItem
+          icon="edit"
+          label={"重命名项目 " + project.name}
+          text="重命名项目"
+          on={() => edit(true)}
+        />
+      )}
       <ProjectSettingsItems
         name={project.name}
         locations={locations}
