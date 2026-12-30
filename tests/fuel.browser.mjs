@@ -623,9 +623,25 @@ for (const engine of [chromium, webkit]) {
       assert.equal(await deck.getByText("Business").count(), 0);
       assert.equal(await button(page.locator("main"), "查看燃料").count(), 0);
       await button(deck, /^每周，剩余 42%/).waitFor();
+      // Focus the first available control on reload. Measuring the deck
+      // must not replace that button while its readings are arriving.
+      await page.addInitScript(() => {
+        const ready = new MutationObserver(() => {
+          const filter = document.querySelector(
+            '[aria-label="燃料舱"] [aria-label="燃料显示范围"]',
+          );
+          if (!filter) return;
+          ready.disconnect();
+          filter.focus({ preventScroll: true });
+        });
+        ready.observe(document, { childList: true, subtree: true });
+      });
       await page.reload();
       await deck.getByText("只看 Mac mini · Codex", { exact: true }).waitFor();
-      await hit(button(deck, "燃料显示范围"));
+      await button(deck, /^每周，剩余 42%/).waitFor();
+      const filter = button(deck, "燃料显示范围");
+      assert.ok(await filter.evaluate((el) => el === document.activeElement));
+      await hit(filter);
       await hit(button(deck, "恢复全部"));
       await hit(button(deck, "完成"));
       await button(deck, /^5 小时，剩余 97%/).waitFor();

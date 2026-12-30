@@ -1101,7 +1101,9 @@ export function FuelDeck({
         {width >= 600 && scope.button}
         <Tool icon="rotateRight" label="刷新燃料" on={refresh} />
       </View>
-      {width < 600 && (
+      {/* Mount the controls in their final row after the first measurement.
+          Moving a focused button between rows can drop a tap or key press. */}
+      {width > 0 && width < 600 && (
         <View style={{ ...wrap, justifyContent: "space-between" }}>
           {control}
           {scope.button}
